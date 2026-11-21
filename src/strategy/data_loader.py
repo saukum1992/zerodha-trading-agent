@@ -16,10 +16,13 @@ def get_historical_candles(symbol: str, period: str = "1y", interval: str = "1d"
     else:
         ticker_symbol = clean_symbol
 
-    cache_file = CACHE_DIR / f"{ticker_symbol}_{period}_{interval}.csv"
+    # URL-encode special characters (e.g. '&' -> '%26' for M&M.NS)
+    yf_symbol = ticker_symbol.replace("&", "%26")
+    safe_file_symbol = ticker_symbol.replace("&", "_AND_").replace("^", "").replace("%", "")
+    cache_file = CACHE_DIR / f"{safe_file_symbol}_{period}_{interval}.csv"
 
     # Fetch from yfinance
-    ticker = yf.Ticker(ticker_symbol)
+    ticker = yf.Ticker(yf_symbol)
     df = ticker.history(period=period, interval=interval)
 
     if df.empty:

@@ -8,8 +8,8 @@ analyzer = FinancialSentimentAnalyzer()
 def clean_ticker_symbol(symbol: str) -> str:
     s = symbol.upper().strip()
     if not s.endswith(".NS") and not s.endswith(".BO") and not s.startswith("^"):
-        return f"{s}.NS"
-    return s
+        s = f"{s}.NS"
+    return s.replace("&", "%26")
 
 def fetch_stock_news(symbol: str, limit: int = 5) -> Dict[str, Any]:
     """
