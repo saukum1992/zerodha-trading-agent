@@ -82,6 +82,7 @@ POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
 USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", True))
 
 # Risk parameters from config.toml
+DAILY_BUDGET = float(risk_cfg.get("daily_budget", 50000.0))
 MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", 2000.0))
 MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", 500.0))
 STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.03))

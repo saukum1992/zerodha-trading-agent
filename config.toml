@@ -32,6 +32,10 @@ poll_interval_sec = 60
 use_news_filter = true
 
 [risk]
+# Total trading budget allocated for the day in INR.
+# The agent will never deploy more capital than this limit across all active trades combined.
+daily_budget = 50000.0
+
 # Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR
 max_daily_loss = 2000.0
 

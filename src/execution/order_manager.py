@@ -68,6 +68,17 @@ class OrderManager:
             except Exception:
                 exec_price = 100.0 # Fallback test price
 
+        # Calculate currently deployed capital across open positions
+        deployed_capital = 0.0
+        try:
+            positions_file = Path(__file__).resolve().parent.parent.parent / "data" / "active_positions.json"
+            if positions_file.exists():
+                with open(positions_file, "r") as f:
+                    pos_data = json.load(f)
+                    deployed_capital = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in pos_data.values())
+        except Exception:
+            pass
+
         # 1. Run RMS checks
         allowed, msg = self.risk_manager.validate_new_order(
             symbol=symbol,
@@ -75,7 +86,8 @@ class OrderManager:
             quantity=quantity,
             price=exec_price,
             stop_loss_price=stop_loss_price,
-            available_margin=available_margin if self.mode == "LIVE" else 999999.0
+            available_margin=available_margin if self.mode == "LIVE" else 999999.0,
+            deployed_capital=deployed_capital
         )
 
         if not allowed:

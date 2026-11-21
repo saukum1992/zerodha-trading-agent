@@ -9,10 +9,12 @@ class RiskManager:
     """
     def __init__(
         self,
+        daily_budget: float = config.DAILY_BUDGET,
         max_daily_loss: float = config.MAX_DAILY_LOSS,
         max_risk_per_trade: float = config.MAX_RISK_PER_TRADE,
         max_open_positions: int = 5
     ):
+        self.daily_budget = daily_budget
         self.max_daily_loss = max_daily_loss
         self.max_risk_per_trade = max_risk_per_trade
         self.max_open_positions = max_open_positions
@@ -49,7 +51,8 @@ class RiskManager:
         quantity: int,
         price: float,
         stop_loss_price: float = None,
-        available_margin: float = 0.0
+        available_margin: float = 0.0,
+        deployed_capital: float = 0.0
     ) -> Tuple[bool, str]:
         """
         Validates an incoming order against RMS rules before transmission.
@@ -61,7 +64,16 @@ class RiskManager:
         if quantity <= 0:
             return False, "Order rejected: Quantity must be greater than 0."
 
-        # 2. Risk per trade check (if stop loss is provided)
+        # 2. Daily Budget check
+        order_cost = price * quantity
+        if transaction_type.upper() == "BUY":
+            if (deployed_capital + order_cost) > self.daily_budget:
+                return False, (
+                    f"Order rejected: Order cost (INR {order_cost:,.2f}) + deployed capital "
+                    f"(INR {deployed_capital:,.2f}) exceeds daily budget of INR {self.daily_budget:,.2f}."
+                )
+
+        # 3. Risk per trade check (if stop loss is provided)
         if stop_loss_price and transaction_type.upper() == "BUY":
             per_share_risk = price - stop_loss_price
             if per_share_risk > 0:
@@ -72,8 +84,7 @@ class RiskManager:
                         f"maximum allowed risk per trade INR {self.max_risk_per_trade:,.2f}."
                     )
 
-        # 3. Capital check for BUY orders in live mode
-        order_cost = price * quantity
+        # 4. Live Margin check for BUY orders in live mode
         if available_margin > 0 and transaction_type.upper() == "BUY" and order_cost > available_margin:
             return False, (
                 f"Order rejected: Required margin (INR {order_cost:,.2f}) exceeds "
