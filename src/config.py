@@ -149,6 +149,10 @@ USE_RELATIVE_STRENGTH = bool(institutional_cfg.get("use_relative_strength", True
 USE_TIME_WINDOW_FILTER = bool(institutional_cfg.get("use_time_window_filter", True))
 ENTRY_START_TIME = str(institutional_cfg.get("entry_start_time", "09:45"))
 ENTRY_END_TIME = str(institutional_cfg.get("entry_end_time", "14:15"))
+USE_VIX_GOVERNOR = bool(institutional_cfg.get("use_vix_governor", True))
+VIX_SYMBOL = str(institutional_cfg.get("vix_symbol", "^INDIAVIX"))
+VIX_THRESHOLD = float(institutional_cfg.get("vix_threshold", 22.0))
+VIX_BUDGET_REDUCTION_PCT = float(institutional_cfg.get("vix_budget_reduction_pct", 0.50))
 
 # Alerts
 TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))

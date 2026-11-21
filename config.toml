@@ -100,6 +100,14 @@ use_time_window_filter = true
 entry_start_time = "09:45"
 entry_end_time = "14:15"
 
+# India VIX Volatility Governor:
+# Checks India VIX (^INDIAVIX). If VIX > 22.0 (high market fear / volatile whipsaws),
+# automatically cuts daily_budget by 50% to shield capital from oversized drawdowns.
+use_vix_governor = true
+vix_symbol = "^INDIAVIX"
+vix_threshold = 22.0
+vix_budget_reduction_pct = 0.50
+
 [alerts]
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
 telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env

@@ -5,20 +5,39 @@ from src import config
 
 class MarketRegimeDetector:
     """
-    Macro Market Regime Detector.
-    Analyzes the benchmark index (^NSEI - NIFTY 50) on 15m candles to classify
-    the market regime before individual stock trades are executed:
-      - BULLISH: Nifty above EMA 9 & EMA 21 (Full risk allowed, long trades active)
-      - NEUTRAL / SIDEWAYS: Nifty consolidating (Selective stock picking allowed)
-      - BEARISH: Nifty trending down below EMA 9 & EMA 21 (Blocks long buying to prevent drawdown)
+    Macro Market Regime Detector & Volatility Governor.
+    Analyzes:
+      1. Benchmark index (^NSEI - NIFTY 50) on 15m candles to classify trend regime:
+         - BULLISH: Nifty above EMA 9 & EMA 21 (Full risk allowed, long trades active)
+         - NEUTRAL / SIDEWAYS: Nifty consolidating (Selective stock picking allowed)
+         - BEARISH: Nifty trending down below EMA 9 & EMA 21 (Blocks long buying to prevent drawdown)
+      2. India VIX (^INDIAVIX):
+         - If VIX > VIX_THRESHOLD (e.g. 22.0), signals high market fear/volatility
+           which prompts the agent to reduce daily budget by 50%.
     """
-    def __init__(self, benchmark_symbol: str = "^NSEI"):
+    def __init__(self, benchmark_symbol: str = "^NSEI", vix_symbol: str = config.VIX_SYMBOL):
         self.benchmark_symbol = benchmark_symbol
+        self.vix_symbol = vix_symbol
+
+    def get_vix(self) -> float:
+        """
+        Fetches latest India VIX (^INDIAVIX) value.
+        """
+        try:
+            vix_df = get_historical_candles(self.vix_symbol, period="5d", interval="15m")
+            if not vix_df.empty:
+                return round(float(vix_df["Close"].iloc[-1]), 2)
+        except Exception:
+            pass
+        return 0.0
 
     def detect_regime(self) -> Dict[str, Any]:
         """
-        Evaluates the current macro trend of Nifty 50.
+        Evaluates the current macro trend of Nifty 50 and India VIX.
         """
+        vix_val = self.get_vix() if config.USE_VIX_GOVERNOR else 0.0
+        vix_high = bool(vix_val > config.VIX_THRESHOLD) if vix_val > 0 else False
+
         try:
             df = get_historical_candles(self.benchmark_symbol, period="5d", interval="15m")
             if df.empty or len(df) < 25:
@@ -27,6 +46,8 @@ class MarketRegimeDetector:
                     "price": 0.0,
                     "change_pct": 0.0,
                     "allow_longs": True,
+                    "vix": vix_val,
+                    "vix_high": vix_high,
                     "reason": "Insufficient index data for regime calculation"
                 }
 
@@ -63,6 +84,8 @@ class MarketRegimeDetector:
                 "ema9": round(ema9, 2),
                 "ema21": round(ema21, 2),
                 "allow_longs": allow_longs,
+                "vix": vix_val,
+                "vix_high": vix_high,
                 "reason": reason
             }
         except Exception as e:
@@ -71,5 +94,7 @@ class MarketRegimeDetector:
                 "price": 0.0,
                 "change_pct": 0.0,
                 "allow_longs": True,
+                "vix": vix_val,
+                "vix_high": vix_high,
                 "reason": f"Regime detection fallback: {e}"
             }

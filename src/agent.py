@@ -61,7 +61,11 @@ class TradingAgent:
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
         self.rank_by_conviction = config.RANK_BY_CONVICTION
-        self.daily_budget = config.DAILY_BUDGET
+        self.base_daily_budget = config.DAILY_BUDGET
+        self.daily_budget = self.base_daily_budget
+        self.use_vix_governor = config.USE_VIX_GOVERNOR
+        self.vix_threshold = config.VIX_THRESHOLD
+        self.vix_budget_reduction_pct = config.VIX_BUDGET_REDUCTION_PCT
         self.regime_detector = MarketRegimeDetector(benchmark_symbol=config.BENCHMARK_INDEX)
         self.use_market_regime = config.USE_MARKET_REGIME
         self.use_vwap_filter = config.USE_VWAP_FILTER
@@ -767,7 +771,7 @@ class TradingAgent:
             self.order_manager.square_off_all_mis()
             return
 
-        # Macro Market Regime Check
+        # Macro Market Regime & Volatility Governor Check
         allow_longs = True
         if self.use_market_regime:
             regime_info = self.regime_detector.detect_regime()
@@ -777,10 +781,26 @@ class TradingAgent:
             allow_longs = regime_info.get("allow_longs", True)
             reason = regime_info.get("reason", "")
             chg_sign = "+" if nifty_chg >= 0 else ""
-            print("\n" + "-" * 75)
+
+            # India VIX Volatility Governor:
+            # If VIX > 22.0, reduce daily budget by 50% to shield capital during wild swings
+            vix_val = regime_info.get("vix", 0.0)
+            vix_high = regime_info.get("vix_high", False)
+            if self.use_vix_governor and vix_high:
+                self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
+                self.order_manager.risk_manager.daily_budget = self.daily_budget
+                vix_note = f"⚡ HIGH ({vix_val:.2f} > {self.vix_threshold:.1f}) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct*100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
+            else:
+                self.daily_budget = self.base_daily_budget
+                self.order_manager.risk_manager.daily_budget = self.daily_budget
+                vix_str = f"{vix_val:.2f}" if vix_val > 0 else "N/A"
+                vix_note = f"Normal ({vix_str} <= {self.vix_threshold:.1f}) ➔ Full Budget (₹{self.daily_budget:,.2f})"
+
+            print("\n" + "-" * 80)
             print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%)")
-            print(f"   Context: {reason}")
-            print("-" * 75)
+            print(f"   Trend Context     : {reason}")
+            print(f"   India VIX Governor: {vix_note}")
+            print("-" * 80)
 
         # Scan and trade
         signals = self.scan_watchlist(with_news=self.use_news_filter)
