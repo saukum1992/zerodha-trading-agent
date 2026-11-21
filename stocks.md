@@ -70,6 +70,7 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 ---
 
 ### 📡 Telecommunications & Digital Infrastructure
+- JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
 - BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
 - JIOFIN              # Jio Financial Services - Demerged Jio Digital Fintech Entity
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
