@@ -62,6 +62,9 @@ class TradingAgent:
         self.use_vwap_filter = config.USE_VWAP_FILTER
         self.use_atr_volatility_sizing = config.USE_ATR_VOLATILITY_SIZING
         self.atr_multiplier = config.ATR_MULTIPLIER
+
+        # Flush stale offline Telegram messages on startup so only fresh live commands execute
+        self.notifier.poll_commands()
         
         # Select strategy
         strat_key = strategy_name.lower().strip()
@@ -554,8 +557,103 @@ class TradingAgent:
                 current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
                 available_slots -= 1
 
+    def emergency_kill_and_square_off(self, reason: str = "Telegram Remote Command"):
+        """
+        Emergency Kill-Switch & Immediate Square-Off:
+        1. Exits all open active positions immediately at Market.
+        2. Cancels all open exchange Stop-Loss orders.
+        3. Locks RMS kill-switch (kill_switch_triggered = True).
+        4. Sends immediate confirmation alert back to Telegram.
+        """
+        print(f"\n🚨 [EMERGENCY KILL-SWITCH] Triggered via {reason}!")
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+
+        closed_count = 0
+        active_items = list(self.active_positions.items())
+        for symbol, pos in active_items:
+            qty = pos.get("quantity", 0)
+            entry = pos.get("entry_price", 0.0)
+            sl_order_id = pos.get("sl_order_id")
+
+            self.order_manager.place_order(
+                symbol=symbol,
+                transaction_type="SELL",
+                quantity=qty,
+                order_type="MARKET",
+                price=entry,
+                product="MIS"
+            )
+
+            if sl_order_id:
+                self.order_manager.cancel_order(sl_order_id)
+
+            closed_count += 1
+            if symbol in self.active_positions:
+                del self.active_positions[symbol]
+
+        self._save_active_positions()
+        self.order_manager.risk_manager.kill_switch_triggered = True
+
+        msg = (
+            f"🚨 <b>[EMERGENCY KILL-SWITCH ACTIVATED]</b>\n\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n"
+            f"• <b>Triggered By</b>: {reason}\n"
+            f"• <b>Positions Squared Off</b>: <code>{closed_count}</code>\n"
+            f"• <b>Status</b>: 🛑 Trading Halted. Kill-Switch Locked.\n"
+            f"• <b>Pending Orders</b>: All Cancelled\n\n"
+            f"<i>All positions have been exited. The agent is locked and will not place new orders today.</i>"
+        )
+        self.notifier.send_message(msg)
+
+    def send_status_reply(self):
+        """
+        Replies to Telegram /status command with portfolio summary and agent state.
+        """
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+        pending_budget = max(0.0, self.daily_budget - deployed)
+        is_killed = self.order_manager.risk_manager.kill_switch_triggered
+
+        status_text = "🛑 HALTED (Kill-Switch Active)" if is_killed else "🟢 ACTIVE & MONITORING"
+        lines = [
+            f"📊 <b>[TRADING AGENT STATUS]</b>\n",
+            f"• <b>Time</b>: <code>{now_str}</code>",
+            f"• <b>Agent State</b>: <code>{status_text}</code>",
+            f"• <b>Trading Mode</b>: <code>{self.mode}</code>",
+            f"• <b>Active Positions</b>: <code>{len(self.active_positions)} / {self.max_open_positions}</code>",
+            f"• <b>Deployed Capital</b>: <code>₹{deployed:,.2f}</code>",
+            f"• <b>Pending Daily Budget</b>: <code>₹{pending_budget:,.2f}</code>",
+        ]
+        if self.active_positions:
+            lines.append("\n<b>Open Positions:</b>")
+            for sym, pos in self.active_positions.items():
+                lines.append(f" • <code>{sym}</code>: {pos['quantity']}x @ ₹{pos['entry_price']:,.2f} (SL: ₹{pos['stop_loss']:,.2f})")
+        else:
+            lines.append("\n<i>No open positions. Monitoring watchlist for high-conviction setups.</i>")
+
+        lines.append("\n<b>Remote Commands:</b>")
+        lines.append("• <code>/kill</code> - Emergency square-off & halt trading")
+        lines.append("• <code>/status</code> - Refresh current portfolio & budget")
+
+        self.notifier.send_message("\n".join(lines))
+
     def run_cycle(self, ignore_hours: bool = False):
         """Runs a single decision cycle."""
+        # 1. Check incoming Telegram commands
+        cmds = self.notifier.poll_commands()
+        for cmd in cmds:
+            clean_cmd = cmd.strip().lower()
+            if clean_cmd in ("/kill", "kill", "/squareoff", "squareoff", "/stop", "stop"):
+                self.emergency_kill_and_square_off(reason=f"Telegram Command ('{cmd}')")
+                return
+            elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+                self.send_status_reply()
+
+        # If kill-switch is active, skip trading
+        if self.order_manager.risk_manager.kill_switch_triggered:
+            print("[Agent] RMS Kill-Switch is ACTIVE. Trading halted for the day.")
+            return
+
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         print(f"\n[{now_str}] Agent Cycle Started (Mode: {self.mode})")
 
@@ -591,14 +689,27 @@ class TradingAgent:
         self.evaluate_and_trade(signals, allow_longs=allow_longs)
 
     def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
-        """Runs the agent in a continuous automated loop."""
+        """Runs the agent in a continuous automated loop with real-time Telegram command listener."""
         print(f"\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
         print(f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}")
+        print("Telegram Remote Controls Active: Send /kill to exit or /status to check.")
         print("Press Ctrl+C to stop.\n")
 
         try:
             while True:
                 self.run_cycle(ignore_hours=ignore_hours)
-                time.sleep(poll_interval_seconds)
+
+                # Check for Telegram remote commands every 2 seconds during the interval
+                steps = max(1, poll_interval_seconds // 2)
+                for _ in range(steps):
+                    time.sleep(2)
+                    cmds = self.notifier.poll_commands()
+                    for cmd in cmds:
+                        clean_cmd = cmd.strip().lower()
+                        if clean_cmd in ("/kill", "kill", "/squareoff", "squareoff", "/stop", "stop"):
+                            self.emergency_kill_and_square_off(reason=f"Telegram Remote Command ('{cmd}')")
+                            return
+                        elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+                            self.send_status_reply()
         except KeyboardInterrupt:
             print("\n[Agent] Stopped by user.")

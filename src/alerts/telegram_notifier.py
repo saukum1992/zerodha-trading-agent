@@ -16,6 +16,7 @@ class TelegramNotifier:
         self.bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
         self.is_configured = bool(self.enabled and self.bot_token and self.chat_id and self.chat_id != "ZeroTradeStockBot")
+        self.last_update_id = 0
 
     def send_message(self, message: str) -> bool:
         """
@@ -174,4 +175,37 @@ class TelegramNotifier:
             results["error"] = str(e)
 
         return results
+
+    def poll_commands(self) -> list:
+        """
+        Polls Telegram getUpdates for new incoming commands sent by the authorized user.
+        STRICT SECURITY: Only messages from self.chat_id are accepted.
+        """
+        if not self.is_configured:
+            return []
+
+        commands = []
+        try:
+            params = {"timeout": 0}
+            if self.last_update_id:
+                params["offset"] = self.last_update_id + 1
+
+            url = f"https://api.telegram.org/bot{self.bot_token}/getUpdates"
+            resp = requests.get(url, params=params, timeout=5).json()
+
+            if resp.get("ok"):
+                for upd in resp.get("result", []):
+                    self.last_update_id = upd.get("update_id", self.last_update_id)
+                    msg = upd.get("message")
+                    if msg:
+                        sender_id = str(msg.get("chat", {}).get("id", ""))
+                        # Authenticate sender against authorized chat ID
+                        if sender_id == str(self.chat_id):
+                            text = msg.get("text", "").strip()
+                            if text:
+                                commands.append(text)
+        except Exception:
+            pass
+
+        return commands
 
