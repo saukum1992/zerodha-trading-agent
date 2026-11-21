@@ -244,8 +244,11 @@ Your agent is protected by three non-negotiable risk rules in `src/execution/ris
 | Task | Command |
 | :--- | :--- |
 | **Check Holdings & Available Margins** | `python -m src.fetch_holdings` |
-| **Scan Watchlist (Strategy + News)** | `python main.py --scan` |
+| **Scan Watchlist (Ensemble Consensus + News)** | `python main.py --scan` |
 | **Fast Technical-Only Scan** | `python main.py --scan --no-news` |
+| **Scan Single Strategy (SuperTrend)** | `python main.py --strategy supertrend --scan` |
+| **Scan Single Strategy (RSI)** | `python main.py --strategy rsi --scan` |
+| **Scan Single Strategy (EMA)** | `python main.py --strategy ema --scan` |
 | **Check Stock News & Sentiment** | `python -m src.news.run_news --symbol "INFY"` |
 | **Check Macro Market News (Nifty)** | `python -m src.news.run_news --market` |
 | **Check Watchlist News Dashboard** | `python -m src.news.run_news --watchlist "M&M,IOC,HEROMOTOCO"` |
