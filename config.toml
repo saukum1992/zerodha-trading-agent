@@ -47,10 +47,10 @@ margin_utilization_pct = 0.90   # Deploy 90% of available margin (10% safety buf
 daily_budget = 50000.0
 
 # Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR
-max_daily_loss = 2000.0
+max_daily_loss = 1000.0
 
 # Maximum allowed capital loss on any single trade in INR
-max_risk_per_trade = 500.0
+max_risk_per_trade = 300.0
 
 # Pre-set Stop-Loss and Target percentages (Calibrated for 15m Intraday Reality)
 stop_loss_pct = 0.015       # 1.5% Stop-Loss below buy price
