@@ -450,10 +450,10 @@ class TradingAgent:
 
             if price <= sl:
                 should_exit = True
-                exit_reason = f"Stop-Loss Hit (Price: ₹{price} <= SL: ₹{sl})"
+                exit_reason = f"Stop-Loss Hit (Price: ₹{price:,.2f} ≤ SL: ₹{sl:,.2f})"
             elif price >= tp:
                 should_exit = True
-                exit_reason = f"Target Hit (Price: ₹{price} >= TP: ₹{tp})"
+                exit_reason = f"Target Hit (Price: ₹{price:,.2f} ≥ TP: ₹{tp:,.2f})"
             elif signal == -1:
                 should_exit = True
                 exit_reason = "Strategy Exit Signal (Bearish)"

@@ -1,4 +1,6 @@
 import os
+import re
+import html
 import requests
 from datetime import datetime
 import pytz
@@ -21,6 +23,7 @@ class TelegramNotifier:
     def send_message(self, message: str) -> bool:
         """
         Sends an HTML-formatted message to the configured Telegram chat.
+        Includes automatic plain-text retry fallback if HTML entities fail to parse.
         """
         if not self.is_configured:
             return False
@@ -37,6 +40,17 @@ class TelegramNotifier:
                 return True
             else:
                 err_desc = resp.json().get("description", "Unknown error")
+                # Auto-fallback: If HTML entity parsing fails, strip tags and send as plain text
+                if "can't parse entities" in err_desc.lower():
+                    plain_text = re.sub(r'<[^>]*>', '', message)
+                    fallback_resp = requests.post(
+                        url,
+                        json={"chat_id": self.chat_id, "text": plain_text},
+                        timeout=8
+                    )
+                    if fallback_resp.status_code == 200:
+                        return True
+
                 print(f"[Telegram Alert Warning] API error ({resp.status_code}): {err_desc}")
                 return False
         except Exception as e:
@@ -91,12 +105,13 @@ class TelegramNotifier:
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         display_pnl = net_pnl if net_pnl is not None else pnl
         emoji = "🎯" if display_pnl >= 0 else "🛑"
+        safe_reason = html.escape(str(exit_reason))
         lines = [
             f"{emoji} <b>[{mode.upper()} POSITION CLOSED]</b>",
             f"• <b>Time</b>: <code>{now_str}</code>",
             f"• <b>Symbol</b>: <code>{symbol}</code>",
             f"• <b>Exit Price</b>: <code>₹{exit_price:,.2f}</code>",
-            f"• <b>Reason</b>: {exit_reason}",
+            f"• <b>Reason</b>: {safe_reason}",
         ]
         if net_pnl is not None and charges is not None:
             lines.append(f"• <b>Gross P&L</b>: <code>INR {pnl:+,.2f}</code> ({return_pct:+,.2f}%)")
