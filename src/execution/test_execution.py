@@ -1,14 +1,21 @@
+import sys
+from pathlib import Path
+
+# Add project root to sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
 from src.execution.order_manager import OrderManager
 from src import config
 
 def test_order_execution():
     print(f"\n==================================================")
-    print(f"🧪 TESTING EXECUTION SYSTEM (Mode: {config.TRADING_MODE})")
+    print(f"🧪 TESTING EXECUTION SYSTEM (Forced Safety Mode: PAPER)")
     print(f"==================================================")
 
-    manager = OrderManager()
+    # test_execution.py must ALWAYS be strictly forced to PAPER mode to prevent accidental live execution!
+    manager = OrderManager(mode="PAPER")
 
-    # 1. Test simulated/paper order placement
+    # 1. Test simulated/paper order placement with valid SL (SL < Price)
     print("\n[Step 1] Placing a test BUY order for INFY...")
     res = manager.place_order(
         symbol="INFY",
@@ -16,7 +23,7 @@ def test_order_execution():
         quantity=5,
         order_type="MARKET",
         product="MIS",
-        stop_loss_price=1800.0
+        stop_loss_price=1050.0
     )
     print("Result:", res)
 

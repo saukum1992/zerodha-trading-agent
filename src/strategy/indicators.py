@@ -5,17 +5,21 @@ from typing import Dict, Any
 def calculate_vwap(df: pd.DataFrame) -> pd.Series:
     """
     Calculates intraday Volume-Weighted Average Price (VWAP).
-    Resets cumulative values at the beginning of each trading calendar day.
+    Resets cumulative values at the beginning of each trading calendar day in IST.
     Formula: Cumulative(Typical Price * Volume) / Cumulative(Volume)
     """
     data = df.copy()
     typical_price = (data["High"] + data["Low"] + data["Close"]) / 3.0
     vol = data["Volume"].replace(0, 1) # Prevent division by zero
 
-    # Group by calendar date for intraday reset
-    date_group = data.index.date
-    vp = typical_price * vol
+    # Ensure index is timezone-converted to Asia/Kolkata for exact midnight IST reset
+    if data.index.tz is not None:
+        ist_index = data.index.tz_convert("Asia/Kolkata")
+    else:
+        ist_index = data.index.tz_localize("Asia/Kolkata")
+    date_group = ist_index.date
 
+    vp = typical_price * vol
     cum_vp = vp.groupby(date_group).cumsum()
     cum_vol = vol.groupby(date_group).cumsum()
 
@@ -112,21 +116,35 @@ def calculate_relative_strength(
 ) -> float:
     """
     Calculates Relative Strength (RS) of a stock against the Benchmark (NIFTY 50)
-    over the last `window` candles.
+    over the last `window` candles by timestamp-aligning historical bars.
     
     Formula: Stock Return (%) - Benchmark Return (%)
     Positive RS indicates the stock is exhibiting alpha / outperforming the market.
     """
-    if stock_df.empty or benchmark_df.empty or len(stock_df) < window + 1 or len(benchmark_df) < window + 1:
+    if stock_df.empty or benchmark_df.empty:
         return 0.0
 
     try:
-        stock_curr = float(stock_df["Close"].iloc[-1])
-        stock_past = float(stock_df["Close"].iloc[-window - 1])
+        # Align timestamps via inner join to guarantee matching historical candles
+        s_close = stock_df["Close"].rename("stock")
+        b_close = benchmark_df["Close"].rename("bench")
+
+        # Normalize timezones to ensure matching keys
+        if s_close.index.tz is not None and b_close.index.tz is None:
+            b_close.index = b_close.index.tz_localize(s_close.index.tz)
+        elif s_close.index.tz is None and b_close.index.tz is not None:
+            s_close.index = s_close.index.tz_localize(b_close.index.tz)
+
+        aligned = pd.concat([s_close, b_close], axis=1, join="inner").dropna()
+        if len(aligned) < window + 1:
+            return 0.0
+
+        stock_curr = float(aligned["stock"].iloc[-1])
+        stock_past = float(aligned["stock"].iloc[-window - 1])
         stock_ret = ((stock_curr - stock_past) / stock_past) * 100.0
 
-        bench_curr = float(benchmark_df["Close"].iloc[-1])
-        bench_past = float(benchmark_df["Close"].iloc[-window - 1])
+        bench_curr = float(aligned["bench"].iloc[-1])
+        bench_past = float(aligned["bench"].iloc[-window - 1])
         bench_ret = ((bench_curr - bench_past) / bench_past) * 100.0
 
         rs = round(stock_ret - bench_ret, 2)

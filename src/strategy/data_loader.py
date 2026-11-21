@@ -1,5 +1,7 @@
 import os
 import json
+import threading
+import time
 from pathlib import Path
 from datetime import datetime, timedelta, date
 from typing import Optional, Dict
@@ -8,6 +10,22 @@ import yfinance as yf
 
 from src import config
 from src.auth import get_kite_client
+
+_kite_rate_limiter_lock = threading.Lock()
+_last_kite_request_time = 0.0
+
+def _throttle_kite_request(min_interval: float = 0.35):
+    """
+    Enforces maximum <= 3 requests per second to strictly comply with Zerodha Kite API rate limits.
+    Prevents HTTP 429 Too Many Requests errors across parallel worker threads.
+    """
+    global _last_kite_request_time
+    with _kite_rate_limiter_lock:
+        now = time.time()
+        elapsed = now - _last_kite_request_time
+        if elapsed < min_interval:
+            time.sleep(min_interval - elapsed)
+        _last_kite_request_time = time.time()
 
 CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "historical"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -115,6 +133,9 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     to_dt = datetime.now()
     from_dt = to_dt - timedelta(days=period_days)
 
+    # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
+    _throttle_kite_request()
+
     kite = _get_kite()
     raw_data = kite.historical_data(
         instrument_token=token,
@@ -137,6 +158,10 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     }, inplace=True)
     df.set_index("Datetime", inplace=True)
     df.index = pd.to_datetime(df.index)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("Asia/Kolkata")
+    else:
+        df.index = df.index.tz_convert("Asia/Kolkata")
     df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     df.dropna(inplace=True)
 
@@ -173,6 +198,10 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
     df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     df.dropna(inplace=True)
     df.index = pd.to_datetime(df.index)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("Asia/Kolkata")
+    else:
+        df.index = df.index.tz_convert("Asia/Kolkata")
     df.to_csv(cache_file)
     return df
 
@@ -180,13 +209,11 @@ def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15
     """
     Universal Historical Candle Loader.
     Uses direct Zerodha Kite Connect Historical Data API when config.DATA_SOURCE == 'zerodha'.
-    Falls back to Yahoo Finance automatically if Zerodha is unreachable.
+    Fails loudly with detailed error context instead of silently swapping feeds to delayed yfinance data.
     """
-    if getattr(config, "DATA_SOURCE", "zerodha").lower() == "zerodha":
-        try:
-            return _get_zerodha_historical_candles(symbol, period=period, interval=interval)
-        except Exception as e:
-            # Automatic fallback to yfinance on error
-            return _get_yfinance_candles(symbol, period=period, interval=interval)
+    data_src = getattr(config, "DATA_SOURCE", "zerodha").lower()
+    if data_src == "zerodha":
+        # Fail loudly so execution is never silently degraded with delayed public data
+        return _get_zerodha_historical_candles(symbol, period=period, interval=interval)
     else:
         return _get_yfinance_candles(symbol, period=period, interval=interval)

@@ -112,9 +112,11 @@ class RSIMeanReversionStrategy(BaseStrategy):
         data["rsi"] = 100 - (100 / (1 + rs))
 
         data["signal"] = 0
-        data.loc[data["rsi"] < self.oversold, "signal"] = 1   # Buy on oversold dip
-        data.loc[data["rsi"] > self.overbought, "signal"] = -1 # Exit / Sell on overbought surge
-        data["signal"] = data["signal"].replace(0, np.nan).ffill().fillna(0)
+        # Buy on oversold dip (< oversold)
+        data.loc[data["rsi"] < self.oversold, "signal"] = 1
+        # Exit / Sell on overbought surge (> overbought)
+        data.loc[data["rsi"] > self.overbought, "signal"] = -1
+        # Neutral zone between oversold and overbought is 0 (HOLD) - eliminated forward-fill latching distortion
         data["position"] = data["signal"].diff()
         return data
 

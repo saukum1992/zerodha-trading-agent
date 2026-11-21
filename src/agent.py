@@ -2,7 +2,7 @@ import time
 import json
 import argparse
 from pathlib import Path
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, date
 from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pytz
@@ -33,10 +33,66 @@ IST = pytz.timezone("Asia/Kolkata")
 MARKET_OPEN = dtime(9, 15)
 MARKET_CLOSE = dtime(15, 30)
 INTRADAY_SQUARE_OFF = dtime(15, 15)
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-TRADES_LOG_FILE = Path(__file__).resolve().parent.parent / "data" / "paper_trades.json"
-POSITIONS_LOG_FILE = Path(__file__).resolve().parent.parent / "data" / "active_positions.json"
-TRADES_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+# Official NSE Trading Holidays Calendar (2024 - 2027)
+NSE_HOLIDAYS_2024_2027 = {
+    # 2024
+    date(2024, 1, 22): "Special Holiday (Ayodhya)",
+    date(2024, 1, 26): "Republic Day",
+    date(2024, 3, 8): "Mahashivratri",
+    date(2024, 3, 25): "Holi",
+    date(2024, 3, 29): "Good Friday",
+    date(2024, 4, 11): "Id-Ul-Fitr",
+    date(2024, 4, 17): "Ram Navami",
+    date(2024, 5, 1): "Maharashtra Day",
+    date(2024, 5, 20): "General Elections",
+    date(2024, 6, 17): "Bakri Id",
+    date(2024, 7, 17): "Moharram",
+    date(2024, 8, 15): "Independence Day",
+    date(2024, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2024, 11, 1): "Diwali Laxmi Pujan",
+    date(2024, 11, 15): "Gurunanak Jayanti",
+    date(2024, 11, 20): "Maharashtra Assembly Elections",
+    date(2024, 12, 25): "Christmas",
+    # 2025
+    date(2025, 2, 26): "Mahashivratri",
+    date(2025, 3, 14): "Holi",
+    date(2025, 3, 31): "Id-Ul-Fitr",
+    date(2025, 4, 10): "Mahavir Jayanti",
+    date(2025, 4, 14): "Dr. Ambedkar Jayanti",
+    date(2025, 4, 18): "Good Friday",
+    date(2025, 5, 1): "Maharashtra Day",
+    date(2025, 6, 7): "Bakri Id",
+    date(2025, 8, 15): "Independence Day",
+    date(2025, 8, 27): "Ganesh Chaturthi",
+    date(2025, 10, 2): "Mahatma Gandhi Jayanti / Dussehra",
+    date(2025, 10, 21): "Diwali-Laxmi Pujan",
+    date(2025, 10, 22): "Diwali Balipratipada",
+    date(2025, 11, 5): "Gurunanak Jayanti",
+    date(2025, 12, 25): "Christmas",
+    # 2026
+    date(2026, 1, 26): "Republic Day",
+    date(2026, 2, 16): "Mahashivratri",
+    date(2026, 3, 3): "Holi",
+    date(2026, 3, 20): "Id-Ul-Fitr",
+    date(2026, 4, 3): "Good Friday",
+    date(2026, 4, 14): "Dr. Ambedkar Jayanti",
+    date(2026, 5, 1): "Maharashtra Day",
+    date(2026, 5, 27): "Bakri Id",
+    date(2026, 6, 26): "Moharram",
+    date(2026, 8, 15): "Independence Day",
+    date(2026, 9, 14): "Ganesh Chaturthi",
+    date(2026, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2026, 10, 20): "Dussehra",
+    date(2026, 11, 8): "Diwali Laxmi Pujan",
+    date(2026, 11, 10): "Diwali Balipratipada",
+    date(2026, 11, 24): "Gurunanak Jayanti",
+    date(2026, 12, 25): "Christmas",
+    # 2027
+    date(2027, 1, 26): "Republic Day"
+}
 
 class TradingAgent:
     """
@@ -107,44 +163,152 @@ class TradingAgent:
             # Default: Run all strategies together in consensus
             self.strategy = EnsembleMultiStrategy()
 
+        # Mode-specific state file separation (Blocker #2)
+        mode_suffix = "paper" if self.mode == "PAPER" else "live"
+        self.positions_log_file = DATA_DIR / f"active_positions_{mode_suffix}.json"
+        self.trades_log_file = DATA_DIR / f"{mode_suffix}_trades.json"
+
         # Persistent tracking of active positions opened by this agent
         self.active_positions: Dict[str, Dict[str, Any]] = self._load_active_positions()
 
     def _load_active_positions(self) -> Dict[str, Any]:
-        if POSITIONS_LOG_FILE.exists():
+        if self.positions_log_file.exists():
             try:
-                with open(POSITIONS_LOG_FILE, "r") as f:
+                with open(self.positions_log_file, "r") as f:
                     return json.load(f)
             except Exception:
                 return {}
         return {}
 
     def _save_active_positions(self):
-        with open(POSITIONS_LOG_FILE, "w") as f:
-            json.dump(self.active_positions, f, indent=2, default=str)
+        try:
+            with open(self.positions_log_file, "w") as f:
+                json.dump(self.active_positions, f, indent=2, default=str)
+        except Exception as e:
+            print(f"[Warning] Failed to save active positions: {e}")
 
     def _record_closed_trade(self, trade_record: Dict[str, Any]):
-        """Persists completed roundtrip trade into data/paper_trades.json."""
+        """Persists completed roundtrip trade into mode-specific trades ledger."""
         trades = []
-        if TRADES_LOG_FILE.exists():
+        if self.trades_log_file.exists():
             try:
-                with open(TRADES_LOG_FILE, "r") as f:
+                with open(self.trades_log_file, "r") as f:
                     trades = json.load(f)
             except Exception:
                 trades = []
         trades.append(trade_record)
-        with open(TRADES_LOG_FILE, "w") as f:
-            json.dump(trades, f, indent=2, default=str)
-        print(f"💾 [Trade Logged] PnL: INR {trade_record['pnl']:+,.2f} ({trade_record['return_pct']:+,.2f}%)")
+        try:
+            with open(self.trades_log_file, "w") as f:
+                json.dump(trades, f, indent=2, default=str)
+        except Exception as e:
+            print(f"[Warning] Failed to record closed trade: {e}")
+        print(f"💾 [Trade Logged] PnL: INR {trade_record['pnl']:+,.2f} ({trade_record['return_pct']:+,.2f}%) [{self.mode}]")
 
-    def is_market_open(self) -> bool:
-        """Checks if current time in IST is within trading hours (Mon-Fri 9:15-15:30)."""
+    def is_market_open(self) -> tuple[bool, str]:
+        """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE holiday."""
         now = datetime.now(IST)
-        # Monday is 0, Sunday is 6
+        # Saturday is 5, Sunday is 6
         if now.weekday() >= 5:
-            return False
+            return False, f"Weekend ({now.strftime('%A')})"
+
+        today = now.date()
+        if today in NSE_HOLIDAYS_2024_2027:
+            holiday_name = NSE_HOLIDAYS_2024_2027[today]
+            return False, f"NSE Trading Holiday ({holiday_name})"
+
         current_time = now.time()
-        return MARKET_OPEN <= current_time <= MARKET_CLOSE
+        if not (MARKET_OPEN <= current_time <= MARKET_CLOSE):
+            return False, f"Outside operating hours ({current_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)"
+
+        return True, "Market is Open"
+
+    def square_off_all_positions(self, reason: str = "3:15 PM Intraday Cutoff"):
+        """
+        Closes all active open positions (both in PAPER and LIVE modes):
+        1. Cancels registered exchange Stop-Loss orders before placing exits.
+        2. Executes market SELL orders.
+        3. Computes exact gross and net PnL after Indian statutory taxes & Zerodha fees.
+        4. Logs completed trades to paper_trades.json or live_trades.json.
+        5. Updates RiskManager realized PnL.
+        6. Clears and saves active_positions dictionary.
+        """
+        if not self.active_positions:
+            print(f"[{self.mode}] No active open positions to square off.")
+            return
+
+        print(f"\n⏰ [{self.mode} SQUARE-OFF TRIGGERED] Reason: {reason}")
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
+        symbols_to_close = list(self.active_positions.keys())
+        for symbol in symbols_to_close:
+            pos = self.active_positions.get(symbol)
+            if not pos:
+                continue
+
+            qty = pos.get("quantity", 0)
+            entry = pos.get("entry_price", 0.0)
+            sl_order_id = pos.get("sl_order_id")
+
+            # Blocker #9 Fix: Cancel open exchange SL order BEFORE sending exit order
+            if sl_order_id:
+                self.order_manager.cancel_order(sl_order_id)
+
+            # Get current market price
+            exit_price = entry
+            try:
+                quote = self.order_manager.kite.quote(f"NSE:{symbol}")
+                exit_price = float(quote.get(f"NSE:{symbol}", {}).get("last_price", entry))
+            except Exception:
+                exit_price = entry
+
+            exit_result = self.order_manager.place_order(
+                symbol=symbol,
+                transaction_type="SELL",
+                quantity=qty,
+                order_type="MARKET",
+                price=exit_price,
+                product="MIS"
+            )
+
+            actual_exit_price = exit_result.get("price", exit_price)
+            gross_pnl = round((actual_exit_price - entry) * qty, 2)
+            ret_pct = round(((actual_exit_price - entry) / entry) * 100, 2) if entry > 0 else 0.0
+
+            # Calculate exact Indian statutory fees & Zerodha brokerage
+            charges_info = calculate_indian_market_charges(entry, actual_exit_price, qty)
+            total_charges = charges_info["total_charges"]
+            net_pnl = round(gross_pnl - total_charges, 2)
+
+            trade_record = {
+                "symbol": symbol,
+                "entry_time": pos.get("entry_time", now_str),
+                "exit_time": now_str,
+                "quantity": qty,
+                "entry_price": entry,
+                "exit_price": actual_exit_price,
+                "gross_pnl": gross_pnl,
+                "charges": total_charges,
+                "charges_breakdown": charges_info,
+                "pnl": net_pnl,
+                "net_pnl": net_pnl,
+                "return_pct": ret_pct,
+                "exit_reason": f"Square-Off ({reason})",
+                "mode": self.mode
+            }
+
+            self._record_closed_trade(trade_record)
+            self.order_manager.risk_manager.record_trade_result(net_pnl)
+
+            self.notifier.alert_trade_closed(
+                self.mode, symbol, f"Square-Off ({reason})", gross_pnl, ret_pct, actual_exit_price,
+                net_pnl=net_pnl, charges=total_charges,
+                remaining_budget=self.daily_budget
+            )
+
+            del self.active_positions[symbol]
+
+        self._save_active_positions()
+        print(f"✅ [{self.mode} Square-Off Completed] All open positions squared off and logged.")
 
     def get_live_portfolio_margin(self) -> tuple[float, str]:
         """
@@ -516,6 +680,10 @@ class TradingAgent:
 
             if should_exit:
                 print(f"\n[Agent Action] Exiting {symbol}: {exit_reason}")
+                # Blocker #9 Fix: Cancel open exchange SL order BEFORE sending exit order
+                if sl_order_id:
+                    self.order_manager.cancel_order(sl_order_id)
+
                 exit_result = self.order_manager.place_order(
                     symbol=symbol,
                     transaction_type="SELL",
@@ -525,9 +693,6 @@ class TradingAgent:
                     product="MIS"
                 )
                 if exit_result.get("status") == "success":
-                    if sl_order_id:
-                        self.order_manager.cancel_order(sl_order_id)
-
                     entry_date = pos.get("entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"))
                     gross_pnl = round((price - entry) * qty, 2)
                     ret_pct = round(((price - entry) / entry) * 100, 2)
@@ -705,11 +870,12 @@ class TradingAgent:
                 risk_per_share = max(0.01, price - stop_loss)
                 sizing_label = f"Fixed Stop-Loss ({config.STOP_LOSS_PCT*100:.1f}%)"
 
-            # Dual-Constraint Position Sizing:
-            # 1. Risk-based sizing (never risk more than MAX_RISK_PER_TRADE)
-            qty_by_risk = max(1, int(config.MAX_RISK_PER_TRADE / risk_per_share))
-            # 2. Capital-slice sizing (never allocate more than budget / max_positions per trade)
-            qty_by_capital = max(1, int(max_capital_per_slot / price))
+            # Dual-Constraint Position Sizing (Blocker #5 Fix: reject if budget or risk capacity is 0):
+            qty_by_risk = int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
+            qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
+            if qty_by_risk <= 0 or qty_by_capital <= 0:
+                print(f"🚫 [SIZING VETO] Skipping #{symbol}: Sized quantity is 0 (Slot budget ₹{max_capital_per_slot:,.2f} or risk cap ₹{config.MAX_RISK_PER_TRADE:,.2f} cannot support 1 share @ ₹{price:,.2f}).")
+                continue
             # Final quantity is the lower of both bounds
             qty = min(qty_by_risk, qty_by_capital)
             order_cost = round(price * qty, 2)
@@ -783,6 +949,9 @@ class TradingAgent:
             entry = pos.get("entry_price", 0.0)
             sl_order_id = pos.get("sl_order_id")
 
+            if sl_order_id:
+                self.order_manager.cancel_order(sl_order_id)
+
             self.order_manager.place_order(
                 symbol=symbol,
                 transaction_type="SELL",
@@ -791,9 +960,6 @@ class TradingAgent:
                 price=entry,
                 product="MIS"
             )
-
-            if sl_order_id:
-                self.order_manager.cancel_order(sl_order_id)
 
             closed_count += 1
             if symbol in self.active_positions:
@@ -874,10 +1040,17 @@ class TradingAgent:
             print("        Operating Hours: Monday-Friday 9:15 AM to 3:30 PM IST.")
             return
 
-        # Check intraday square-off time
+        # Blocker #1: Check intraday square-off time (3:15 PM IST cutoff)
         if not ignore_hours and self.should_square_off():
             print("[Clock] 3:15 PM reached. Squaring off all open intraday positions...")
-            self.order_manager.square_off_all_mis()
+            self.square_off_all_positions(reason="3:15 PM Intraday Cutoff")
+            return
+
+        # Blocker #4: Check persistent daily MTM loss before processing new cycles
+        kite_client = self.order_manager.kite if self.mode == "LIVE" else None
+        if not self.order_manager.risk_manager.check_daily_loss(active_positions=self.active_positions, kite_client=kite_client):
+            print("[Agent] RMS Daily Loss Limit Breached. Squaring off and halting trading...")
+            self.square_off_all_positions(reason="Daily Loss Limit Breached")
             return
 
         # 1. Dynamic Portfolio Margin Evaluation

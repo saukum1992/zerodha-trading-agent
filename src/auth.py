@@ -1,23 +1,38 @@
 import os
 import re
 import webbrowser
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+import pytz
 from typing import Optional
 from kiteconnect import KiteConnect
+from kiteconnect.exceptions import TokenException
 from src import config
 
+IST = pytz.timezone("Asia/Kolkata")
 _cached_kite_client: Optional[KiteConnect] = None
 
 def is_token_valid(token_file_path):
     """
     Kite tokens are valid for the trading day and reset around 6:00 AM IST.
-    Checks if token file was created today.
+    Checks if token file was created after the most recent 6:00 AM IST cutoff.
     """
     if not token_file_path.exists():
         return False
-    
-    file_mtime = datetime.fromtimestamp(os.path.getmtime(token_file_path)).date()
-    return file_mtime == date.today()
+
+    try:
+        file_mtime_epoch = os.path.getmtime(token_file_path)
+        token_mtime = datetime.fromtimestamp(file_mtime_epoch, tz=IST)
+        now_ist = datetime.now(IST)
+
+        today_6am = now_ist.replace(hour=6, minute=0, second=0, microsecond=0)
+        if now_ist >= today_6am:
+            cutoff = today_6am
+        else:
+            cutoff = today_6am - timedelta(days=1)
+
+        return token_mtime >= cutoff
+    except Exception:
+        return False
 
 def extract_request_token(raw_input: str) -> str:
     """
@@ -68,8 +83,15 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
                 print(f"[Auth] Reusing existing valid access token from today ({user_name} - {user_id}).")
                 _cached_kite_client = kite
                 return _cached_kite_client
-        except Exception:
-            print("[Auth] Cached token expired or was invalidated. Triggering re-authentication...")
+        except TokenException as te:
+            print(f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication...")
+            try:
+                if config.TOKEN_FILE_PATH.exists():
+                    config.TOKEN_FILE_PATH.unlink()
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"[Auth] Cached token verification failed ({e}). Triggering re-authentication...")
             try:
                 if config.TOKEN_FILE_PATH.exists():
                     config.TOKEN_FILE_PATH.unlink()

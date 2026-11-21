@@ -1,41 +1,53 @@
 import os
 import json
 import uuid
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 from src.auth import get_kite_client
 from src import config
 from src.execution.risk_manager import RiskManager
 
-PAPER_ORDERS_LOG = Path(__file__).resolve().parent.parent.parent / "data" / "paper_orders.json"
-PAPER_ORDERS_LOG.parent.mkdir(parents=True, exist_ok=True)
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+def snap_to_tick(price: float, tick_size: float = 0.05) -> float:
+    """Snaps price to NSE standard ₹0.05 tick size."""
+    if not price or price <= 0:
+        return 0.0
+    return round(round(price / tick_size) * tick_size, 2)
 
 class OrderManager:
     """
     Unified Order Management System supporting both PAPER and LIVE execution.
-    Follows official Kite Connect v3 conventions.
+    Complies with NSE Cash Equity regulations (SL-Limit, ₹0.05 tick snapping, order polling).
     """
     def __init__(self, mode: str = config.TRADING_MODE):
         self.mode = mode.upper()
         self.kite = get_kite_client()
-        self.risk_manager = RiskManager()
-        self._load_paper_orders()
+        self.risk_manager = RiskManager(mode=self.mode)
+        self.orders_log_file = DATA_DIR / f"orders_{self.mode.lower()}.json"
+        self.positions_log_file = DATA_DIR / f"active_positions_{self.mode.lower()}.json"
+        self._load_orders()
 
-    def _load_paper_orders(self):
-        if PAPER_ORDERS_LOG.exists():
+    def _load_orders(self):
+        if self.orders_log_file.exists():
             try:
-                with open(PAPER_ORDERS_LOG, "r") as f:
-                    self.paper_orders = json.load(f)
+                with open(self.orders_log_file, "r") as f:
+                    self.orders = json.load(f)
             except Exception:
-                self.paper_orders = []
+                self.orders = []
         else:
-            self.paper_orders = []
+            self.orders = []
 
-    def _save_paper_orders(self):
-        with open(PAPER_ORDERS_LOG, "w") as f:
-            json.dump(self.paper_orders, f, indent=2, default=str)
+    def _save_orders(self):
+        try:
+            with open(self.orders_log_file, "w") as f:
+                json.dump(self.orders, f, indent=2, default=str)
+        except Exception as e:
+            print(f"[Warning] Failed to save order book: {e}")
 
     def place_order(
         self,
@@ -50,34 +62,44 @@ class OrderManager:
     ) -> Dict[str, Any]:
         """
         Places order in either PAPER mode (simulation) or LIVE mode (Zerodha Kite).
+        Enforces strict tick snapping, price validation, and exchange SL-Limit placement.
         """
-        # Fetch current available cash / collateral margin for risk checks
+        # Fetch current available live equity margin for risk checks
         available_margin = 0.0
         try:
             margins = self.kite.margins(segment="equity")
-            available_margin = float(margins.get("net", margins.get("available", {}).get("live_balance", 0.0)))
+            net_m = float(margins.get("net", 0.0))
+            live_bal = float(margins.get("available", {}).get("live_balance", 0.0))
+            available_margin = net_m if net_m > 0 else live_bal
         except Exception:
-            pass
+            available_margin = 0.0
 
         # Estimate execution price if MARKET
         exec_price = price
         if not exec_price or exec_price <= 0:
             try:
                 quote = self.kite.quote(f"{exchange}:{symbol}")
-                exec_price = quote.get(f"{exchange}:{symbol}", {}).get("last_price", 0.0)
+                exec_price = float(quote.get(f"{exchange}:{symbol}", {}).get("last_price", 0.0))
             except Exception:
-                exec_price = 100.0 # Fallback test price
+                exec_price = 0.0
 
-        # Calculate currently deployed capital across open positions
+        # Blocker #3 Fix: strictly reject if no valid price can be determined (no 100.0 fallback!)
+        if not exec_price or exec_price <= 0:
+            msg = f"Order rejected: Unable to determine valid market price for {symbol} (Quote returned 0.0 or failed)."
+            print(f"[RMS BLOCKED] {msg}")
+            return {"status": "rejected", "reason": msg}
+
+        exec_price = snap_to_tick(exec_price)
+
+        # Calculate currently deployed capital across mode-specific open positions
         deployed_capital = 0.0
         try:
-            positions_file = Path(__file__).resolve().parent.parent.parent / "data" / "active_positions.json"
-            if positions_file.exists():
-                with open(positions_file, "r") as f:
+            if self.positions_log_file.exists():
+                with open(self.positions_log_file, "r") as f:
                     pos_data = json.load(f)
                     deployed_capital = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in pos_data.values())
         except Exception:
-            pass
+            deployed_capital = 0.0
 
         # 1. Run RMS checks
         allowed, msg = self.risk_manager.validate_new_order(
@@ -96,7 +118,6 @@ class OrderManager:
 
         # 2. Execution Routing
         if self.mode == "PAPER":
-            # Simulate order placement
             order_id = f"PAPER_{uuid.uuid4().hex[:10].upper()}"
             simulated_order = {
                 "order_id": order_id,
@@ -109,11 +130,11 @@ class OrderManager:
                 "product": product.upper(),
                 "quantity": quantity,
                 "filled_quantity": quantity,
-                "average_price": round(exec_price, 2),
+                "average_price": exec_price,
                 "status": "COMPLETE"
             }
-            self.paper_orders.append(simulated_order)
-            self._save_paper_orders()
+            self.orders.append(simulated_order)
+            self._save_orders()
 
             print("\n" + "=" * 55)
             print(f"📝 [PAPER TRADE EXECUTED] Order ID: {order_id}")
@@ -122,15 +143,15 @@ class OrderManager:
             return {"status": "success", "order_id": order_id, "mode": "PAPER", "price": exec_price}
 
         elif self.mode == "LIVE":
-            # Real order via Kite Connect SDK constants
             print(f"\n⚠️ [LIVE ORDER] Submitting REAL ORDER to Zerodha {exchange}...")
-            
-            # Map SDK string constants
+
             sdk_variety = self.kite.VARIETY_REGULAR
             sdk_exchange = getattr(self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE)
             sdk_trans_type = getattr(self.kite, f"TRANSACTION_TYPE_{transaction_type.upper()}")
             sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}")
             sdk_order_type = getattr(self.kite, f"ORDER_TYPE_{order_type.upper()}")
+
+            limit_price = snap_to_tick(price) if (order_type.upper() == "LIMIT" and price) else None
 
             order_id = self.kite.place_order(
                 variety=sdk_variety,
@@ -140,15 +161,24 @@ class OrderManager:
                 quantity=quantity,
                 product=sdk_product,
                 order_type=sdk_order_type,
-                price=price if order_type.upper() == "LIMIT" else None,
+                price=limit_price,
                 validity=self.kite.VALIDITY_DAY
             )
-            print(f"✅ Real order placed successfully! Zerodha Order ID: {order_id}")
+            print(f"✅ Real order placed! Zerodha Order ID: {order_id}")
 
-            # Place exchange-side Stop-Loss (SL-M) order immediately
+            # Verify order status via polling
+            time.sleep(0.5)
+            status = self._poll_order_status(order_id)
+            print(f"🔍 Order {order_id} status: {status}")
+
+            # Place exchange-side Stop-Loss Limit (SL) order immediately
+            # Blocker #9 Fix: Uses ORDER_TYPE_SL with tick-snapped trigger and limit buffer
             sl_order_id = None
             if transaction_type.upper() == "BUY" and stop_loss_price:
                 try:
+                    trigger_price = snap_to_tick(stop_loss_price)
+                    # For SELL SL, limit price is 0.3% below trigger to guarantee fill without unconstrained market slippage
+                    sl_limit_price = snap_to_tick(trigger_price * 0.997)
                     sl_order_id = self.kite.place_order(
                         variety=self.kite.VARIETY_REGULAR,
                         exchange=sdk_exchange,
@@ -156,23 +186,39 @@ class OrderManager:
                         transaction_type=self.kite.TRANSACTION_TYPE_SELL,
                         quantity=quantity,
                         product=sdk_product,
-                        order_type=self.kite.ORDER_TYPE_SL_M,
-                        trigger_price=round(stop_loss_price, 1),
+                        order_type=self.kite.ORDER_TYPE_SL,
+                        price=sl_limit_price,
+                        trigger_price=trigger_price,
                         validity=self.kite.VALIDITY_DAY
                     )
-                    print(f"🛡️ [Exchange SL Registered] Zerodha Stop-Loss Order ID: {sl_order_id} @ Trigger: ₹{stop_loss_price:,.2f}")
+                    print(f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}")
                 except Exception as e:
-                    print(f"[Warning] Could not place exchange SL-M order: {e}")
+                    print(f"[Warning] Could not place exchange SL-Limit order: {e}")
 
             return {
                 "status": "success", 
                 "order_id": order_id, 
                 "sl_order_id": sl_order_id,
+                "price": exec_price,
                 "mode": "LIVE"
             }
 
+    def _poll_order_status(self, order_id: str, max_retries: int = 3) -> str:
+        """Polls Zerodha order history to confirm completion status."""
+        for _ in range(max_retries):
+            try:
+                hist = self.kite.order_history(order_id)
+                if hist:
+                    status = hist[-1].get("status", "UNKNOWN")
+                    if status in ("COMPLETE", "REJECTED", "CANCELLED"):
+                        return status
+            except Exception:
+                pass
+            time.sleep(0.3)
+        return "PENDING"
+
     def cancel_order(self, order_id: str) -> bool:
-        """Cancels an open order on the exchange."""
+        """Cancels an open order on the exchange and confirms cancellation."""
         if not order_id:
             return False
         if self.mode == "LIVE":
@@ -186,18 +232,21 @@ class OrderManager:
         return True
 
     def modify_stop_loss(self, order_id: str, new_trigger_price: float) -> bool:
-        """Modifies trigger price of an existing exchange SL-M order."""
+        """Modifies trigger and limit price of an existing exchange SL-Limit order."""
         if not order_id:
             return False
         if self.mode == "LIVE":
             try:
+                trigger_price = snap_to_tick(new_trigger_price)
+                limit_price = snap_to_tick(trigger_price * 0.997)
                 self.kite.modify_order(
                     variety=self.kite.VARIETY_REGULAR,
                     order_id=order_id,
-                    trigger_price=round(new_trigger_price, 1),
-                    order_type=self.kite.ORDER_TYPE_SL_M
+                    trigger_price=trigger_price,
+                    price=limit_price,
+                    order_type=self.kite.ORDER_TYPE_SL
                 )
-                print(f"🛡️ [Exchange SL Modified] Order {order_id} trigger price updated to ₹{new_trigger_price:,.2f}")
+                print(f"🛡️ [Exchange SL-Limit Modified] Order {order_id} updated: Trigger ₹{trigger_price:,.2f}, Limit ₹{limit_price:,.2f}")
                 return True
             except Exception as e:
                 print(f"[Warning] Failed to modify exchange SL order {order_id}: {e}")
@@ -207,32 +256,37 @@ class OrderManager:
     def get_orders(self) -> list:
         """Retrieves daily order book."""
         if self.mode == "PAPER":
-            return self.paper_orders
+            return self.orders
         else:
-            return self.kite.orders()
+            try:
+                return self.kite.orders()
+            except Exception:
+                return []
 
     def square_off_all_mis(self) -> list:
         """
-        Emergency square-off for all open intraday (MIS) positions.
+        Emergency square-off for all open intraday (MIS) positions on the exchange.
         """
-        print(f"[{self.mode}] Squaring off all open intraday positions...")
+        print(f"[{self.mode}] Squaring off all open intraday positions on exchange...")
         if self.mode == "PAPER":
-            print("Paper mode: All simulated open positions marked as squared off.")
             return []
 
-        positions = self.kite.positions().get("net", [])
         closed_orders = []
-        for pos in positions:
-            if pos["product"] == "MIS" and pos["quantity"] != 0:
-                qty = abs(pos["quantity"])
-                side = "SELL" if pos["quantity"] > 0 else "BUY"
-                print(f"Squaring off {pos['tradingsymbol']}: {side} {qty}")
-                res = self.place_order(
-                    symbol=pos["tradingsymbol"],
-                    transaction_type=side,
-                    quantity=qty,
-                    order_type="MARKET",
-                    product="MIS"
-                )
-                closed_orders.append(res)
+        try:
+            positions = self.kite.positions().get("net", [])
+            for pos in positions:
+                if pos.get("product") == "MIS" and pos.get("quantity", 0) != 0:
+                    qty = abs(pos["quantity"])
+                    side = "SELL" if pos["quantity"] > 0 else "BUY"
+                    print(f"Squaring off {pos['tradingsymbol']}: {side} {qty}")
+                    res = self.place_order(
+                        symbol=pos["tradingsymbol"],
+                        transaction_type=side,
+                        quantity=qty,
+                        order_type="MARKET",
+                        product="MIS"
+                    )
+                    closed_orders.append(res)
+        except Exception as e:
+            print(f"[Error] Error during exchange square-off: {e}")
         return closed_orders

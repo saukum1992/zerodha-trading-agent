@@ -4,7 +4,8 @@ import pandas as pd
 from datetime import datetime
 
 TRADES_FILE = Path(__file__).resolve().parent / "data" / "paper_trades.json"
-POSITIONS_FILE = Path(__file__).resolve().parent / "data" / "active_positions.json"
+POSITIONS_FILE = Path(__file__).resolve().parent / "data" / "active_positions_paper.json"
+LEGACY_POSITIONS_FILE = Path(__file__).resolve().parent / "data" / "active_positions.json"
 
 def generate_report():
     print("\n" + "=" * 70)
@@ -13,9 +14,10 @@ def generate_report():
 
     # 1. Active Open Positions
     active_positions = {}
-    if POSITIONS_FILE.exists():
+    target_pos_file = POSITIONS_FILE if POSITIONS_FILE.exists() else LEGACY_POSITIONS_FILE
+    if target_pos_file.exists():
         try:
-            with open(POSITIONS_FILE, "r") as f:
+            with open(target_pos_file, "r") as f:
                 active_positions = json.load(f)
         except Exception:
             active_positions = {}
