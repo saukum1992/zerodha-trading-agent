@@ -62,12 +62,15 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 
 ---
 
-### 💊 Pharmaceuticals & Healthcare
-- SUNPHARMA           # Sun Pharmaceutical - Largest Pharma Player
-- CIPLA               # Cipla Ltd - Respiratory & Generic Formulations
-
----
-
 ### ⚙️ Metals & Mining
 - TATASTEEL           # Tata Steel - Global Steel Producer
 - JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer
+
+---
+
+### 📡 Telecommunications & Digital Infrastructure
+- BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
+- INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
+- TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
+- HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer
+- IDEA                # Vodafone Idea - Telecom Services Provider
