@@ -1,5 +1,7 @@
 import time
+import json
 import argparse
+from pathlib import Path
 from datetime import datetime, time as dtime
 from typing import List, Dict, Any
 import pytz
@@ -15,6 +17,10 @@ IST = pytz.timezone("Asia/Kolkata")
 MARKET_OPEN = dtime(9, 15)
 MARKET_CLOSE = dtime(15, 30)
 INTRADAY_SQUARE_OFF = dtime(15, 15)
+
+TRADES_LOG_FILE = Path(__file__).resolve().parent.parent / "data" / "paper_trades.json"
+POSITIONS_LOG_FILE = Path(__file__).resolve().parent.parent / "data" / "active_positions.json"
+TRADES_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 class TradingAgent:
     """
@@ -43,8 +49,35 @@ class TradingAgent:
         else:
             self.strategy = RSIMeanReversionStrategy(period=14, oversold=30.0, overbought=70.0)
 
-        # In-memory tracking of active positions opened by this agent
-        self.active_positions: Dict[str, Dict[str, Any]] = {}
+        # Persistent tracking of active positions opened by this agent
+        self.active_positions: Dict[str, Dict[str, Any]] = self._load_active_positions()
+
+    def _load_active_positions(self) -> Dict[str, Any]:
+        if POSITIONS_LOG_FILE.exists():
+            try:
+                with open(POSITIONS_LOG_FILE, "r") as f:
+                    return json.load(f)
+            except Exception:
+                return {}
+        return {}
+
+    def _save_active_positions(self):
+        with open(POSITIONS_LOG_FILE, "w") as f:
+            json.dump(self.active_positions, f, indent=2, default=str)
+
+    def _record_closed_trade(self, trade_record: Dict[str, Any]):
+        """Persists completed roundtrip trade into data/paper_trades.json."""
+        trades = []
+        if TRADES_LOG_FILE.exists():
+            try:
+                with open(TRADES_LOG_FILE, "r") as f:
+                    trades = json.load(f)
+            except Exception:
+                trades = []
+        trades.append(trade_record)
+        with open(TRADES_LOG_FILE, "w") as f:
+            json.dump(trades, f, indent=2, default=str)
+        print(f"💾 [Trade Logged] PnL: INR {trade_record['pnl']:+,.2f} ({trade_record['return_pct']:+,.2f}%)")
 
     def is_market_open(self) -> bool:
         """Checks if current time in IST is within trading hours (Mon-Fri 9:15-15:30)."""
@@ -152,12 +185,14 @@ class TradingAgent:
 
                 if order_result.get("status") == "success":
                     self.active_positions[symbol] = {
+                        "entry_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
                         "entry_price": price,
                         "quantity": qty,
                         "stop_loss": stop_loss,
                         "target": target,
                         "order_id": order_result.get("order_id")
                     }
+                    self._save_active_positions()
 
             # Scenario B: Currently holding stock -> check for exit signal or SL/TP
             elif symbol in self.active_positions:
@@ -191,7 +226,26 @@ class TradingAgent:
                         product="MIS"
                     )
                     if exit_result.get("status") == "success":
+                        # Record completed trade
+                        entry_date = pos.get("entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"))
+                        pnl = round((price - entry) * qty, 2)
+                        ret_pct = round(((price - entry) / entry) * 100, 2)
+
+                        trade_record = {
+                            "symbol": symbol,
+                            "entry_time": entry_date,
+                            "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                            "quantity": qty,
+                            "entry_price": entry,
+                            "exit_price": price,
+                            "pnl": pnl,
+                            "return_pct": ret_pct,
+                            "exit_reason": exit_reason,
+                            "mode": self.mode
+                        }
+                        self._record_closed_trade(trade_record)
                         del self.active_positions[symbol]
+                        self._save_active_positions()
 
     def run_cycle(self, ignore_hours: bool = False):
         """Runs a single decision cycle."""
