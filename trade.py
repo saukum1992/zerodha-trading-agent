@@ -30,6 +30,7 @@ Available Commands:
   python trade.py report       View 7-day performance report & trade ledger
   python trade.py portfolio    Check Zerodha cash, margins & stock holdings
   python trade.py news         View live macroeconomic market news & sentiment
+  python trade.py alert        Check Telegram connection & send a test alert
   python trade.py backtest     Run backtest on a stock (e.g. python trade.py backtest M&M)
 =============================================================================
 """)
@@ -88,6 +89,79 @@ def cmd_news():
     stocks = config.load_watchlist_from_file()
     display_watchlist_news(stocks)
 
+def cmd_alert():
+    """
+    Validates Telegram bot setup and sends a test alert.
+    """
+    import os
+    from src.alerts.telegram_notifier import TelegramNotifier
+    notifier = TelegramNotifier()
+    diag = notifier.check_diagnostics()
+
+    print("\n" + "=" * 65)
+    print("📢 TELEGRAM ALERT DIAGNOSTICS & SETUP")
+    print("=" * 65)
+    print(f"• Config Setting (config.toml) : telegram_enabled = {config.TELEGRAM_ENABLED}")
+
+    if not diag["token_valid"]:
+        print(f"❌ Bot Token Error: {diag.get('error')}")
+        print("  Please check TELEGRAM_BOT_TOKEN in .env")
+        return
+
+    print(f"✅ Bot Token Status            : VALID (Connected to @{diag['bot_username']})")
+
+    current_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not current_chat or current_chat == "ZeroTradeStockBot":
+        print(f"\n⚠️  TELEGRAM_CHAT_ID in .env is currently '{current_chat}'.")
+        print("   In Telegram, chat_id must be your numeric personal user ID, NOT the bot's username.")
+
+        detected = diag.get("detected_chats", [])
+        if detected:
+            first_chat_id = str(detected[0][0])
+            first_chat_name = detected[0][1]
+            print(f"\n🎉 Auto-detected your Telegram account!")
+            print(f"   👉 User: {first_chat_name} | Your Chat ID: {first_chat_id}")
+
+            # Automatically update .env
+            env_path = os.path.join(os.path.dirname(__file__), ".env")
+            if os.path.exists(env_path):
+                with open(env_path, "r", encoding="utf-8") as f:
+                    env_content = f.read()
+
+                import re
+                new_env = re.sub(r"TELEGRAM_CHAT_ID=.*", f"TELEGRAM_CHAT_ID={first_chat_id}", env_content)
+                with open(env_path, "w", encoding="utf-8") as f:
+                    f.write(new_env)
+
+                print(f"✅ Automatically updated .env with TELEGRAM_CHAT_ID={first_chat_id}!")
+                os.environ["TELEGRAM_CHAT_ID"] = first_chat_id
+                notifier.chat_id = first_chat_id
+                notifier.is_configured = True
+                current_chat = first_chat_id
+        else:
+            print("\n👉 How to link your Telegram in 10 seconds:")
+            print(f"   1. Open Telegram and search for: @{diag['bot_username']}")
+            print(f"      Direct link: https://t.me/{diag['bot_username']}")
+            print("   2. Click 'Start' (or send any message like 'hello').")
+            print("   3. Run 'python trade.py alert' again — it will auto-detect your Chat ID and send a test alert!")
+            return
+
+    print(f"• Configured Chat ID           : {current_chat}")
+    print("\n🚀 Sending test trade notification to Telegram...")
+    success = notifier.send_message(
+        "🔔 <b>[ZERODHA TRADING AGENT ALERT TEST]</b>\n\n"
+        "• <b>Status</b>: ✅ Connected & Operational\n"
+        f"• <b>Trading Mode</b>: <code>{config.TRADING_MODE}</code>\n"
+        f"• <b>Max Daily Loss Cap</b>: ₹{config.MAX_DAILY_LOSS:,.2f}\n"
+        f"• <b>Daily Capital Budget</b>: ₹{config.DAILY_BUDGET:,.2f}\n"
+        f"• <b>Max Risk Per Trade</b>: ₹{config.MAX_RISK_PER_TRADE:,.2f}\n\n"
+        "<i>You will receive real-time notifications for trade entries, trailing SL updates, and exit fills!</i>"
+    )
+    if success:
+        print("✅ SUCCESS! Test notification delivered to your Telegram app.")
+    else:
+        print("❌ Failed to deliver message. Please verify your TELEGRAM_CHAT_ID in .env.")
+
 def cmd_backtest(symbol: str = "M&M"):
     from src.strategy.run_backtest import run_backtest_cli
     print(f"\nRunning backtest on {symbol} across 2 years...")
@@ -113,6 +187,8 @@ def main():
         cmd_portfolio()
     elif command in ("news", "sentiment"):
         cmd_news()
+    elif command in ("alert", "alerts", "telegram"):
+        cmd_alert()
     elif command in ("backtest", "bt"):
         symbol = sys.argv[2] if len(sys.argv) > 2 else "M&M"
         cmd_backtest(symbol)

@@ -53,7 +53,7 @@ trailing_trigger_pct = 0.02 # Trail activates once position reaches +2% profit
 
 [alerts]
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
-telegram_enabled = false    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env
+telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env
 
 [watchlist]
 # Path to categorized stock symbols file
