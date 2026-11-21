@@ -14,6 +14,8 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - MARUTI              # Maruti Suzuki - India's Largest Car Maker
 - BAJAJ-AUTO          # Bajaj Auto - 2 & 3 Wheeler Leader
 - BHARATFORG          # Bharat Forge - Global Forging Leader
+- TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta)
+- TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner)
 
 ---
 
@@ -22,8 +24,6 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - TATAELXSI           # (In Portfolio) Tata Elxsi - Design & Product Engineering
 - INFY                # Infosys - IT & Digital Consulting
 - TCS                 # Tata Consultancy Services - IT Market Leader
-- HCLTECH             # HCL Technologies - Cloud & Enterprise Software
-- TECHM               # Tech Mahindra - Telecom & Enterprise IT
 
 ---
 
@@ -33,9 +33,6 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - HDFCBANK            # HDFC Bank - India's Largest Private Bank
 - ICICIBANK           # ICICI Bank - Leading Private Bank
 - AXISBANK            # Axis Bank - Major Private Bank
-- KOTAKBANK           # Kotak Mahindra Bank - Private Banking & Wealth
-- BAJFINANCE          # Bajaj Finance - Non-Banking Financial Leader
-- JIOFIN              # Jio Financial Services - Digital Lending, Payments & Insurance
 
 ---
 
@@ -49,21 +46,21 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 
 ---
 
-### 🏗️ Infrastructure & Capital Goods
-- LT                  # Larsen & Toubro - India's Top EPC & Engineering Giant
-
----
-
 ### 🛒 FMCG & Consumer Goods
 - ITC                 # ITC Ltd - Diversified FMCG, Cigarettes & Hotels
 - HINDUNILVR          # Hindustan Unilever - Consumer Goods Leader
-- TITAN               # Titan Company - Jewelry, Watches & Eyewear
 
 ---
 
 ### ⚙️ Metals & Mining
 - TATASTEEL           # Tata Steel - Global Steel Producer
 - JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer
+- HINDALCO            # Hindalco Industries - Aluminum & Copper Giant (High Beta Intraday Leader)
+
+---
+
+### 🚀 High-Beta Conglomerates & Intraday Movers
+- ADANIENT            # Adani Enterprises - Flagship Incubator & #1 Intraday Large-Cap Mover (3-6% Range)
 
 ---
 
@@ -73,4 +70,3 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
 - TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
 - HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer
-- IDEA                # Vodafone Idea - Telecom Services Provider
