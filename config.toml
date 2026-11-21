@@ -7,6 +7,11 @@
 # Execution Mode: "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
 mode = "PAPER"
 
+# Historical & Real-Time Candle Data Feed:
+# - "zerodha" : Recommended. Direct exchange candles via Zerodha Kite Connect API (True NSE ticks, zero latency)
+# - "yfinance": Public Yahoo Finance API (free fallback)
+data_source = "zerodha"
+
 # Strategy Engine:
 # - "ensemble"   : Recommended. SuperTrend + EMA Crossover + RSI in majority voting consensus.
 # - "supertrend" : ATR Trend-Following

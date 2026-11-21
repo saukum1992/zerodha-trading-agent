@@ -32,8 +32,18 @@ def get_kite_client():
             access_token = f.read().strip()
         if access_token:
             kite.set_access_token(access_token)
-            print("[Auth] Reusing existing valid access token from today.")
-            return kite
+            try:
+                # Validate that token is genuinely active on Zerodha's servers
+                kite.profile()
+                print("[Auth] Reusing existing valid access token from today.")
+                return kite
+            except Exception:
+                print("[Auth] Cached token expired or was invalidated. Re-authenticating...")
+                try:
+                    if config.TOKEN_FILE_PATH.exists():
+                        config.TOKEN_FILE_PATH.unlink()
+                except Exception:
+                    pass
 
     # 2. Need a fresh login
     login_url = kite.login_url()

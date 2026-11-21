@@ -119,6 +119,7 @@ TOTP_KEY = os.getenv("ZERODHA_TOTP_KEY", "").strip()
 
 # Settings from config.toml
 TRADING_MODE = trading_cfg.get("mode", "PAPER").upper()
+DATA_SOURCE = trading_cfg.get("data_source", "zerodha").lower()
 STRATEGY = trading_cfg.get("strategy", "ensemble").lower()
 CANDLE_INTERVAL = trading_cfg.get("candle_interval", "15m")
 LOOKBACK_PERIOD = trading_cfg.get("lookback_period", "1mo")
