@@ -81,6 +81,27 @@ MAX_RISK_PER_TRADE=500     # Maximum potential loss permitted per trade
 
 ---
 
+## 3. Configuring Your Watchlist (stocks.md)
+
+You can manage the stocks you want to monitor in [stocks.md](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/stocks.md). 
+Simply add or remove bullet points (`- SYMBOL`):
+
+```markdown
+## Active Stocks to Monitor
+- HEROMOTOCO
+- IOC
+- M&M
+- POWERGRID
+- WIPRO
+- INFY
+- RELIANCE
+- TCS
+```
+
+All Python tools (`main.py --scan`, `main.py --loop`, `python -m src.news.run_news`) automatically load your watchlist directly from `stocks.md`.
+
+---
+
 ## 4. Checking Portfolio & Margins
 
 To inspect your live Zerodha account funds, available margin, and stock holdings with real-time unrealized P&L:
