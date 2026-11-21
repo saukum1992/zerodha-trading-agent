@@ -93,10 +93,10 @@ class TradingAgent:
         now = datetime.now(IST)
         return now.time() >= INTRADAY_SQUARE_OFF
 
-    def scan_watchlist(self, with_news: bool = False) -> List[Dict[str, Any]]:
+    def scan_watchlist(self, with_news: bool = True) -> List[Dict[str, Any]]:
         """
         Scans all symbols in the watchlist and evaluates strategy signals.
-        Optionally includes real-time news sentiment.
+        Defaults to including real-time news sentiment.
         """
         signals = []
         print("\n" + "=" * 65)
