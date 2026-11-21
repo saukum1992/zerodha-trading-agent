@@ -22,6 +22,7 @@ if TOML_PATH.exists():
 trading_cfg = toml_config.get("trading", {})
 risk_cfg = toml_config.get("risk", {})
 alerts_cfg = toml_config.get("alerts", {})
+institutional_cfg = toml_config.get("institutional", {})
 
 def load_watchlist_from_file() -> list:
     """
@@ -135,6 +136,13 @@ TRAILING_TRIGGER_PCT = float(risk_cfg.get("trailing_trigger_pct", 0.02))
 MAX_OPEN_POSITIONS = int(risk_cfg.get("max_open_positions", 5))
 MAX_SECTOR_ALLOCATION = int(risk_cfg.get("max_sector_allocation", 2))
 RANK_BY_CONVICTION = bool(risk_cfg.get("rank_by_conviction", True))
+
+# Institutional Quantitative Enhancements
+USE_VWAP_FILTER = bool(institutional_cfg.get("use_vwap_filter", True))
+USE_MARKET_REGIME = bool(institutional_cfg.get("use_market_regime", True))
+BENCHMARK_INDEX = str(institutional_cfg.get("benchmark_index", "^NSEI"))
+USE_ATR_VOLATILITY_SIZING = bool(institutional_cfg.get("use_atr_volatility_sizing", True))
+ATR_MULTIPLIER = float(institutional_cfg.get("atr_multiplier", 1.5))
 
 # Alerts
 TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))

@@ -64,6 +64,25 @@ max_sector_allocation = 2
 # (Strategy Consensus + News Sentiment + RSI Momentum) before deploying capital
 rank_by_conviction = true
 
+[institutional]
+# Institutional VWAP Filter:
+# Only confirms BUY signals if the stock price is trading above its intraday VWAP.
+# Prevents buying into institutional distribution.
+use_vwap_filter = true
+
+# Macro Market Regime Gatekeeper:
+# Analyzes the benchmark index (^NSEI - NIFTY 50) before individual stock execution.
+# Halts new long buys if the broader index is in a sharp intraday downtrend.
+use_market_regime = true
+benchmark_index = "^NSEI"
+
+# Volatility Parity Sizing (ATR Dynamic Risk):
+# Dynamically adjusts Stop-Loss and position size based on Average True Range (ATR).
+# High-beta stocks (e.g. ADANIENT) get wider SL and smaller quantity,
+# low-beta stocks get tighter SL and larger quantity, equalizing risk at ₹500.
+use_atr_volatility_sizing = true
+atr_multiplier = 1.5           # SL distance = entry - (1.5 * ATR)
+
 [alerts]
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
 telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env

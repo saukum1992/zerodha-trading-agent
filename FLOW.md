@@ -11,14 +11,22 @@ This document contains native Mermaid.js diagrams mapping the architecture, orde
 
 ```mermaid
 flowchart TD
+    subgraph MacroRegime ["0. Macro Market Regime Gatekeeper"]
+        Nifty["NIFTY 50 (^NSEI)"] --> RegimeCalc["EMA 9 & 21 Trend Classifier"]
+        RegimeCalc --> RegimeCheck{"NIFTY 50 Regime?"}
+        RegimeCheck -->|BEARISH Downtrend| HaltLongs["🚨 HALT: Block Long Buys"]
+        RegimeCheck -->|BULLISH or NEUTRAL| AllowLongs["✅ Macro Clear: Trading Permitted"]
+    end
+
     subgraph Ingestion ["1. Target Universe"]
-        Stocks["stocks.md (40+ Symbols)"] --> Config["config.toml Settings"]
+        Stocks["stocks.md (36+ Symbols)"] --> Config["config.toml Settings"]
     end
 
     subgraph ParallelScan ["2. High-Speed Parallel Engine"]
-        Config --> Pool["ThreadPoolExecutor (8 Worker Threads)"]
+        AllowLongs & Config --> Pool["ThreadPoolExecutor (8 Worker Threads)"]
         Pool --> YF["yfinance OHLCV Candles"]
         Pool --> News["NLP News Sentiment Analyzer"]
+        Pool --> Indicators["VWAP & ATR (14) Engine"]
     end
 
     subgraph Consensus ["3. Multi-Strategy Consensus Engine"]
@@ -30,19 +38,22 @@ flowchart TD
         Vote -->|Yes| Signal["BUY Signal Generated"]
     end
 
-    subgraph NewsGate ["4. News Sentiment Filter"]
-        Signal --> Gate{"Is News Sentiment BEARISH?"}
-        News -.-> Gate
-        Gate -->|Yes| Veto["🚫 NEWS VETO: Order Blocked"]
-        Gate -->|No: Bullish/Neutral| Candidate["Candidate BUY Setup"]
+    subgraph Filters ["4. Dual Institutional Filters (News & VWAP)"]
+        Signal --> Gate1{"Is News Sentiment BEARISH?"}
+        News -.-> Gate1
+        Gate1 -->|Yes| Veto1["🚫 NEWS VETO: Order Blocked"]
+        Gate1 -->|No| Gate2{"Is Price >= Intraday VWAP?"}
+        Indicators -.-> Gate2
+        Gate2 -->|No: Below VWAP| Veto2["🚫 VWAP VETO: Institutional Distribution"]
+        Gate2 -->|Yes: Above VWAP| Candidate["Candidate BUY Setup"]
     end
 
-    subgraph RankingEngine ["5. Conviction Ranking & Portfolio Allocator"]
-        Candidate --> Scorer["Compute Conviction Score (0-100):<br/>Consensus (40) + News (35) + RSI Runway (25)"]
+    subgraph RankingEngine ["5. Conviction Ranking & Volatility Parity"]
+        Candidate --> Scorer["Multi-Factor Score (0-100):<br/>Consensus (35) + News (30) + VWAP (20) + RSI (15)"]
         Scorer --> Leaderboard["Sort Leaderboard: Descending Conviction"]
         Leaderboard --> SectorCheck{"Sector Count >= max_sector_allocation (2)?"}
         SectorCheck -->|Yes| SecBlock["🚫 SECTOR LIMIT: Skip Candidate"]
-        SectorCheck -->|No| Slicing["Equal Capital Slicing:<br/>max_per_slot = daily_budget / max_positions (₹10,000)<br/>qty = min(risk_sizing, capital_slice)"]
+        SectorCheck -->|No| Slicing["ATR Volatility Parity Sizing:<br/>sl_dist = 1.5 * ATR<br/>qty = min(risk_sizing, capital_slice)"]
     end
 
     subgraph RMS ["6. Risk Management System"]

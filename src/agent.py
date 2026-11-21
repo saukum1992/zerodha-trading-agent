@@ -16,6 +16,8 @@ from src.strategy.strategies import (
     EMACrossoverStrategy, 
     EnsembleMultiStrategy
 )
+from src.strategy.indicators import calculate_vwap, calculate_atr
+from src.strategy.market_regime import MarketRegimeDetector
 from src.execution.order_manager import OrderManager
 from src.news.news_fetcher import fetch_stock_news
 from src.alerts.telegram_notifier import TelegramNotifier
@@ -55,6 +57,11 @@ class TradingAgent:
         self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
         self.rank_by_conviction = config.RANK_BY_CONVICTION
         self.daily_budget = config.DAILY_BUDGET
+        self.regime_detector = MarketRegimeDetector(benchmark_symbol=config.BENCHMARK_INDEX)
+        self.use_market_regime = config.USE_MARKET_REGIME
+        self.use_vwap_filter = config.USE_VWAP_FILTER
+        self.use_atr_volatility_sizing = config.USE_ATR_VOLATILITY_SIZING
+        self.atr_multiplier = config.ATR_MULTIPLIER
         
         # Select strategy
         strat_key = strategy_name.lower().strip()
@@ -118,9 +125,16 @@ class TradingAgent:
             df = get_historical_candles(symbol, period=self.period, interval=self.interval)
             analyzed_df = self.strategy.generate_signals(df)
 
+            # Institutional Indicators: Intraday VWAP & ATR Volatility
+            analyzed_df["vwap"] = calculate_vwap(analyzed_df)
+            analyzed_df["atr"] = calculate_atr(analyzed_df, period=14)
+
             latest_candle = analyzed_df.iloc[-1]
             latest_close = float(latest_candle["Close"])
             latest_signal = int(latest_candle["signal"])
+            latest_vwap = round(float(latest_candle.get("vwap", latest_close)), 2)
+            latest_atr = round(float(latest_candle.get("atr", latest_close * 0.015)), 2)
+            above_vwap = bool(latest_close >= latest_vwap)
 
             action = "HOLD"
             if latest_signal == 1:
@@ -162,6 +176,9 @@ class TradingAgent:
                 "buy_votes": buy_votes,
                 "sell_votes": sell_votes,
                 "rsi": rsi_val,
+                "vwap": latest_vwap,
+                "atr": latest_atr,
+                "above_vwap": above_vwap,
                 "sector": sector
             }
         except Exception as e:
@@ -219,30 +236,31 @@ class TradingAgent:
 
     def calculate_conviction_score(self, item: Dict[str, Any]) -> float:
         """
-        Calculates Composite Conviction Score (0 to 100) for a BUY candidate:
-        - Consensus Agreement (up to 40 pts): 3/3 votes = 40 pts, 2/3 votes = 25 pts
-        - News Sentiment (up to 35 pts): BULLISH = 35 pts, NEUTRAL = 15 pts, BEARISH = 0 pts
-        - Momentum & RSI Headroom (up to 25 pts):
-            * RSI between 40-58 (optimal momentum runway before overbought): 25 pts
-            * RSI < 40 (oversold bounce): 20 pts
-            * RSI 58-64 (approaching resistance): 12 pts
-            * RSI >= 65 (near overbought resistance): 5 pts
+        Calculates Multi-Factor Conviction Score (0 to 100):
+        1. Strategy Consensus (up to 35 pts): 3/3 = 35 pts, 2/3 = 20 pts
+        2. News Sentiment (up to 30 pts): BULLISH = 30 pts, NEUTRAL = 15 pts, BEARISH = 0 pts
+        3. Institutional VWAP Support (20 pts): Price >= VWAP = +20 pts, Price < VWAP = 0 pts
+        4. RSI Momentum Headroom (up to 15 pts):
+            * RSI 40-58 (sweet spot with runway): 15 pts
+            * RSI < 40 (oversold bounce): 12 pts
+            * RSI 58-64 (approaching peak): 8 pts
+            * RSI >= 65 (near overbought): 3 pts
         """
         score = 0.0
 
         # 1. Consensus Agreement
         buy_votes = item.get("buy_votes", 2)
         if buy_votes >= 3:
-            score += 40.0
+            score += 35.0
         elif buy_votes == 2:
-            score += 25.0
+            score += 20.0
         else:
             score += 10.0
 
         # 2. News Sentiment
         news = str(item.get("news_sentiment", "NEUTRAL")).upper()
         if news == "BULLISH":
-            score += 35.0
+            score += 30.0
         elif news == "NEUTRAL":
             score += 15.0
         elif news == "BEARISH":
@@ -250,26 +268,30 @@ class TradingAgent:
         else:
             score += 15.0
 
-        # 3. RSI Headroom
+        # 3. Institutional VWAP Support
+        if item.get("above_vwap", True):
+            score += 20.0
+
+        # 4. RSI Headroom
         rsi = item.get("rsi")
         if rsi is not None:
             if 40.0 <= rsi <= 58.0:
-                score += 25.0
+                score += 15.0
             elif rsi < 40.0:
-                score += 20.0
-            elif 58.0 < rsi <= 64.0:
                 score += 12.0
+            elif 58.0 < rsi <= 64.0:
+                score += 8.0
             else:
-                score += 5.0
+                score += 3.0
         else:
-            score += 15.0
+            score += 10.0
 
         return round(score, 1)
 
-    def evaluate_and_trade(self, signals: List[Dict[str, Any]]):
+    def evaluate_and_trade(self, signals: List[Dict[str, Any]], allow_longs: bool = True):
         """
-        Executes orders with Conviction Ranking, Sector Exposure Limits,
-        and Equal Capital Slicing across available portfolio slots.
+        Executes orders with Conviction Ranking, Institutional VWAP Filter,
+        Sector Exposure Limits, ATR Volatility Parity, and Equal Capital Slicing.
         """
         # Map signals by symbol for quick lookup
         signal_map = {item["symbol"]: item for item in signals if "error" not in item}
@@ -364,6 +386,11 @@ class TradingAgent:
         # =========================================================================
         # PHASE 2: Conviction Ranking, Sector Exposure & Capital Slicing
         # =========================================================================
+        # Macro Market Regime Check
+        if not allow_longs:
+            print(f"\n🚨 [MACRO REGIME HALT] Broad index ({config.BENCHMARK_INDEX}) is BEARISH. New long buying paused.")
+            return
+
         available_slots = self.max_open_positions - len(self.active_positions)
         if available_slots <= 0:
             print(f"\n💼 [Portfolio Allocation] All {self.max_open_positions} position slots currently active. Monitoring open positions.")
@@ -386,6 +413,12 @@ class TradingAgent:
                 print(f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED (Bearish news sentiment).")
                 continue
 
+            # Institutional VWAP Filter Gate
+            if self.use_vwap_filter and not item.get("above_vwap", True):
+                vwap_val = item.get("vwap", item["price"])
+                print(f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} (Selling Pressure).")
+                continue
+
             score = self.calculate_conviction_score(item)
             item["conviction_score"] = score
             buy_candidates.append(item)
@@ -397,20 +430,21 @@ class TradingAgent:
         if self.rank_by_conviction:
             buy_candidates.sort(key=lambda x: x.get("conviction_score", 0), reverse=True)
 
-        print("\n" + "=" * 80)
+        print("\n" + "=" * 90)
         print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} BUY Setups Found | {available_slots} Slots Available)")
-        print("=" * 80)
-        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'News':<9} | {'RSI':<6} | {'Sector':<20}")
-        print("-" * 80)
+        print("=" * 90)
+        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'News':<9} | {'RSI':<6} | {'VWAP Pos':<10} | {'Sector':<20}")
+        print("-" * 90)
         for idx, cand in enumerate(buy_candidates, 1):
             sym = cand["symbol"]
             sc = cand.get("conviction_score", 0)
             bv = f"{cand.get('buy_votes', 2)}/3"
             nw = cand.get("news_sentiment", "NEUTRAL")
             rsi_str = f"{cand.get('rsi', 50.0):.1f}" if cand.get("rsi") else "N/A"
+            vwap_tag = "Above ✅" if cand.get("above_vwap") else "Below ❌"
             sec = cand.get("sector", "General")
-            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {nw:<9} | {rsi_str:<6} | {sec:<20}")
-        print("=" * 80)
+            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {nw:<9} | {rsi_str:<6} | {vwap_tag:<10} | {sec:<20}")
+        print("=" * 90)
 
         # Equal Capital Slicing: Maximum capital allowed per position slot
         max_capital_per_slot = self.daily_budget / self.max_open_positions
@@ -439,10 +473,19 @@ class TradingAgent:
                 print(f"\n🚫 [SECTOR LIMIT] Skipping #{symbol}: Sector '{sector}' already has {sec_count} active trades (Max: {self.max_sector_allocation}).")
                 continue
 
-            # Stop-Loss & Target calculation
-            stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
-            target = round(price * (1 + config.TARGET_PCT), 2)
-            risk_per_share = max(0.01, price - stop_loss)
+            # Volatility Parity Stop-Loss & Target calculation
+            if self.use_atr_volatility_sizing and cand.get("atr"):
+                atr_val = cand["atr"]
+                sl_dist = max(0.5, round(atr_val * self.atr_multiplier, 2))
+                stop_loss = round(price - sl_dist, 2)
+                target = round(price + (sl_dist * 2.0), 2) # Standard 1:2 Risk/Reward
+                risk_per_share = sl_dist
+                sizing_label = f"ATR Volatility ({self.atr_multiplier}x ATR = ₹{sl_dist:,.2f})"
+            else:
+                stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
+                target = round(price * (1 + config.TARGET_PCT), 2)
+                risk_per_share = max(0.01, price - stop_loss)
+                sizing_label = f"Fixed Stop-Loss ({config.STOP_LOSS_PCT*100:.1f}%)"
 
             # Dual-Constraint Position Sizing:
             # 1. Risk-based sizing (never risk more than MAX_RISK_PER_TRADE)
@@ -454,7 +497,8 @@ class TradingAgent:
             order_cost = round(price * qty, 2)
 
             print(f"\n[Agent Action] Executing Top-Ranked #{symbol} (Score: {score:.1f} | Sector: {sector})...")
-            print(f"               Allocating: {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f})")
+            print(f"               Risk Model : {sizing_label}")
+            print(f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f})")
 
             order_result = self.order_manager.place_order(
                 symbol=symbol,
@@ -502,9 +546,24 @@ class TradingAgent:
             self.order_manager.square_off_all_mis()
             return
 
+        # Macro Market Regime Check
+        allow_longs = True
+        if self.use_market_regime:
+            regime_info = self.regime_detector.detect_regime()
+            regime = regime_info.get("regime", "NEUTRAL")
+            nifty_p = regime_info.get("price", 0.0)
+            nifty_chg = regime_info.get("change_pct", 0.0)
+            allow_longs = regime_info.get("allow_longs", True)
+            reason = regime_info.get("reason", "")
+            chg_sign = "+" if nifty_chg >= 0 else ""
+            print("\n" + "-" * 75)
+            print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%)")
+            print(f"   Context: {reason}")
+            print("-" * 75)
+
         # Scan and trade
         signals = self.scan_watchlist(with_news=self.use_news_filter)
-        self.evaluate_and_trade(signals)
+        self.evaluate_and_trade(signals, allow_longs=allow_longs)
 
     def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
         """Runs the agent in a continuous automated loop."""
