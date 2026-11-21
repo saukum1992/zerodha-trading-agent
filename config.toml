@@ -46,6 +46,15 @@ max_risk_per_trade = 500.0
 stop_loss_pct = 0.03       # 3% Stop-Loss below buy price
 target_pct = 0.06          # 6% Profit Target above buy price (1:2 Risk/Reward)
 
+# Dynamic Trailing Stop-Loss:
+# Protects open profits by moving Stop-Loss upward as price rallies
+trailing_stop_loss = true   # Set to true to activate dynamic trailing stop-loss
+trailing_trigger_pct = 0.02 # Trail activates once position reaches +2% profit
+
+[alerts]
+# Real-time Telegram alerts for trade executions, exits, and kill-switch
+telegram_enabled = false    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env
+
 [watchlist]
 # Path to categorized stock symbols file
 source_file = "stocks.md"

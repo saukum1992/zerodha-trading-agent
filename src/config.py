@@ -21,6 +21,7 @@ if TOML_PATH.exists():
 
 trading_cfg = toml_config.get("trading", {})
 risk_cfg = toml_config.get("risk", {})
+alerts_cfg = toml_config.get("alerts", {})
 
 def load_watchlist_from_file() -> list:
     """
@@ -87,3 +88,8 @@ MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", 2000.0))
 MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", 500.0))
 STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.03))
 TARGET_PCT = float(risk_cfg.get("target_pct", 0.06))
+TRAILING_STOP_LOSS = bool(risk_cfg.get("trailing_stop_loss", True))
+TRAILING_TRIGGER_PCT = float(risk_cfg.get("trailing_trigger_pct", 0.02))
+
+# Alerts
+TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))

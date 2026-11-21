@@ -144,7 +144,65 @@ class OrderManager:
                 validity=self.kite.VALIDITY_DAY
             )
             print(f"✅ Real order placed successfully! Zerodha Order ID: {order_id}")
-            return {"status": "success", "order_id": order_id, "mode": "LIVE"}
+
+            # Place exchange-side Stop-Loss (SL-M) order immediately
+            sl_order_id = None
+            if transaction_type.upper() == "BUY" and stop_loss_price:
+                try:
+                    sl_order_id = self.kite.place_order(
+                        variety=self.kite.VARIETY_REGULAR,
+                        exchange=sdk_exchange,
+                        tradingsymbol=symbol.upper(),
+                        transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                        quantity=quantity,
+                        product=sdk_product,
+                        order_type=self.kite.ORDER_TYPE_SL_M,
+                        trigger_price=round(stop_loss_price, 1),
+                        validity=self.kite.VALIDITY_DAY
+                    )
+                    print(f"🛡️ [Exchange SL Registered] Zerodha Stop-Loss Order ID: {sl_order_id} @ Trigger: ₹{stop_loss_price:,.2f}")
+                except Exception as e:
+                    print(f"[Warning] Could not place exchange SL-M order: {e}")
+
+            return {
+                "status": "success", 
+                "order_id": order_id, 
+                "sl_order_id": sl_order_id,
+                "mode": "LIVE"
+            }
+
+    def cancel_order(self, order_id: str) -> bool:
+        """Cancels an open order on the exchange."""
+        if not order_id:
+            return False
+        if self.mode == "LIVE":
+            try:
+                self.kite.cancel_order(variety=self.kite.VARIETY_REGULAR, order_id=order_id)
+                print(f"🛡️ [Exchange Order Cancelled] Order ID: {order_id}")
+                return True
+            except Exception as e:
+                print(f"[Warning] Failed to cancel order {order_id}: {e}")
+                return False
+        return True
+
+    def modify_stop_loss(self, order_id: str, new_trigger_price: float) -> bool:
+        """Modifies trigger price of an existing exchange SL-M order."""
+        if not order_id:
+            return False
+        if self.mode == "LIVE":
+            try:
+                self.kite.modify_order(
+                    variety=self.kite.VARIETY_REGULAR,
+                    order_id=order_id,
+                    trigger_price=round(new_trigger_price, 1),
+                    order_type=self.kite.ORDER_TYPE_SL_M
+                )
+                print(f"🛡️ [Exchange SL Modified] Order {order_id} trigger price updated to ₹{new_trigger_price:,.2f}")
+                return True
+            except Exception as e:
+                print(f"[Warning] Failed to modify exchange SL order {order_id}: {e}")
+                return False
+        return True
 
     def get_orders(self) -> list:
         """Retrieves daily order book."""

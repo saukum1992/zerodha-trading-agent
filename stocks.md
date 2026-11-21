@@ -11,7 +11,6 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - MOTHERSON           # (In Portfolio) Samvardhana Motherson - Auto Components
 - SUNDRMFAST          # (In Portfolio) Sundram Fasteners - Auto Components
 - KPITTECH            # (In Portfolio) KPIT Technologies - Automotive Software
-- TATAMOTORS          # Tata Motors - Passenger & Commercial Vehicles
 - MARUTI              # Maruti Suzuki - India's Largest Car Maker
 - BAJAJ-AUTO          # Bajaj Auto - 2 & 3 Wheeler Leader
 - BHARATFORG          # Bharat Forge - Global Forging Leader
@@ -25,7 +24,6 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - TCS                 # Tata Consultancy Services - IT Market Leader
 - HCLTECH             # HCL Technologies - Cloud & Enterprise Software
 - TECHM               # Tech Mahindra - Telecom & Enterprise IT
-- LTIM                # LTIMindtree - Large-Cap IT Services
 
 ---
 
@@ -72,7 +70,6 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 ### 📡 Telecommunications & Digital Infrastructure
 - JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
 - BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
-- JIOFIN              # Jio Financial Services - Demerged Jio Digital Fintech Entity
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
 - TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
 - HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer
