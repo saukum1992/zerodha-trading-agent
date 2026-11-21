@@ -224,6 +224,10 @@ Your agent is protected by three non-negotiable risk rules in `src/execution/ris
 | :--- | :--- |
 | **Check Holdings & Available Margins** | `python -m src.fetch_holdings` |
 | **Scan Watchlist Signals** | `python main.py --scan` |
+| **Scan Signals with News Sentiment** | `python main.py --scan --with-news` |
+| **Check Stock News & Sentiment** | `python -m src.news.run_news --symbol "INFY"` |
+| **Check Macro Market News (Nifty)** | `python -m src.news.run_news --market` |
+| **Check Watchlist News Dashboard** | `python -m src.news.run_news --watchlist "M&M,IOC,HEROMOTOCO"` |
 | **Run Instant Cycle (Off-Market / Test)** | `python main.py --run-now` |
 | **Run Continuous Loop (Market Hours)** | `python main.py --loop --interval-sec 60` |
 | **Backtest a Stock (e.g. M&M 2 Years)** | `python -m src.strategy.run_backtest --symbol "M&M" --period "2y"` |
