@@ -398,7 +398,7 @@ class TradingAgent:
 
         return round(score, 1)
 
-    def evaluate_and_trade(self, signals: List[Dict[str, Any]], allow_longs: bool = True):
+    def evaluate_and_trade(self, signals: List[Dict[str, Any]], allow_longs: bool = True, ignore_hours: bool = False):
         """
         Executes orders with Conviction Ranking, Institutional VWAP Filter,
         Sector Exposure Limits, ATR Volatility Parity, and Equal Capital Slicing.
@@ -522,11 +522,12 @@ class TradingAgent:
             print(f"\n🚨 [MACRO REGIME HALT] Broad index ({config.BENCHMARK_INDEX}) is BEARISH. New long buying paused.")
             return
 
-        # Intraday Time Window Gatekeeper
-        within_window, window_reason = self.is_within_entry_window()
-        if not within_window:
-            print(f"\n⏰ [TIME WINDOW RESTRICTION] New entries paused: {window_reason}. Monitoring open positions only.")
-            return
+        # Intraday Time Window Gatekeeper (bypassed in test / ignore_hours mode)
+        if not ignore_hours:
+            within_window, window_reason = self.is_within_entry_window()
+            if not within_window:
+                print(f"\n⏰ [TIME WINDOW RESTRICTION] New entries paused: {window_reason}. Monitoring open positions only.")
+                return
 
         available_slots = self.max_open_positions - len(self.active_positions)
         if available_slots <= 0:
@@ -845,7 +846,7 @@ class TradingAgent:
 
         # Scan and trade
         signals = self.scan_watchlist(with_news=self.use_news_filter)
-        self.evaluate_and_trade(signals, allow_longs=allow_longs)
+        self.evaluate_and_trade(signals, allow_longs=allow_longs, ignore_hours=ignore_hours)
 
     def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
         """Runs the agent in a continuous automated loop with real-time Telegram command listener."""
