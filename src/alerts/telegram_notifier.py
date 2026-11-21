@@ -84,18 +84,27 @@ class TelegramNotifier:
         pnl: float, 
         return_pct: float, 
         exit_price: float,
+        net_pnl: float = None,
+        charges: float = None,
         remaining_budget: float = None
     ):
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
-        emoji = "🎯" if pnl >= 0 else "🛑"
+        display_pnl = net_pnl if net_pnl is not None else pnl
+        emoji = "🎯" if display_pnl >= 0 else "🛑"
         lines = [
             f"{emoji} <b>[{mode.upper()} POSITION CLOSED]</b>",
             f"• <b>Time</b>: <code>{now_str}</code>",
             f"• <b>Symbol</b>: <code>{symbol}</code>",
             f"• <b>Exit Price</b>: <code>₹{exit_price:,.2f}</code>",
             f"• <b>Reason</b>: {exit_reason}",
-            f"• <b>P&L</b>: <b>INR {pnl:+,.2f}</b> ({return_pct:+,.2f}%)",
         ]
+        if net_pnl is not None and charges is not None:
+            lines.append(f"• <b>Gross P&L</b>: <code>INR {pnl:+,.2f}</code> ({return_pct:+,.2f}%)")
+            lines.append(f"• <b>Taxes & Brokerage</b>: <code>-₹{charges:,.2f}</code>")
+            lines.append(f"• <b>Net Realized P&L</b>: <b>INR {net_pnl:+,.2f}</b>")
+        else:
+            lines.append(f"• <b>P&L</b>: <b>INR {pnl:+,.2f}</b> ({return_pct:+,.2f}%)")
+
         if remaining_budget is not None:
             lines.append(f"• <b>Pending Daily Budget</b>: <code>₹{remaining_budget:,.2f}</code>")
 

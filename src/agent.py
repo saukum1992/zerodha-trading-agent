@@ -16,7 +16,12 @@ from src.strategy.strategies import (
     EMACrossoverStrategy, 
     EnsembleMultiStrategy
 )
-from src.strategy.indicators import calculate_vwap, calculate_atr
+from src.strategy.indicators import (
+    calculate_vwap, 
+    calculate_atr, 
+    calculate_relative_strength, 
+    calculate_indian_market_charges
+)
 from src.strategy.market_regime import MarketRegimeDetector
 from src.execution.order_manager import OrderManager
 from src.news.news_fetcher import fetch_stock_news
@@ -61,7 +66,13 @@ class TradingAgent:
         self.use_market_regime = config.USE_MARKET_REGIME
         self.use_vwap_filter = config.USE_VWAP_FILTER
         self.use_atr_volatility_sizing = config.USE_ATR_VOLATILITY_SIZING
-        self.atr_multiplier = config.ATR_MULTIPLIER
+        self.atr_sl_multiplier = config.ATR_SL_MULTIPLIER
+        self.atr_tp_multiplier = config.ATR_TP_MULTIPLIER
+        self.use_closed_candles = config.USE_CLOSED_CANDLES
+        self.use_relative_strength = config.USE_RELATIVE_STRENGTH
+        self.use_time_window_filter = config.USE_TIME_WINDOW_FILTER
+        self.entry_start_time = config.ENTRY_START_TIME
+        self.entry_end_time = config.ENTRY_END_TIME
 
         # Flush stale offline Telegram messages on startup so only fresh live commands execute
         self.notifier.poll_commands()
@@ -122,8 +133,36 @@ class TradingAgent:
         now = datetime.now(IST)
         return now.time() >= INTRADAY_SQUARE_OFF
 
-    def _scan_symbol_worker(self, symbol: str, with_news: bool) -> Optional[Dict[str, Any]]:
-        """Worker thread to fetch candles, compute strategy consensus, and fetch news for one stock."""
+    def is_within_entry_window(self) -> tuple[bool, str]:
+        """
+        Validates if current time is within allowed entry window (e.g. 09:45 - 14:15 IST).
+        Filters morning opening auction/gap volatility and late intraday time-decay.
+        """
+        if not self.use_time_window_filter:
+            return True, "Time window filter disabled"
+        now_t = datetime.now(IST).time()
+        try:
+            sh, sm = map(int, self.entry_start_time.split(":"))
+            eh, em = map(int, self.entry_end_time.split(":"))
+            start_t = dtime(sh, sm)
+            end_t = dtime(eh, em)
+        except Exception:
+            start_t = dtime(9, 45)
+            end_t = dtime(14, 15)
+
+        if now_t < start_t:
+            return False, f"Morning volatility buffer (09:15 - {self.entry_start_time} IST)"
+        if now_t > end_t:
+            return False, f"Late intraday decay window (post-{self.entry_end_time} IST)"
+        return True, "Within allowed intraday entry window"
+
+    def _scan_symbol_worker(
+        self,
+        symbol: str,
+        with_news: bool,
+        benchmark_df: Optional[Any] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Worker thread to fetch candles, compute strategy consensus, indicators, and news for one stock."""
         try:
             df = get_historical_candles(symbol, period=self.period, interval=self.interval)
             analyzed_df = self.strategy.generate_signals(df)
@@ -132,12 +171,26 @@ class TradingAgent:
             analyzed_df["vwap"] = calculate_vwap(analyzed_df)
             analyzed_df["atr"] = calculate_atr(analyzed_df, period=14)
 
+            # Closed-Candle Signal Integrity:
+            # When use_closed_candles is True, evaluate strategy signal on the last fully closed candle (iloc[-2]).
+            # This completely eliminates mid-bar repainting and false breakout whipsaws on 15m intervals.
+            # Latest execution price is still taken from the current forming tick (iloc[-1]).
+            if self.use_closed_candles and len(analyzed_df) >= 2:
+                signal_candle = analyzed_df.iloc[-2]
+            else:
+                signal_candle = analyzed_df.iloc[-1]
+
             latest_candle = analyzed_df.iloc[-1]
             latest_close = float(latest_candle["Close"])
-            latest_signal = int(latest_candle["signal"])
+            latest_signal = int(signal_candle["signal"])
             latest_vwap = round(float(latest_candle.get("vwap", latest_close)), 2)
             latest_atr = round(float(latest_candle.get("atr", latest_close * 0.015)), 2)
             above_vwap = bool(latest_close >= latest_vwap)
+
+            # Relative Strength vs Benchmark (NIFTY 50)
+            relative_strength = 0.0
+            if self.use_relative_strength and benchmark_df is not None:
+                relative_strength = calculate_relative_strength(df, benchmark_df, window=10)
 
             action = "HOLD"
             if latest_signal == 1:
@@ -146,9 +199,9 @@ class TradingAgent:
                 action = "SELL / EXIT (Bearish)"
 
             votes_tag = ""
-            if "buy_votes" in latest_candle:
-                bv = int(latest_candle["buy_votes"])
-                sv = int(latest_candle["sell_votes"])
+            if "buy_votes" in signal_candle:
+                bv = int(signal_candle["buy_votes"])
+                sv = int(signal_candle["sell_votes"])
                 if latest_signal == 1:
                     votes_tag = f"[{bv}/3 Strategies: BUY]"
                 elif latest_signal == -1:
@@ -164,9 +217,9 @@ class TradingAgent:
                 except Exception:
                     news_sentiment = "ERROR"
 
-            buy_votes = int(latest_candle.get("buy_votes", 0)) if "buy_votes" in latest_candle else 0
-            sell_votes = int(latest_candle.get("sell_votes", 0)) if "sell_votes" in latest_candle else 0
-            rsi_val = round(float(latest_candle.get("rsi", 50.0)), 1) if "rsi" in latest_candle else None
+            buy_votes = int(signal_candle.get("buy_votes", 0)) if "buy_votes" in signal_candle else 0
+            sell_votes = int(signal_candle.get("sell_votes", 0)) if "sell_votes" in signal_candle else 0
+            rsi_val = round(float(signal_candle.get("rsi", 50.0)), 1) if "rsi" in signal_candle else None
             sector = self.stock_sectors.get(symbol, "General")
 
             return {
@@ -182,6 +235,7 @@ class TradingAgent:
                 "vwap": latest_vwap,
                 "atr": latest_atr,
                 "above_vwap": above_vwap,
+                "relative_strength": relative_strength,
                 "sector": sector
             }
         except Exception as e:
@@ -197,11 +251,19 @@ class TradingAgent:
         print(f"🔍 PARALLEL SCAN ({len(self.watchlist)} stocks) | Strategy: {self.strategy.name}")
         print("=" * 65)
 
+        # Pre-fetch Benchmark (NIFTY 50) data once for Relative Strength calculations
+        benchmark_df = None
+        if self.use_relative_strength:
+            try:
+                benchmark_df = get_historical_candles(config.BENCHMARK_INDEX, period="5d", interval=self.interval)
+            except Exception as e:
+                print(f"[Warning] Could not fetch benchmark {config.BENCHMARK_INDEX} for Relative Strength: {e}")
+
         # Run concurrent workers across watchlist
         results = {}
         with ThreadPoolExecutor(max_workers=8) as executor:
             future_to_symbol = {
-                executor.submit(self._scan_symbol_worker, sym, with_news): sym 
+                executor.submit(self._scan_symbol_worker, sym, with_news, benchmark_df): sym 
                 for sym in self.watchlist
             }
             for future in as_completed(future_to_symbol):
@@ -240,10 +302,14 @@ class TradingAgent:
     def calculate_conviction_score(self, item: Dict[str, Any]) -> float:
         """
         Calculates Multi-Factor Conviction Score (0 to 100):
-        1. Strategy Consensus (up to 35 pts): 3/3 = 35 pts, 2/3 = 20 pts
-        2. News Sentiment (up to 30 pts): BULLISH = 30 pts, NEUTRAL = 15 pts, BEARISH = 0 pts
+        1. Strategy Consensus (up to 30 pts): 3/3 = 30 pts, 2/3 = 20 pts
+        2. Relative Strength vs NIFTY 50 (up to 20 pts):
+            * RS >= +1.0% outperformance: 20 pts
+            * RS > 0.0% outperformance: 14 pts
+            * RS <= 0.0% (lagging market): 0 pts
         3. Institutional VWAP Support (20 pts): Price >= VWAP = +20 pts, Price < VWAP = 0 pts
-        4. RSI Momentum Headroom (up to 15 pts):
+        4. News Sentiment (up to 15 pts): BULLISH = 15 pts, NEUTRAL = 10 pts, BEARISH = 0 pts
+        5. RSI Momentum Headroom (up to 15 pts):
             * RSI 40-58 (sweet spot with runway): 15 pts
             * RSI < 40 (oversold bounce): 12 pts
             * RSI 58-64 (approaching peak): 8 pts
@@ -251,31 +317,40 @@ class TradingAgent:
         """
         score = 0.0
 
-        # 1. Consensus Agreement
+        # 1. Consensus Agreement (30 pts max)
         buy_votes = item.get("buy_votes", 2)
         if buy_votes >= 3:
-            score += 35.0
+            score += 30.0
         elif buy_votes == 2:
             score += 20.0
         else:
             score += 10.0
 
-        # 2. News Sentiment
-        news = str(item.get("news_sentiment", "NEUTRAL")).upper()
-        if news == "BULLISH":
-            score += 30.0
-        elif news == "NEUTRAL":
-            score += 15.0
-        elif news == "BEARISH":
-            score += 0.0
+        # 2. Relative Strength vs Benchmark (20 pts max)
+        rs = item.get("relative_strength", 0.0)
+        if rs >= 1.0:
+            score += 20.0
+        elif rs > 0.0:
+            score += 14.0
         else:
-            score += 15.0
+            score += 0.0
 
-        # 3. Institutional VWAP Support
+        # 3. Institutional VWAP Support (20 pts)
         if item.get("above_vwap", True):
             score += 20.0
 
-        # 4. RSI Headroom
+        # 4. News Sentiment (15 pts max)
+        news = str(item.get("news_sentiment", "NEUTRAL")).upper()
+        if news == "BULLISH":
+            score += 15.0
+        elif news == "NEUTRAL":
+            score += 10.0
+        elif news == "BEARISH":
+            score += 0.0
+        else:
+            score += 10.0
+
+        # 5. RSI Headroom (15 pts max)
         rsi = item.get("rsi")
         if rsi is not None:
             if 40.0 <= rsi <= 58.0:
@@ -366,8 +441,13 @@ class TradingAgent:
                         self.order_manager.cancel_order(sl_order_id)
 
                     entry_date = pos.get("entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"))
-                    pnl = round((price - entry) * qty, 2)
+                    gross_pnl = round((price - entry) * qty, 2)
                     ret_pct = round(((price - entry) / entry) * 100, 2)
+
+                    # Calculate exact Indian statutory fees & Zerodha brokerage (friction)
+                    charges_info = calculate_indian_market_charges(entry, price, qty)
+                    total_charges = charges_info["total_charges"]
+                    net_pnl = round(gross_pnl - total_charges, 2)
 
                     trade_record = {
                         "symbol": symbol,
@@ -376,20 +456,29 @@ class TradingAgent:
                         "quantity": qty,
                         "entry_price": entry,
                         "exit_price": price,
-                        "pnl": pnl,
+                        "gross_pnl": gross_pnl,
+                        "charges": total_charges,
+                        "charges_breakdown": charges_info,
+                        "pnl": net_pnl,  # PnL is recorded net of taxes & brokerage
+                        "net_pnl": net_pnl,
                         "return_pct": ret_pct,
                         "exit_reason": exit_reason,
                         "mode": self.mode
                     }
                     del self.active_positions[symbol]
                     self._save_active_positions()
+                    self._record_closed_trade(trade_record)
+
+                    # Update Risk Manager with net PnL for realistic kill-switch tracking
+                    self.order_manager.risk_manager.record_trade_result(net_pnl)
 
                     # Calculate remaining daily budget after this position is closed
                     deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
                     pending_budget = max(0.0, self.daily_budget - deployed)
 
                     self.notifier.alert_trade_closed(
-                        self.mode, symbol, exit_reason, pnl, ret_pct, price,
+                        self.mode, symbol, exit_reason, gross_pnl, ret_pct, price,
+                        net_pnl=net_pnl, charges=total_charges,
                         remaining_budget=pending_budget
                     )
 
@@ -399,6 +488,12 @@ class TradingAgent:
         # Macro Market Regime Check
         if not allow_longs:
             print(f"\n🚨 [MACRO REGIME HALT] Broad index ({config.BENCHMARK_INDEX}) is BEARISH. New long buying paused.")
+            return
+
+        # Intraday Time Window Gatekeeper
+        within_window, window_reason = self.is_within_entry_window()
+        if not within_window:
+            print(f"\n⏰ [TIME WINDOW RESTRICTION] New entries paused: {window_reason}. Monitoring open positions only.")
             return
 
         available_slots = self.max_open_positions - len(self.active_positions)
@@ -440,21 +535,23 @@ class TradingAgent:
         if self.rank_by_conviction:
             buy_candidates.sort(key=lambda x: x.get("conviction_score", 0), reverse=True)
 
-        print("\n" + "=" * 90)
+        print("\n" + "=" * 98)
         print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} BUY Setups Found | {available_slots} Slots Available)")
-        print("=" * 90)
-        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'News':<9} | {'RSI':<6} | {'VWAP Pos':<10} | {'Sector':<20}")
-        print("-" * 90)
+        print("=" * 98)
+        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'RS (Nifty)':<11} | {'News':<9} | {'RSI':<6} | {'VWAP Pos':<10} | {'Sector':<18}")
+        print("-" * 98)
         for idx, cand in enumerate(buy_candidates, 1):
             sym = cand["symbol"]
             sc = cand.get("conviction_score", 0)
             bv = f"{cand.get('buy_votes', 2)}/3"
+            rs_val = cand.get("relative_strength", 0.0)
+            rs_str = f"{rs_val:+.2f}%"
             nw = cand.get("news_sentiment", "NEUTRAL")
             rsi_str = f"{cand.get('rsi', 50.0):.1f}" if cand.get("rsi") else "N/A"
             vwap_tag = "Above ✅" if cand.get("above_vwap") else "Below ❌"
             sec = cand.get("sector", "General")
-            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {nw:<9} | {rsi_str:<6} | {vwap_tag:<10} | {sec:<20}")
-        print("=" * 90)
+            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {rs_str:<11} | {nw:<9} | {rsi_str:<6} | {vwap_tag:<10} | {sec:<18}")
+        print("=" * 98)
 
         # Equal Capital Slicing: Maximum capital allowed per position slot
         max_capital_per_slot = self.daily_budget / self.max_open_positions
@@ -486,11 +583,12 @@ class TradingAgent:
             # Volatility Parity Stop-Loss & Target calculation
             if self.use_atr_volatility_sizing and cand.get("atr"):
                 atr_val = cand["atr"]
-                sl_dist = max(0.5, round(atr_val * self.atr_multiplier, 2))
+                sl_dist = max(0.5, round(atr_val * self.atr_sl_multiplier, 2))
+                tp_dist = max(1.0, round(atr_val * self.atr_tp_multiplier, 2))
                 stop_loss = round(price - sl_dist, 2)
-                target = round(price + (sl_dist * 2.0), 2) # Standard 1:2 Risk/Reward
+                target = round(price + tp_dist, 2)
                 risk_per_share = sl_dist
-                sizing_label = f"ATR Volatility ({self.atr_multiplier}x ATR = ₹{sl_dist:,.2f})"
+                sizing_label = f"ATR Volatility (SL: -{self.atr_sl_multiplier}x ATR = ₹{sl_dist:,.2f}, TP: +{self.atr_tp_multiplier}x ATR = ₹{tp_dist:,.2f})"
             else:
                 stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
                 target = round(price * (1 + config.TARGET_PCT), 2)

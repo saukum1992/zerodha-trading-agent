@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+from typing import Dict, Any
 
 def calculate_vwap(df: pd.DataFrame) -> pd.Series:
     """
@@ -39,3 +40,68 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
     atr = tr.rolling(window=period, min_periods=1).mean()
     return atr
+
+def calculate_relative_strength(
+    stock_df: pd.DataFrame,
+    benchmark_df: pd.DataFrame,
+    window: int = 10
+) -> float:
+    """
+    Calculates Relative Strength (RS) of a stock against the Benchmark (NIFTY 50)
+    over the last `window` candles.
+    
+    Formula: Stock Return (%) - Benchmark Return (%)
+    Positive RS indicates the stock is exhibiting alpha / outperforming the market.
+    """
+    if stock_df.empty or benchmark_df.empty or len(stock_df) < window + 1 or len(benchmark_df) < window + 1:
+        return 0.0
+
+    try:
+        stock_curr = float(stock_df["Close"].iloc[-1])
+        stock_past = float(stock_df["Close"].iloc[-window - 1])
+        stock_ret = ((stock_curr - stock_past) / stock_past) * 100.0
+
+        bench_curr = float(benchmark_df["Close"].iloc[-1])
+        bench_past = float(benchmark_df["Close"].iloc[-window - 1])
+        bench_ret = ((bench_curr - bench_past) / bench_past) * 100.0
+
+        rs = round(stock_ret - bench_ret, 2)
+        return rs
+    except Exception:
+        return 0.0
+
+def calculate_indian_market_charges(buy_price: float, sell_price: float, quantity: int) -> Dict[str, float]:
+    """
+    Calculates exact statutory taxes and Zerodha brokerage for NSE Intraday Equity (MIS):
+      - Brokerage: 0.03% or ₹20/executed order, whichever is lower (Buy + Sell)
+      - STT (Securities Transaction Tax): 0.025% on Sell turnover
+      - Exchange Transaction Charges: 0.00297% on round-trip turnover (NSE)
+      - GST: 18% on (Brokerage + Exchange Txn Charges)
+      - SEBI Turnover Charges: ₹10 per crore (0.0001% on round-trip turnover)
+      - Stamp Duty: 0.003% on Buy turnover
+    """
+    buy_turnover = buy_price * quantity
+    sell_turnover = sell_price * quantity
+    total_turnover = buy_turnover + sell_turnover
+
+    buy_brokerage = min(20.0, buy_turnover * 0.0003)
+    sell_brokerage = min(20.0, sell_turnover * 0.0003)
+    total_brokerage = round(buy_brokerage + sell_brokerage, 2)
+
+    stt = round(sell_turnover * 0.00025, 2)
+    exchange_charges = round(total_turnover * 0.0000297, 2)
+    gst = round((total_brokerage + exchange_charges) * 0.18, 2)
+    sebi_charges = round(total_turnover * 0.000001, 2)
+    stamp_duty = round(buy_turnover * 0.00003, 2)
+
+    total_charges = round(total_brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty, 2)
+
+    return {
+        "brokerage": total_brokerage,
+        "stt": stt,
+        "exchange_charges": exchange_charges,
+        "gst": gst,
+        "sebi_charges": sebi_charges,
+        "stamp_duty": stamp_duty,
+        "total_charges": total_charges
+    }

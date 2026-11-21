@@ -19,6 +19,17 @@ class RiskManager:
         self.max_risk_per_trade = max_risk_per_trade
         self.max_open_positions = max_open_positions
         self.kill_switch_triggered = False
+        self.realized_daily_pnl = 0.0
+
+    def record_trade_result(self, net_pnl: float):
+        """
+        Records realized net P&L from a closed trade.
+        Triggers kill-switch if cumulative realized day loss breaches max_daily_loss.
+        """
+        self.realized_daily_pnl += net_pnl
+        if self.realized_daily_pnl <= -self.max_daily_loss:
+            self.kill_switch_triggered = True
+            print(f"\n🚨 [RMS KILL-SWITCH ACTIVATED] Cumulative realized day loss (INR {self.realized_daily_pnl:,.2f}) reached limit (-INR {self.max_daily_loss:,.2f})!")
 
     def check_daily_loss(self, kite) -> Tuple[bool, str]:
         """
@@ -27,6 +38,11 @@ class RiskManager:
         """
         if self.kill_switch_triggered:
             return False, "KILL-SWITCH ACTIVE: Max daily loss limit already reached today."
+
+        # Check internal realized tracking first
+        if self.realized_daily_pnl <= -self.max_daily_loss:
+            self.kill_switch_triggered = True
+            return False, f"KILL-SWITCH TRIGGERED: Realized loss INR {abs(self.realized_daily_pnl):,.2f} reached limit."
 
         try:
             positions = kite.positions().get("net", [])
@@ -42,7 +58,7 @@ class RiskManager:
             return True, f"Risk OK: Current Day PnL is INR {total_today_pnl:+,.2f}."
         except Exception as e:
             # In paper mode or error, check fallback
-            return True, f"Risk Check: Unable to fetch live PnL ({e}), proceeding cautiously."
+            return True, f"Risk Check: Realized PnL is INR {self.realized_daily_pnl:+,.2f}."
 
     def validate_new_order(
         self,

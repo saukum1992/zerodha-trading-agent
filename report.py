@@ -42,24 +42,31 @@ def generate_report():
     losing_trades = [t for t in trades if t["pnl"] <= 0]
 
     win_rate = (len(winning_trades) / total_trades * 100) if total_trades else 0.0
-    total_pnl = sum(t["pnl"] for t in trades)
-    gross_profit = sum(t["pnl"] for t in winning_trades)
-    gross_loss = abs(sum(t["pnl"] for t in losing_trades))
+    total_net_pnl = sum(t.get("net_pnl", t["pnl"]) for t in trades)
+    total_gross_pnl = sum(t.get("gross_pnl", t["pnl"]) for t in trades)
+    total_charges = sum(t.get("charges", 0.0) for t in trades)
+
+    gross_profit = sum(t.get("gross_pnl", t["pnl"]) for t in winning_trades)
+    gross_loss = abs(sum(t.get("gross_pnl", t["pnl"]) for t in losing_trades))
     profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
 
-    best_trade = max(trades, key=lambda x: x["pnl"]) if trades else None
-    worst_trade = min(trades, key=lambda x: x["pnl"]) if trades else None
+    best_trade = max(trades, key=lambda x: x.get("net_pnl", x["pnl"])) if trades else None
+    worst_trade = min(trades, key=lambda x: x.get("net_pnl", x["pnl"])) if trades else None
 
     # Summary Card
     print(f"Total Completed Trades : {total_trades}")
     print(f"Winning Trades         : {len(winning_trades)} ({win_rate:.1f}%)")
     print(f"Losing Trades          : {len(losing_trades)} ({100 - win_rate:.1f}%)")
-    print(f"Profit Factor          : {profit_factor:.2f}")
-    print(f"Total Realized P&L     : INR {total_pnl:+,.2f}")
+    print(f"Profit Factor (Gross)  : {profit_factor:.2f}")
+    print(f"Gross Realized P&L     : INR {total_gross_pnl:+,.2f}")
+    print(f"Total Frictions/Taxes  : -INR {total_charges:,.2f} (STT + Brokerage + GST + Stamp)")
+    print(f"Net Realized P&L       : INR {total_net_pnl:+,.2f}")
     if best_trade:
-        print(f"Best Trade             : {best_trade['symbol']} (+INR {best_trade['pnl']:,.2f} / {best_trade['return_pct']:+.2f}%)")
+        best_pnl = best_trade.get("net_pnl", best_trade["pnl"])
+        print(f"Best Trade             : {best_trade['symbol']} (+INR {best_pnl:,.2f} / {best_trade['return_pct']:+.2f}%)")
     if worst_trade:
-        print(f"Worst Trade            : {worst_trade['symbol']} (INR {worst_trade['pnl']:,.2f} / {worst_trade['return_pct']:+.2f}%)")
+        worst_pnl = worst_trade.get("net_pnl", worst_trade["pnl"])
+        print(f"Worst Trade            : {worst_trade['symbol']} (INR {worst_pnl:,.2f} / {worst_trade['return_pct']:+.2f}%)")
     print("-" * 70)
 
     # 3. Daily P&L Breakdown
@@ -85,14 +92,16 @@ def generate_report():
     if trades:
         print("\n📜 COMPLETED TRADES LEDGER:")
         df = pd.DataFrame(trades)
-        cols_to_show = ["symbol", "quantity", "entry_price", "exit_price", "pnl", "return_pct", "exit_reason"]
+        cols_to_show = ["symbol", "quantity", "entry_price", "exit_price", "gross_pnl", "charges", "pnl", "return_pct", "exit_reason"]
         df_display = df[[c for c in cols_to_show if c in df.columns]].copy()
         df_display.rename(columns={
             "symbol": "Symbol",
             "quantity": "Qty",
             "entry_price": "Buy Price",
             "exit_price": "Sell Price",
-            "pnl": "P&L (INR)",
+            "gross_pnl": "Gross P&L",
+            "charges": "Friction (₹)",
+            "pnl": "Net P&L (₹)",
             "return_pct": "Return %",
             "exit_reason": "Exit Reason"
         }, inplace=True)
