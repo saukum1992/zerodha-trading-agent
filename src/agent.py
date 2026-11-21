@@ -26,11 +26,13 @@ class TradingAgent:
         strategy_name: str = "rsi",
         watchlist: List[str] = None,
         mode: str = config.TRADING_MODE,
-        interval: str = "15m"
+        interval: str = "15m",
+        use_news_filter: bool = config.USE_NEWS_FILTER
     ):
         self.mode = mode.upper()
         self.watchlist = watchlist or config.load_watchlist_from_file()
         self.interval = interval
+        self.use_news_filter = use_news_filter
         self.order_manager = OrderManager(mode=self.mode)
         
         # Select strategy
@@ -122,6 +124,13 @@ class TradingAgent:
 
             # Scenario A: BUY signal and no open position in this stock
             if signal == 1 and symbol not in self.active_positions:
+                news_sentiment = item.get("news_sentiment", "NEUTRAL")
+                
+                # NEWS FILTER GATE: Block BUY orders if news sentiment is BEARISH
+                if self.use_news_filter and news_sentiment == "BEARISH":
+                    print(f"\n🚫 [NEWS FILTER VETO] Technical BUY signal for {symbol} BLOCKED because news sentiment is BEARISH.")
+                    continue
+
                 # Calculate Stop-Loss (3% below price)
                 stop_loss = round(price * 0.97, 2)
                 target = round(price * 1.06, 2)
@@ -130,7 +139,7 @@ class TradingAgent:
                 risk_per_share = price - stop_loss
                 qty = max(1, int(config.MAX_RISK_PER_TRADE / risk_per_share))
 
-                print(f"\n[Agent Action] BUY signal for {symbol}. Placing order for {qty} shares...")
+                print(f"\n[Agent Action] BUY signal for {symbol} confirmed ({news_sentiment} news). Placing order for {qty} shares...")
                 order_result = self.order_manager.place_order(
                     symbol=symbol,
                     transaction_type="BUY",
@@ -202,7 +211,7 @@ class TradingAgent:
             return
 
         # Scan and trade
-        signals = self.scan_watchlist()
+        signals = self.scan_watchlist(with_news=self.use_news_filter)
         self.evaluate_and_trade(signals)
 
     def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
