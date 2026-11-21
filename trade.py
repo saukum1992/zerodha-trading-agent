@@ -111,16 +111,27 @@ def cmd_alert():
     print(f"✅ Bot Token Status            : VALID (Connected to @{diag['bot_username']})")
 
     current_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not current_chat or current_chat == "ZeroTradeStockBot":
-        print(f"\n⚠️  TELEGRAM_CHAT_ID in .env is currently '{current_chat}'.")
-        print("   In Telegram, chat_id must be your numeric personal user ID, NOT the bot's username.")
+    is_invalid_format = (
+        not current_chat 
+        or current_chat == "ZeroTradeStockBot" 
+        or (current_chat.startswith("@") and not diag["chat_valid"])
+    )
+
+    if is_invalid_format:
+        if current_chat.startswith("@"):
+            print(f"\n⚠️  TELEGRAM_CHAT_ID is set to '{current_chat}'.")
+            print("   In Telegram Bot API, '@username' only works for public channels.")
+            print("   For your personal Telegram account, Telegram strictly requires your numeric user ID (e.g. 518294012).")
+        else:
+            print(f"\n⚠️  TELEGRAM_CHAT_ID in .env is currently '{current_chat}'.")
+            print("   In Telegram, chat_id must be your numeric personal user ID, NOT the bot's username.")
 
         detected = diag.get("detected_chats", [])
         if detected:
             first_chat_id = str(detected[0][0])
             first_chat_name = detected[0][1]
-            print(f"\n🎉 Auto-detected your Telegram account!")
-            print(f"   👉 User: {first_chat_name} | Your Chat ID: {first_chat_id}")
+            print(f"\n🎉 Auto-detected incoming message from your Telegram account!")
+            print(f"   👉 User: {first_chat_name} | Your Numeric Chat ID: {first_chat_id}")
 
             # Automatically update .env
             env_path = os.path.join(os.path.dirname(__file__), ".env")
@@ -139,11 +150,14 @@ def cmd_alert():
                 notifier.is_configured = True
                 current_chat = first_chat_id
         else:
-            print("\n👉 How to link your Telegram in 10 seconds:")
-            print(f"   1. Open Telegram and search for: @{diag['bot_username']}")
-            print(f"      Direct link: https://t.me/{diag['bot_username']}")
-            print("   2. Click 'Start' (or send any message like 'hello').")
-            print("   3. Run 'python trade.py alert' again — it will auto-detect your Chat ID and send a test alert!")
+            print("\n👉 How to link your account in 10 seconds:")
+            print(f"   Method 1 (Instant auto-detection):")
+            print(f"   1. Open: https://t.me/{diag['bot_username']}")
+            print("   2. Press the blue 'START' button (or send any text like 'hi').")
+            print("   3. Re-run 'python trade.py alert' — it will grab your numeric ID and auto-save it to .env!")
+            print("\n   Method 2 (Manual):")
+            print("   1. Open @userinfobot on Telegram — it replies with your numeric Id.")
+            print("   2. Put TELEGRAM_CHAT_ID=<numeric_id> in .env")
             return
 
     print(f"• Configured Chat ID           : {current_chat}")
