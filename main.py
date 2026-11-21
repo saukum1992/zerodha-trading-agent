@@ -44,6 +44,19 @@ Examples:
         help="Run a single evaluation and execution cycle immediately (ignores market hours check)"
     )
     parser.add_argument(
+        "--candle-interval",
+        type=str,
+        default="15m",
+        choices=["5m", "15m", "30m", "1h", "1d"],
+        help="Candle timeframe: 15m (default for intraday), 5m, 1h, 1d (for swing)"
+    )
+    parser.add_argument(
+        "--period",
+        type=str,
+        default="1mo",
+        help="Historical lookback window: 1mo (default), 3mo, 6mo, 1y, 2y"
+    )
+    parser.add_argument(
         "--loop",
         action="store_true",
         help="Run continuously in a loop"
@@ -65,7 +78,9 @@ Examples:
     agent = TradingAgent(
         strategy_name=args.strategy,
         watchlist=stocks,
-        mode=config.TRADING_MODE
+        mode=config.TRADING_MODE,
+        interval=args.candle_interval,
+        period=args.period
     )
 
     if args.scan:

@@ -38,11 +38,13 @@ class TradingAgent:
         watchlist: List[str] = None,
         mode: str = config.TRADING_MODE,
         interval: str = "15m",
+        period: str = "1mo",
         use_news_filter: bool = config.USE_NEWS_FILTER
     ):
         self.mode = mode.upper()
         self.watchlist = watchlist or config.load_watchlist_from_file()
         self.interval = interval
+        self.period = period
         self.use_news_filter = use_news_filter
         self.order_manager = OrderManager(mode=self.mode)
         
@@ -115,7 +117,7 @@ class TradingAgent:
         for symbol in self.watchlist:
             try:
                 # Fetch recent candles for analysis
-                df = get_historical_candles(symbol, period="1mo", interval=self.interval)
+                df = get_historical_candles(symbol, period=self.period, interval=self.interval)
                 analyzed_df = self.strategy.generate_signals(df)
 
                 latest_candle = analyzed_df.iloc[-1]
