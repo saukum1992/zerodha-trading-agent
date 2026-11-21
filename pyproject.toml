@@ -1,0 +1,18 @@
+[project]
+name = "zerodha-trading-agent"
+version = "0.1.0"
+description = "Algorithmic Trading Agent for Zerodha Kite Connect with Multi-Strategy Ensemble & News Sentiment"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "kiteconnect>=5.0.0",
+    "python-dotenv>=1.0.0",
+    "pyotp>=2.9.0",
+    "pandas>=2.0.0",
+    "yfinance>=0.2.0",
+    "requests>=2.31.0"
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,47 @@
+# ==============================================================================
+# 🛠️ Zerodha Trading Agent — Master Configuration (config.toml)
+# Edit your settings here. No need to pass runtime flags on the command line!
+# ==============================================================================
+
+[trading]
+# Execution Mode: "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
+mode = "PAPER"
+
+# Strategy Engine:
+# - "ensemble"   : Recommended. SuperTrend + EMA Crossover + RSI in majority voting consensus.
+# - "supertrend" : ATR Trend-Following
+# - "rsi"        : RSI Oversold/Overbought Mean Reversion
+# - "ema"        : 9/21 Exponential Moving Average Crossover
+strategy = "ensemble"
+
+# Timeframe for Strategy Candles:
+# - "15m" : Recommended for intraday trading
+# - "5m"  : Scalping
+# - "1h"  : Hourly trend
+# - "1d"  : Daily swing trading
+candle_interval = "15m"
+
+# Historical lookback period: "1mo", "3mo", "6mo", "1y", "2y"
+lookback_period = "1mo"
+
+# Polling interval in seconds during continuous live market hours loop
+poll_interval_sec = 60
+
+# Dual-Filter News Gatekeeper:
+# When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
+use_news_filter = true
+
+[risk]
+# Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR
+max_daily_loss = 2000.0
+
+# Maximum allowed capital loss on any single trade in INR
+max_risk_per_trade = 500.0
+
+# Pre-set Stop-Loss and Target percentages
+stop_loss_pct = 0.03       # 3% Stop-Loss below buy price
+target_pct = 0.06          # 6% Profit Target above buy price (1:2 Risk/Reward)
+
+[watchlist]
+# Path to categorized stock symbols file
+source_file = "stocks.md"

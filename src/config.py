@@ -1,4 +1,5 @@
 import os
+import tomllib
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -6,7 +7,20 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
 TOKEN_FILE_PATH = BASE_DIR / "access_token.txt"
+TOML_PATH = BASE_DIR / "config.toml"
 STOCKS_FILE_PATH = BASE_DIR / "stocks.md"
+
+# Load config.toml
+toml_config = {}
+if TOML_PATH.exists():
+    try:
+        with open(TOML_PATH, "rb") as f:
+            toml_config = tomllib.load(f)
+    except Exception as e:
+        print(f"[Warning] Could not parse config.toml: {e}")
+
+trading_cfg = toml_config.get("trading", {})
+risk_cfg = toml_config.get("risk", {})
 
 def load_watchlist_from_file() -> list:
     """
@@ -14,11 +28,16 @@ def load_watchlist_from_file() -> list:
     Only parses list items (starting with -, *, or numbers) or standalone symbols.
     Ignores prose, sentences, headers, comments, and empty lines.
     """
-    if not STOCKS_FILE_PATH.exists():
+    source_filename = toml_config.get("watchlist", {}).get("source_file", "stocks.md")
+    target_path = BASE_DIR / source_filename
+    if not target_path.exists():
+        target_path = STOCKS_FILE_PATH
+
+    if not target_path.exists():
         return ["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"]
 
     stocks = []
-    with open(STOCKS_FILE_PATH, "r", encoding="utf-8") as f:
+    with open(target_path, "r", encoding="utf-8") as f:
         for line in f:
             raw = line.strip()
             # Ignore headers, markdown dividers, comments, empty lines
@@ -41,10 +60,10 @@ def load_watchlist_from_file() -> list:
     seen = set()
     return [s for s in stocks if not (s in seen or seen.add(s))]
 
-# Load .env file
+# Load .env file for private credentials
 load_dotenv(dotenv_path=ENV_PATH)
 
-# Kite API Keys
+# Kite API Keys (Always from .env for security)
 API_KEY = os.getenv("ZERODHA_API_KEY", "").strip()
 API_SECRET = os.getenv("ZERODHA_API_SECRET", "").strip()
 REDIRECT_URL = os.getenv("REDIRECT_URL", "http://127.0.0.1").strip()
@@ -54,8 +73,16 @@ USER_ID = os.getenv("ZERODHA_USER_ID", "").strip()
 PASSWORD = os.getenv("ZERODHA_PASSWORD", "").strip()
 TOTP_KEY = os.getenv("ZERODHA_TOTP_KEY", "").strip()
 
-# Risk & Execution Config
-TRADING_MODE = os.getenv("TRADING_MODE", "PAPER").upper()
-MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "2000"))
-MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "500"))
-USE_NEWS_FILTER = os.getenv("USE_NEWS_FILTER", "true").lower() in ("true", "1", "yes")
+# Settings from config.toml (with .env fallback)
+TRADING_MODE = trading_cfg.get("mode", os.getenv("TRADING_MODE", "PAPER")).upper()
+STRATEGY = trading_cfg.get("strategy", "ensemble").lower()
+CANDLE_INTERVAL = trading_cfg.get("candle_interval", "15m")
+LOOKBACK_PERIOD = trading_cfg.get("lookback_period", "1mo")
+POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
+USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", os.getenv("USE_NEWS_FILTER", "true").lower() in ("true", "1", "yes")))
+
+# Risk parameters from config.toml
+MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", os.getenv("MAX_DAILY_LOSS", "2000")))
+MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", os.getenv("MAX_RISK_PER_TRADE", "500")))
+STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.03))
+TARGET_PCT = float(risk_cfg.get("target_pct", 0.06))
