@@ -59,11 +59,15 @@ target_pct = 0.030          # 3.0% Profit Target above buy price (1:2 Risk/Rewar
 # Dynamic Trailing Stop-Loss:
 # Protects open profits by moving Stop-Loss upward as price rallies
 trailing_stop_loss = true   # Set to true to activate dynamic trailing stop-loss
-trailing_trigger_pct = 0.01 # Trail activates once position reaches +1% profit (locks gains early)
+trailing_trigger_pct = 0.015 # Trail activates once position reaches +1.5% profit (allows intraday breathing room)
 
 # Maximum concurrent open positions (guarantees equal capital slicing)
-# Daily budget is divided across these slots: ₹50,000 / 5 = ₹10,000 max per position
-max_open_positions = 5
+# Capital concentrated into 3 slots (e.g. ₹76k / 3 = ~₹25k per slot) to cut flat ₹20 Zerodha brokerage drag by 40%
+max_open_positions = 3
+
+# Minimum Composite Conviction Hurdle (0 to 100):
+# Only pristine A+ setups crossing this score trigger execution, drastically lowering turnover fee drag
+min_conviction_score = 75.0
 
 # Maximum allowed concurrent positions from the same industry sector
 # Prevents overexposure to a single sector (e.g., max 2 Auto or max 2 IT stocks)
@@ -79,6 +83,18 @@ rank_by_conviction = true
 # Only confirms BUY signals if the stock price is trading above its intraday VWAP.
 # Prevents buying into institutional distribution.
 use_vwap_filter = true
+
+# Trend Strength Gate (ADX Filter):
+# Only confirms trend-breakout BUY signals if ADX(14) >= 22.0.
+# Silences trend indicators during choppy / range-bound consolidation regimes.
+use_adx_filter = true
+adx_threshold = 22.0
+
+# Institutional Volume Confirmation (RVol Gate):
+# Requires breakout candle volume to exceed 1.25x the 20-period Volume SMA.
+# Filters out low-liquidity retail traps and false breakouts.
+use_volume_filter = true
+volume_multiplier = 1.25
 
 # Macro Market Regime Gatekeeper:
 # Analyzes the benchmark index (^NSEI - NIFTY 50) before individual stock execution.
@@ -103,12 +119,15 @@ use_closed_candles = true
 # Boosts conviction for stocks displaying positive alpha / outperformance over NIFTY 50.
 use_relative_strength = true
 
-# Intraday Trading Time Windows (IST):
-# Rejects new long entries during early morning auction chaos (09:15-09:45)
-# and late afternoon decay (post-14:15) where 15m trends lack runway before 15:15 square-off.
+# Intraday Trading Time Windows & Midday Blackout (IST):
+# - Entry window: 09:45 to 14:15 IST
+# - Midday Blackout (11:30 - 13:15 IST): Freezes new entries during low-volume lunch consolidation chop
 use_time_window_filter = true
 entry_start_time = "09:45"
 entry_end_time = "14:15"
+use_midday_blackout = true
+midday_blackout_start = "11:30"
+midday_blackout_end = "13:15"
 
 # India VIX Volatility Governor:
 # Checks India VIX (^INDIAVIX). If VIX > 22.0 (high market fear / volatile whipsaws),

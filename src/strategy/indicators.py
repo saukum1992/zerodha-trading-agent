@@ -41,6 +41,70 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     atr = tr.rolling(window=period, min_periods=1).mean()
     return atr
 
+def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    """
+    Calculates Average Directional Index (ADX) using Wilder's smoothing.
+    Identifies whether the market/stock is in a strong trending regime (ADX >= 22)
+    or in a choppy/range-bound consolidation regime (ADX < 20).
+    """
+    if len(df) < period + 2:
+        return pd.Series(0.0, index=df.index)
+
+    data = df.copy()
+    high = data["High"]
+    low = data["Low"]
+    close = data["Close"]
+    prev_close = close.shift(1)
+
+    up_move = high - high.shift(1)
+    down_move = low.shift(1) - low
+
+    pos_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    neg_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+
+    tr1 = high - low
+    tr2 = (high - prev_close).abs()
+    tr3 = (low - prev_close).abs()
+    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+
+    # Wilder's exponential smoothing (alpha = 1 / period)
+    alpha = 1.0 / period
+    tr_smooth = tr.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+    pos_dm_smooth = pd.Series(pos_dm, index=data.index).ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+    neg_dm_smooth = pd.Series(neg_dm, index=data.index).ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+
+    pos_di = 100.0 * (pos_dm_smooth / tr_smooth.replace(0, np.nan))
+    neg_di = 100.0 * (neg_dm_smooth / tr_smooth.replace(0, np.nan))
+
+    di_sum = (pos_di + neg_di).replace(0, np.nan)
+    dx = 100.0 * ((pos_di - neg_di).abs() / di_sum)
+    adx = dx.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+
+    return adx.fillna(0.0)
+
+def calculate_relative_volume(df: pd.DataFrame, window: int = 20) -> float:
+    """
+    Calculates Relative Volume (RVol) of the signal candle compared to its 20-period SMA.
+    RVol >= 1.25 indicates strong institutional volume backing the candle.
+    RVol < 1.0 indicates below-average retail drift (high false breakout risk).
+    """
+    if len(df) < window + 2 or "Volume" not in df.columns:
+        return 1.0
+
+    try:
+        vol = df["Volume"]
+        # Use candles preceding the signal candle to establish baseline
+        avg_vol = vol.iloc[-window - 2 : -2].mean()
+        signal_vol = vol.iloc[-2]
+
+        if avg_vol <= 0:
+            return 1.0
+
+        rvol = round(float(signal_vol) / float(avg_vol), 2)
+        return max(0.0, rvol)
+    except Exception:
+        return 1.0
+
 def calculate_relative_strength(
     stock_df: pd.DataFrame,
     benchmark_df: pd.DataFrame,

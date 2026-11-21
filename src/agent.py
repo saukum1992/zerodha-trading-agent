@@ -20,6 +20,8 @@ from src.strategy.indicators import (
     calculate_vwap, 
     calculate_atr, 
     calculate_relative_strength, 
+    calculate_adx,
+    calculate_relative_volume,
     calculate_indian_market_charges
 )
 from src.strategy.market_regime import MarketRegimeDetector
@@ -59,6 +61,7 @@ class TradingAgent:
         self.notifier = TelegramNotifier()
         self.stock_sectors = config.load_watchlist_sectors()
         self.max_open_positions = config.MAX_OPEN_POSITIONS
+        self.min_conviction_score = config.MIN_CONVICTION_SCORE
         self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
         self.rank_by_conviction = config.RANK_BY_CONVICTION
         self.use_live_portfolio_margin = config.USE_LIVE_PORTFOLIO_MARGIN
@@ -72,6 +75,10 @@ class TradingAgent:
         self.regime_detector = MarketRegimeDetector(benchmark_symbol=config.BENCHMARK_INDEX)
         self.use_market_regime = config.USE_MARKET_REGIME
         self.use_vwap_filter = config.USE_VWAP_FILTER
+        self.use_adx_filter = config.USE_ADX_FILTER
+        self.adx_threshold = config.ADX_THRESHOLD
+        self.use_volume_filter = config.USE_VOLUME_FILTER
+        self.volume_multiplier = config.VOLUME_MULTIPLIER
         self.use_atr_volatility_sizing = config.USE_ATR_VOLATILITY_SIZING
         self.atr_sl_multiplier = config.ATR_SL_MULTIPLIER
         self.atr_tp_multiplier = config.ATR_TP_MULTIPLIER
@@ -80,6 +87,9 @@ class TradingAgent:
         self.use_time_window_filter = config.USE_TIME_WINDOW_FILTER
         self.entry_start_time = config.ENTRY_START_TIME
         self.entry_end_time = config.ENTRY_END_TIME
+        self.use_midday_blackout = config.USE_MIDDAY_BLACKOUT
+        self.midday_blackout_start = config.MIDDAY_BLACKOUT_START
+        self.midday_blackout_end = config.MIDDAY_BLACKOUT_END
 
         # Flush stale offline Telegram messages on startup so only fresh live commands execute
         self.notifier.poll_commands()
@@ -168,7 +178,8 @@ class TradingAgent:
     def is_within_entry_window(self) -> tuple[bool, str]:
         """
         Validates if current time is within allowed entry window (e.g. 09:45 - 14:15 IST).
-        Filters morning opening auction/gap volatility and late intraday time-decay.
+        Filters morning opening auction/gap volatility, midday lunch consolidation chop,
+        and late intraday time-decay.
         """
         if not self.use_time_window_filter:
             return True, "Time window filter disabled"
@@ -186,6 +197,19 @@ class TradingAgent:
             return False, f"Morning volatility buffer (09:15 - {self.entry_start_time} IST)"
         if now_t > end_t:
             return False, f"Late intraday decay window (post-{self.entry_end_time} IST)"
+
+        # Midday lunch consolidation blackout (11:30 - 13:15 IST)
+        if self.use_midday_blackout:
+            try:
+                b_sh, b_sm = map(int, self.midday_blackout_start.split(":"))
+                b_eh, b_em = map(int, self.midday_blackout_end.split(":"))
+                blackout_start = dtime(b_sh, b_sm)
+                blackout_end = dtime(b_eh, b_em)
+                if blackout_start <= now_t <= blackout_end:
+                    return False, f"Midday lunch consolidation blackout ({self.midday_blackout_start} - {self.midday_blackout_end} IST)"
+            except Exception:
+                pass
+
         return True, "Within allowed intraday entry window"
 
     def _scan_symbol_worker(
@@ -199,9 +223,11 @@ class TradingAgent:
             df = get_historical_candles(symbol, period=self.period, interval=self.interval)
             analyzed_df = self.strategy.generate_signals(df)
 
-            # Institutional Indicators: Intraday VWAP & ATR Volatility
+            # Institutional Indicators: Intraday VWAP, ATR Volatility & Trend Strength (ADX)
             analyzed_df["vwap"] = calculate_vwap(analyzed_df)
             analyzed_df["atr"] = calculate_atr(analyzed_df, period=14)
+            analyzed_df["adx"] = calculate_adx(analyzed_df, period=14)
+            rvol = calculate_relative_volume(analyzed_df, window=20)
 
             # Closed-Candle Signal Integrity:
             # When use_closed_candles is True, evaluate strategy signal on the last fully closed candle (iloc[-2]).
@@ -217,6 +243,7 @@ class TradingAgent:
             latest_signal = int(signal_candle["signal"])
             latest_vwap = round(float(latest_candle.get("vwap", latest_close)), 2)
             latest_atr = round(float(latest_candle.get("atr", latest_close * 0.015)), 2)
+            latest_adx = round(float(signal_candle.get("adx", 25.0)), 1)
             above_vwap = bool(latest_close >= latest_vwap)
 
             # Relative Strength vs Benchmark (NIFTY 50)
@@ -268,6 +295,8 @@ class TradingAgent:
                 "atr": latest_atr,
                 "above_vwap": above_vwap,
                 "relative_strength": relative_strength,
+                "adx": latest_adx,
+                "rvol": rvol,
                 "sector": sector
             }
         except Exception as e:
@@ -333,30 +362,38 @@ class TradingAgent:
 
     def calculate_conviction_score(self, item: Dict[str, Any]) -> float:
         """
-        Calculates Multi-Factor Conviction Score (0 to 100):
-        1. Strategy Consensus (up to 30 pts): 3/3 = 30 pts, 2/3 = 20 pts
+        Calculates Quantitative Multi-Factor Conviction Score (0 to 100):
+        1. Strategy Consensus (up to 25 pts): 3/3 = 25 pts, 2/3 = 18 pts
         2. Relative Strength vs NIFTY 50 (up to 20 pts):
             * RS >= +1.0% outperformance: 20 pts
             * RS > 0.0% outperformance: 14 pts
             * RS <= 0.0% (lagging market): 0 pts
-        3. Institutional VWAP Support (20 pts): Price >= VWAP = +20 pts, Price < VWAP = 0 pts
-        4. News Sentiment (up to 15 pts): BULLISH = 15 pts, NEUTRAL = 10 pts, BEARISH = 0 pts
-        5. RSI Momentum Headroom (up to 15 pts):
-            * RSI 40-58 (sweet spot with runway): 15 pts
-            * RSI < 40 (oversold bounce): 12 pts
-            * RSI 58-64 (approaching peak): 8 pts
-            * RSI >= 65 (near overbought): 3 pts
+        3. Institutional VWAP Support (15 pts): Price >= VWAP = +15 pts, Price < VWAP = 0 pts
+        4. ADX Trend Strength (up to 15 pts):
+            * ADX >= 25.0 (Strong trend): 15 pts
+            * ADX 22.0 - 25.0 (Moderate trend): 10 pts
+            * ADX < 22.0 (Chop / consolidation): 0 pts
+        5. Relative Volume (RVol) Confirmation (up to 10 pts):
+            * RVol >= 1.50x (Heavy institutional volume): 10 pts
+            * RVol >= 1.25x (Above-average volume): 7 pts
+            * RVol >= 1.00x (Average volume): 4 pts
+            * RVol < 1.00x (Thin retail volume): 0 pts
+        6. News Sentiment (up to 10 pts): BULLISH = 10 pts, NEUTRAL = 7 pts, BEARISH = 0 pts
+        7. RSI Momentum Runway (up to 5 pts):
+            * RSI 40-60 (optimal breakout headroom): 5 pts
+            * RSI < 40 or 60-68: 2 pts
+            * RSI >= 68 (near overbought): 0 pts
         """
         score = 0.0
 
-        # 1. Consensus Agreement (30 pts max)
+        # 1. Consensus Agreement (25 pts max)
         buy_votes = item.get("buy_votes", 2)
         if buy_votes >= 3:
-            score += 30.0
+            score += 25.0
         elif buy_votes == 2:
-            score += 20.0
+            score += 18.0
         else:
-            score += 10.0
+            score += 8.0
 
         # 2. Relative Strength vs Benchmark (20 pts max)
         rs = item.get("relative_strength", 0.0)
@@ -367,34 +404,50 @@ class TradingAgent:
         else:
             score += 0.0
 
-        # 3. Institutional VWAP Support (20 pts)
+        # 3. Institutional VWAP Support (15 pts)
         if item.get("above_vwap", True):
-            score += 20.0
+            score += 15.0
 
-        # 4. News Sentiment (15 pts max)
+        # 4. ADX Trend Strength (15 pts max)
+        adx = item.get("adx", 25.0)
+        if adx >= 25.0:
+            score += 15.0
+        elif adx >= 22.0:
+            score += 10.0
+        else:
+            score += 0.0
+
+        # 5. Relative Volume (RVol) Confirmation (10 pts max)
+        rvol = item.get("rvol", 1.0)
+        if rvol >= 1.5:
+            score += 10.0
+        elif rvol >= 1.25:
+            score += 7.0
+        elif rvol >= 1.0:
+            score += 4.0
+        else:
+            score += 0.0
+
+        # 6. News Sentiment (10 pts max)
         news = str(item.get("news_sentiment", "NEUTRAL")).upper()
         if news == "BULLISH":
-            score += 15.0
+            score += 10.0
         elif news == "NEUTRAL":
-            score += 10.0
-        elif news == "BEARISH":
-            score += 0.0
+            score += 7.0
         else:
-            score += 10.0
+            score += 0.0
 
-        # 5. RSI Headroom (15 pts max)
+        # 7. RSI Momentum Runway (5 pts max)
         rsi = item.get("rsi")
         if rsi is not None:
-            if 40.0 <= rsi <= 58.0:
-                score += 15.0
-            elif rsi < 40.0:
-                score += 12.0
-            elif 58.0 < rsi <= 64.0:
-                score += 8.0
+            if 40.0 <= rsi <= 60.0:
+                score += 5.0
+            elif rsi < 40.0 or (60.0 < rsi <= 68.0):
+                score += 2.0
             else:
-                score += 3.0
+                score += 0.0
         else:
-            score += 10.0
+            score += 3.0
 
         return round(score, 1)
 
@@ -557,7 +610,23 @@ class TradingAgent:
                 print(f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} (Selling Pressure).")
                 continue
 
+            # Trend Strength Gate (ADX Filter)
+            adx_val = item.get("adx", 25.0)
+            if self.use_adx_filter and adx_val < self.adx_threshold:
+                print(f"🚫 [ADX CHOP VETO] Technical BUY for {symbol} BLOCKED: ADX {adx_val:.1f} < {self.adx_threshold} (Range-bound/Chop Regime).")
+                continue
+
+            # Institutional Volume Confirmation Gate
+            rvol_val = item.get("rvol", 1.0)
+            if self.use_volume_filter and rvol_val < self.volume_multiplier:
+                print(f"🚫 [VOLUME VETO] Technical BUY for {symbol} BLOCKED: RVol {rvol_val:.2f}x < {self.volume_multiplier}x (Lack of Institutional Volume).")
+                continue
+
             score = self.calculate_conviction_score(item)
+            if score < self.min_conviction_score:
+                print(f"🚫 [CONVICTION GATE] Technical BUY for {symbol} BLOCKED: Score {score:.1f} < {self.min_conviction_score} hurdle.")
+                continue
+
             item["conviction_score"] = score
             buy_candidates.append(item)
 
@@ -568,23 +637,24 @@ class TradingAgent:
         if self.rank_by_conviction:
             buy_candidates.sort(key=lambda x: x.get("conviction_score", 0), reverse=True)
 
-        print("\n" + "=" * 98)
-        print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} BUY Setups Found | {available_slots} Slots Available)")
-        print("=" * 98)
-        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'RS (Nifty)':<11} | {'News':<9} | {'RSI':<6} | {'VWAP Pos':<10} | {'Sector':<18}")
-        print("-" * 98)
+        print("\n" + "=" * 115)
+        print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} A+ Setups Found | {available_slots} Slots Available | Hurdle: {self.min_conviction_score})")
+        print("=" * 115)
+        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'RS (Nifty)':<11} | {'ADX':<6} | {'RVol':<6} | {'News':<9} | {'VWAP':<9} | {'Sector':<18}")
+        print("-" * 115)
         for idx, cand in enumerate(buy_candidates, 1):
             sym = cand["symbol"]
             sc = cand.get("conviction_score", 0)
             bv = f"{cand.get('buy_votes', 2)}/3"
             rs_val = cand.get("relative_strength", 0.0)
             rs_str = f"{rs_val:+.2f}%"
+            adx_str = f"{cand.get('adx', 0.0):.1f}"
+            rvol_str = f"{cand.get('rvol', 1.0):.2f}x"
             nw = cand.get("news_sentiment", "NEUTRAL")
-            rsi_str = f"{cand.get('rsi', 50.0):.1f}" if cand.get("rsi") else "N/A"
             vwap_tag = "Above ✅" if cand.get("above_vwap") else "Below ❌"
             sec = cand.get("sector", "General")
-            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {rs_str:<11} | {nw:<9} | {rsi_str:<6} | {vwap_tag:<10} | {sec:<18}")
-        print("=" * 98)
+            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {rs_str:<11} | {adx_str:<6} | {rvol_str:<6} | {nw:<9} | {vwap_tag:<9} | {sec:<18}")
+        print("=" * 115)
 
         # Equal Capital Slicing: Maximum capital allowed per position slot
         max_capital_per_slot = self.daily_budget / self.max_open_positions
