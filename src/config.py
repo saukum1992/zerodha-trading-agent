@@ -21,17 +21,20 @@ def load_watchlist_from_file() -> list:
     with open(STOCKS_FILE_PATH, "r", encoding="utf-8") as f:
         for line in f:
             raw = line.strip()
-            # Ignore headers, markdown comments, empty lines
-            if not raw or raw.startswith("#") or raw.startswith("<!--") or raw.startswith(">"):
+            # Ignore headers, markdown dividers, comments, empty lines
+            if not raw or raw.startswith(("#", "---", "___", "<!--", ">")):
                 continue
 
             # Only accept lines that explicitly start with a list bullet (-, *, •, or 1.)
             if raw.startswith(("-", "*", "•")) or (raw[0].isdigit() and "." in raw[:3]):
                 clean = raw.lstrip("-*•0123456789. \t").strip()
-                # Take first word (ticker)
+                if not clean:
+                    continue
+                # Take first word (ticker symbol)
                 symbol = clean.split()[0].replace("`", "").strip().upper()
-                # Must be a valid ticker format (letters, digits, &, ^, and reasonable length)
-                if symbol and 1 <= len(symbol) <= 15 and symbol.isalnum() or "&" in symbol or "^" in symbol:
+                # Valid ticker check (alphanumeric, hyphens, &, ^)
+                valid_chars = symbol.replace("-", "").replace("&", "").replace("^", "")
+                if symbol and 1 <= len(symbol) <= 15 and valid_chars.isalnum():
                     stocks.append(symbol)
 
     # Return unique list while preserving order
