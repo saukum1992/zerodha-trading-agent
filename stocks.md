@@ -37,6 +37,7 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 - AXISBANK            # Axis Bank - Major Private Bank
 - KOTAKBANK           # Kotak Mahindra Bank - Private Banking & Wealth
 - BAJFINANCE          # Bajaj Finance - Non-Banking Financial Leader
+- JIOFIN              # Jio Financial Services - Digital Lending, Payments & Insurance
 
 ---
 
@@ -70,6 +71,7 @@ Stocks are organized by industry sector, including all stocks from your Zerodha 
 
 ### 📡 Telecommunications & Digital Infrastructure
 - BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
+- JIOFIN              # Jio Financial Services - Demerged Jio Digital Fintech Entity
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
 - TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
 - HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer
