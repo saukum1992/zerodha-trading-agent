@@ -139,6 +139,12 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     df.index = pd.to_datetime(df.index)
     df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     df.dropna(inplace=True)
+
+    # Persist historical candles to CSV cache for offline inspection and backtesting
+    safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
+    cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+    df.to_csv(cache_file)
+
     return df
 
 def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
