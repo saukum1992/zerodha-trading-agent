@@ -13,70 +13,84 @@ This document contains native Mermaid.js diagrams mapping the architecture, orde
 flowchart TD
     subgraph MacroRegime ["0. Macro Market Regime Gatekeeper"]
         Nifty["NIFTY 50 (^NSEI)"] --> RegimeCalc["EMA 9 & 21 Trend Classifier"]
+        VIX["India VIX (^INDIAVIX)"] --> VIXCheck{"VIX > 22.0?"}
+        VIXCheck -->|Yes| VIXCut["Cut Daily Budget by 50%"]
+        VIXCheck -->|No| FullBudget["Deploy Full Budget (2X MIS)"]
         RegimeCalc --> RegimeCheck{"NIFTY 50 Regime?"}
         RegimeCheck -->|BEARISH Downtrend| HaltLongs["🚨 HALT: Block Long Buys"]
         RegimeCheck -->|BULLISH or NEUTRAL| AllowLongs["✅ Macro Clear: Trading Permitted"]
     end
 
-    subgraph Ingestion ["1. Target Universe"]
-        Stocks["stocks.md (36+ Symbols)"] --> Config["config.toml Settings"]
+    subgraph Ingestion ["1. Target Universe & Cache"]
+        Stocks["stocks.md (33 Liquid Symbols)"] --> Tokens["instruments_cache.json (10,481 Tokens)"]
+        Tokens --> Config["config.toml Master Settings"]
     end
 
     subgraph ParallelScan ["2. High-Speed Parallel Engine"]
         AllowLongs & Config --> Pool["ThreadPoolExecutor (8 Worker Threads)"]
-        Pool --> YF["yfinance OHLCV Candles"]
+        Pool --> KiteHist["Zerodha Kite Historical API (15m Candles)"]
         Pool --> News["NLP News Sentiment Analyzer"]
-        Pool --> Indicators["VWAP & ATR (14) Engine"]
+        Pool --> Indicators["VWAP, ATR, ADX & RVol Engine"]
     end
 
     subgraph Consensus ["3. Multi-Strategy Consensus Engine"]
-        YF --> ST["SuperTrend (10, 3.0)"]
-        YF --> EMA["EMA Cross (9 / 21)"]
-        YF --> RSI["RSI Mean Rev (14, 35/65)"]
+        KiteHist --> ClosedCheck["Closed-Candle Integrity (iloc[-2])"]
+        ClosedCheck --> ST["SuperTrend (10, 3.0)"]
+        ClosedCheck --> EMA["EMA Cross (9 / 21)"]
+        ClosedCheck --> RSI["RSI Mean Rev (14, 30/70)"]
         ST & EMA & RSI --> Vote{"Consensus Check: At least 2/3 agree?"}
         Vote -->|No| Hold["HOLD: Low Conviction"]
         Vote -->|Yes| Signal["BUY Signal Generated"]
     end
 
-    subgraph Filters ["4. Dual Institutional Filters (News & VWAP)"]
+    subgraph Filters ["4. Institutional Gatekeepers (ADX, RVol, News & VWAP)"]
         Signal --> Gate1{"Is News Sentiment BEARISH?"}
         News -.-> Gate1
         Gate1 -->|Yes| Veto1["🚫 NEWS VETO: Order Blocked"]
-        Gate1 -->|No| Gate2{"Is Price >= Intraday VWAP?"}
+        Gate1 -->|No| Gate2{"Is ADX(14) >= 22.0?"}
         Indicators -.-> Gate2
-        Gate2 -->|No: Below VWAP| Veto2["🚫 VWAP VETO: Institutional Distribution"]
-        Gate2 -->|Yes: Above VWAP| Candidate["Candidate BUY Setup"]
+        Gate2 -->|No: Choppy Regime| Veto2["🚫 ADX CHOP VETO: Market in Consolidation"]
+        Gate2 -->|Yes: Trending| Gate3{"Is RVol >= 1.25x 20-SMA?"}
+        Indicators -.-> Gate3
+        Gate3 -->|No: Low Volume| Veto3["🚫 VOLUME VETO: Lack of Institutional Volume"]
+        Gate3 -->|Yes: High Volume| Gate4{"Is Price >= Intraday VWAP?"}
+        Indicators -.-> Gate4
+        Gate4 -->|No: Below VWAP| Veto4["🚫 VWAP VETO: Institutional Distribution"]
+        Gate4 -->|Yes: Above VWAP| Candidate["Candidate BUY Setup"]
     end
 
-    subgraph RankingEngine ["5. Conviction Ranking & Volatility Parity"]
-        Candidate --> Scorer["Multi-Factor Score (0-100):<br/>Consensus (35) + News (30) + VWAP (20) + RSI (15)"]
-        Scorer --> Leaderboard["Sort Leaderboard: Descending Conviction"]
+    subgraph RankingEngine ["5. Quantitative Conviction Ranking (100 Pts)"]
+        Candidate --> Scorer["Score = Consensus (25) + RS Alpha (20) + VWAP (15) + ADX (15) + RVol (10) + News (10) + RSI (5)"]
+        Scorer --> Hurdle{"Conviction Score >= min_conviction_score (75)?"}
+        Hurdle -->|No| LowScore["🚫 CONVICTION GATE: Skip Setup"]
+        Hurdle -->|Yes| Leaderboard["Sort Leaderboard: Descending Conviction"]
         Leaderboard --> SectorCheck{"Sector Count >= max_sector_allocation (2)?"}
         SectorCheck -->|Yes| SecBlock["🚫 SECTOR LIMIT: Skip Candidate"]
-        SectorCheck -->|No| Slicing["ATR Volatility Parity Sizing:<br/>sl_dist = 1.5 * ATR<br/>qty = min(risk_sizing, capital_slice)"]
+        SectorCheck -->|No| Slicing["2X MIS Sizing (3 Slots ~ ₹51,400 each):<br/>qty = min(slot_budget // price, 600 // sl_dist)"]
     end
 
     subgraph RMS ["6. Risk Management System"]
-        Slicing --> R1{"Daily Loss >= MAX_DAILY_LOSS?"}
+        Slicing --> R1{"Daily Net Loss >= MAX_DAILY_LOSS (₹2,000)?"}
         R1 -->|Yes| KillSwitch["🚨 KILL-SWITCH: Block Orders"]
-        R1 -->|No| R2{"Deployed + Order > daily_budget?"}
-        R2 -->|Yes| BudgetBlock["❌ Budget Exceeded"]
+        R1 -->|No| R2{"Active Slots >= max_open_positions (3)?"}
+        R2 -->|Yes| SlotsFull["💼 Portfolio Full: 3 Active Positions"]
         R2 -->|No| Approved["✅ APPROVED FOR ROUTING"]
     end
 
     subgraph Execution ["7. Order Execution Router"]
         Approved --> Mode{"Mode: PAPER or LIVE?"}
-        Mode -->|PAPER| Sim["Simulate Fill in data/paper_orders.json"]
+        Mode -->|PAPER| Sim["Simulate Fill with Exact NSE Taxes (paper_trades.json)"]
         Mode -->|LIVE| Kite["kite.place_order (NSE Regular MIS)"]
         Kite --> SL["Register Exchange SL-M Order"]
     end
 
     subgraph PostTrade ["8. Active Position Management"]
         Sim & SL --> Monitor["Track Peak Price & Trailing SL"]
-        Monitor -->|Profit >= 2%| Trail["Move SL Upward Behind Peak"]
+        Monitor -->|Profit >= 1.5%| Trail["Move SL Upward Behind Peak (+1.5%)"]
+        Monitor -->|Score >= 80| Runner["Expand Target to 2.6x ATR (~4.0% - 4.5%)"]
         Monitor -->|Target or SL Hit| Exit["Execute Sell Exit Order"]
-        Exit --> CancelSL["kite.cancel_order (Cancel Open SL-M)"]
-        Sim & Exit & KillSwitch --> Telegram["📲 Instant Telegram Alert"]
+        Exit --> DeductFriction["Deduct Zerodha Brokerage, STT, GST, Stamp Duty"]
+        DeductFriction --> Telegram["📲 Telegram Alert with Net PnL"]
     end
 ```
 
@@ -89,38 +103,42 @@ sequenceDiagram
     autonumber
     actor User as Trader
     participant Agent as Trading Agent
-    participant Strategy as Ensemble Strategies
+    participant KiteData as Kite Historical API
+    participant Strategy as Multi-Factor Strategy
     participant News as News Analyzer
     participant RMS as Risk Manager
     participant Kite as Zerodha Kite API
-    participant Telegram as Telegram Alert
+    participant Telegram as Telegram Bot
 
     User->>Agent: python trade.py live
-    Agent->>Strategy: Generate Multi-Strategy Consensus (40 Stocks)
-    Strategy-->>Agent: Signal = BUY (2/3 Majority Agreement)
-    Agent->>News: Check Sentiment for Symbol
-    News-->>Agent: Sentiment = BULLISH (Confirmed)
-    Agent->>RMS: Validate (Budget, Risk per Trade, Kill-switch)
+    Agent->>KiteData: Fetch 15m Candles for Watchlist (33 Stocks)
+    KiteData-->>Agent: DataFrame (Closed Candles on iloc[-2])
+    Agent->>Strategy: Evaluate Consensus, ADX(14) & RVol(20)
+    Strategy-->>Agent: BUY Signal (Consensus 2/3, ADX >= 22, RVol >= 1.25x)
+    Agent->>News: Check NLP Sentiment for Symbol
+    News-->>Agent: Sentiment = BULLISH
+    Agent->>RMS: Verify Capital (₹51.4k Slot, Max Risk ₹600, Kill-Switch ₹2,000)
     RMS-->>Agent: RMS Checks PASSED
     alt LIVE Mode
-        Agent->>Kite: place_order(BUY, MARKET, MIS)
+        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty)
         Kite-->>Agent: Entry Order ID = 10001
         Agent->>Kite: place_order(SELL, SL-M, Trigger = SL)
         Kite-->>Agent: Exchange SL-M Order ID = 10002
     else PAPER Mode
-        Agent->>Agent: Record in data/paper_orders.json
+        Agent->>Agent: Record in data/active_positions.json
     end
     Agent->>Telegram: 🔔 Send "BUY Order Placed" Alert
     loop Every 60s
-        Agent->>Agent: Update Peak Price & Trailing SL
+        Agent->>Agent: Update Peak Price & Trailing SL (+1.5% Trigger)
         alt Trailing SL Moves Up
             Agent->>Kite: modify_order(10002, New Trigger)
             Agent->>Telegram: 📈 Send "Trailing SL Updated" Alert
         end
-        alt Target (6%) or SL (3%) Hit
+        alt Target (2.0x ATR or 2.6x ATR) or SL Hit
             Agent->>Kite: place_order(SELL, MARKET)
             Agent->>Kite: cancel_order(10002)
-            Agent->>Telegram: 🎯 Send "Position Closed" Alert with P&L
+            Agent->>Agent: Deduct Brokerage, STT, GST, Stamp Duty, SEBI Fees
+            Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
         end
     end
 ```
@@ -132,22 +150,39 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> Idle: Off-Market / Weekend
-    Idle --> PreMarket: 08:45 AM IST (Warmup)
-    PreMarket --> Authentication: 09:00 AM IST
-    Authentication --> ActiveSession: 09:15 AM Market Open
+    Idle --> PreMarket: 08:45 AM IST (Warmup & Refresh Margins)
+    PreMarket --> OpeningBuffer: 09:15 AM Market Open (Auction Buffer)
+    OpeningBuffer --> MorningSession: 09:45 AM (Morning Momentum)
     
-    state ActiveSession {
+    state MorningSession {
         [*] --> ParallelScan
         ParallelScan --> ConsensusEval
-        ConsensusEval --> NewsFilter
-        NewsFilter --> RMSGate
+        ConsensusEval --> ADXVolumeCheck
+        ADXVolumeCheck --> ConvictionRanking
+        ConvictionRanking --> RMSGate
         RMSGate --> ExecuteTrade
         ExecuteTrade --> TrailingSL
-        TrailingSL --> ParallelScan: Next 60s Tick
+        TrailingSL --> ParallelScan: Next 60s Cycle
     }
 
-    ActiveSession --> IntradaySquareOff: 03:15 PM IST
-    IntradaySquareOff --> PostMarket: 03:30 PM Market Close
-    PostMarket --> ReportGeneration: Generate P&L Ledger
-    ReportGeneration --> Idle: Night / Sleep
+    MorningSession --> MiddayBlackout: 11:30 AM IST (Lunch Consolidation)
+    
+    state MiddayBlackout {
+        [*] --> MonitorOpenStops
+        MonitorOpenStops --> MonitorTargets
+        MonitorTargets --> FreezeNewEntries: No New BUYs
+    }
+
+    MiddayBlackout --> AfternoonSession: 01:15 PM IST (Institutional Flow)
+    
+    state AfternoonSession {
+        [*] --> AfternoonScan
+        AfternoonScan --> TrendContinuation
+        TrendContinuation --> ExecuteAfternoonTrades
+    }
+
+    AfternoonSession --> DecayBuffer: 02:15 PM IST (New Entries Frozen)
+    DecayBuffer --> IntradaySquareOff: 03:15 PM IST (Auto Square-Off All MIS)
+    IntradaySquareOff --> PostMarket: 03:30 PM Market Close (Ledger & Reports)
+    PostMarket --> Idle: 04:00 PM IST
 ```

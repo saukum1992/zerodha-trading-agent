@@ -1,6 +1,6 @@
 # 📘 Zerodha Trading Agent — Complete User Guide
 
-All agent settings and trading parameters are configured in **[config.toml](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/config.toml)**. You never have to pass complex runtime arguments.
+All agent settings, risk caps, and execution parameters are configured in **[config.toml](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/config.toml)**. You never have to pass complex runtime arguments.
 
 ---
 
@@ -8,19 +8,19 @@ All agent settings and trading parameters are configured in **[config.toml](file
 
 Run any of these simple, human-friendly commands:
 
-```bash
+```powershell
 cd C:\Users\sauku\VSCode\zerodha-trading-agent
 
-# 1. Daily Watchlist Recommendation (Ensemble Consensus + Live News)
+# 1. Watchlist Scan (Multi-Strategy Consensus + ADX + RVol + News)
 python trade.py scan
 
 # 2. Start Automated Continuous Live Market Loop (9:15 AM - 3:30 PM IST)
 python trade.py live
 
-# 3. Instant Test Trade (Works off-market / on weekends)
+# 3. Instant Test Cycle (Evaluates strategies and simulates paper trades anytime)
 python trade.py test
 
-# 4. View 7-Day Performance Report & Trade Ledger
+# 4. View 7-Day Performance Report & Trade Ledger (Net of all Indian taxes)
 python trade.py report
 
 # 5. Check Zerodha Account Cash, Margins & Stock Holdings
@@ -29,46 +29,89 @@ python trade.py portfolio
 # 6. Check Indian Market News & Watchlist Sentiment
 python trade.py news
 
-# 7. Run Backtest on Any Stock
+# 7. Check Telegram Bot Connectivity & Send Test Message
+python trade.py alert
+
+# 8. Run Historical Backtest on Any Stock
 python trade.py backtest M&M
+python trade.py backtest TATAPOWER
 ```
 
 ---
 
 ## 🛠️ Master Configuration File: `config.toml`
 
-Instead of passing command-line flags, edit **[config.toml](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/config.toml)**:
+Edit **[config.toml](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/config.toml)** to adjust your risk appetite and execution rules:
 
 ```toml
 [trading]
-# "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
+# "PAPER" (virtual simulation with exact fee deduction) or "LIVE" (real Zerodha Kite orders)
 mode = "PAPER"
 
-# Strategy: "ensemble" (SuperTrend + EMA + RSI consensus), "supertrend", "rsi", "ema"
+# Direct exchange historical candles via Zerodha Kite Connect API (True NSE ticks, zero latency)
+data_source = "zerodha"
+
+# Strategy Engine: "ensemble" (SuperTrend + EMA + RSI consensus)
 strategy = "ensemble"
 
-# Timeframe: "15m" (intraday default), "5m" (scalping), "1h", "1d" (swing)
+# Timeframe for intraday candles
 candle_interval = "15m"
-
-# Historical lookback: "1mo", "3mo", "6mo", "1y", "2y"
 lookback_period = "1mo"
-
-# Polling interval in seconds during continuous market loop
 poll_interval_sec = 60
 
 # Dual-Filter News Gate: blocks technical buys if news is bearish
 use_news_filter = true
 
 [risk]
-# Automatic kill-switch: halts trading if day's net loss hits this INR amount
+# Dynamic Portfolio Margin Allocation: reads live net margin from Zerodha
+use_live_portfolio_margin = true
+margin_utilization_pct = 0.90   # 90% deployment buffer
+
+# 2X MIS Leverage Multiplier: deploys 2x buying power across concentrated slots
+mis_leverage_multiplier = 2.0
+
+# Capital concentrated into 3 slots (~₹51,400 per stock) to slash Zerodha ₹20 brokerage drag
+max_open_positions = 3
+
+# Minimum Composite Conviction Hurdle (0 to 100): only A+ setups execute
+min_conviction_score = 75.0
+
+# Hard Kill-Switch: halts all trading if cumulative day net loss hits this INR amount
 max_daily_loss = 2000.0
 
 # Maximum risk allowed on any single trade in INR
-max_risk_per_trade = 500.0
+max_risk_per_trade = 600.0
 
-# Stop-Loss & Target percentages
-stop_loss_pct = 0.03       # 3% Stop-Loss below buy price
-target_pct = 0.06          # 6% Profit Target above buy price
+# Dynamic Trailing Stop-Loss: locks open gains as price expands
+trailing_stop_loss = true
+trailing_trigger_pct = 0.015   # Activates once position reaches +1.5% profit
+
+[institutional]
+# Institutional VWAP Filter: only buys above intraday VWAP
+use_vwap_filter = true
+
+# Trend Strength Gate: only buys if ADX(14) >= 22.0 (filters sideways chop)
+use_adx_filter = true
+adx_threshold = 22.0
+
+# Institutional Volume Confirmation: candle volume must exceed 1.25x 20-period Volume SMA
+use_volume_filter = true
+volume_multiplier = 1.25
+
+# Macro Index Regime: halts buying if NIFTY 50 (^NSEI) is in an intraday downtrend
+use_market_regime = true
+benchmark_index = "^NSEI"
+
+# Closed-Candle Integrity: evaluates signals on iloc[-2] to prevent mid-bar repainting
+use_closed_candles = true
+
+# Intraday Trading Time Windows & Midday Blackout (IST):
+use_time_window_filter = true
+entry_start_time = "09:45"
+entry_end_time = "14:15"
+use_midday_blackout = true
+midday_blackout_start = "11:30"
+midday_blackout_end = "13:15"
 
 [watchlist]
 source_file = "stocks.md"
@@ -76,45 +119,37 @@ source_file = "stocks.md"
 
 ---
 
+## 📈 Stock Watchlist (`stocks.md`)
+
+The active watchlist is defined in [stocks.md](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/stocks.md). It is filtered to **33 liquid stocks** (share prices $\le ₹2,500$ + all stocks held in your Zerodha portfolio):
+
+* **Automobiles & Auto Ancillaries**: `HEROMOTOCO`*, `M&M`*, `BHARATFORG`, `SUNDRMFAST`*, `KPITTECH`*, `TMCV`, `TMPV`, `MOTHERSON`*
+* **Information Technology (IT)**: `TATAELXSI`*, `TCS`, `INFY`, `WIPRO`*
+* **Banking & Financial Services (BFSI)**: `ICICIBANK`, `AXISBANK`, `SBIN`*, `HDFCBANK`, `JSFB`*
+* **Power, Utilities & Energy**: `RELIANCE`, `TATAPOWER`, `NTPC`, `POWERGRID`*, `ONGC`, `IOC`*
+* **FMCG & Consumer Goods**: `HINDUNILVR`, `ITC`
+* **Metals & Mining**: `JSWSTEEL`, `HINDALCO`, `TATASTEEL`
+* **Telecom & Infrastructure**: `BHARTIARTL`, `TATACOMM`, `JPL`, `INDUSTOWER`, `HFCL`
+
+*\* Stocks currently held in your Zerodha portfolio.*
+
+---
+
 ## 🐍 Dedicated Virtual Environment (`.venv`)
 
-A dedicated virtual environment has been created in `.venv` with all dependencies installed.
+Activate the dedicated Python environment before running commands:
 
-### To activate it in terminal:
 * **PowerShell**: `.\.venv\Scripts\Activate.ps1`
 * **Command Prompt**: `.\.venv\Scripts\activate.bat`
 * **Git Bash**: `source .venv/Scripts/activate`
 
-Once activated, simply run `python trade.py <command>`.
+Once activated, run `python trade.py <command>`.
 
 ---
 
-## 📑 Command Details
+## 🔐 Automated Login & Daily Session Flow
 
-### 1. `python trade.py scan`
-Reads [stocks.md](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/stocks.md) and displays the Multi-Strategy Consensus (SuperTrend + EMA + RSI) alongside live news sentiment for every stock:
-```text
-========================================================================================
-🔍 SCANNING WATCHLIST (40 stocks) | Strategy: Ensemble_Consensus_Engine
-========================================================================================
- • HEROMOTOCO   | Price: ₹ 5536.00 | Consensus: BUY (Bullish)  [2/3 Strategies: BUY] | News: BULLISH
- • INFY         | Price: ₹ 1098.00 | Consensus: BUY (Bullish)  [2/3 Strategies: BUY] | News: BULLISH
- • M&M          | Price: ₹ 3545.00 | Consensus: BUY (Bullish)  [2/3 Strategies: BUY] | News: NEUTRAL
- • WIPRO        | Price: ₹  185.70 | Consensus: BUY (Bullish)  [2/3 Strategies: BUY] | News: BEARISH
-```
-
-### 2. `python trade.py live`
-Starts the autonomous agent during live market hours:
-* Executes trades only when the technical consensus and news sentiment align.
-* Manages active positions with 3% Stop-Loss and 6% Targets.
-* Automatically squares off all intraday positions at **3:15 PM IST**.
-* Pauses automatically when the market closes.
-
-### 3. `python trade.py test`
-Simulates a complete decision cycle and paper execution immediately, bypassing market hour clocks so you can test on weekends or evenings.
-
-### 4. `python trade.py report`
-Displays your complete 7-day paper trading ledger, win rate %, profit factor, and day-by-day P&L breakdown.
-
-### 5. `python trade.py portfolio`
-Fetches your live Zerodha Demat holdings, current market value, and available margin balance.
+1. On your first morning run, `python trade.py scan` or `live` automatically opens your default web browser to the Zerodha Kite Connect login page.
+2. Complete your login and 2FA.
+3. Your browser will redirect to `http://127.0.0.1/?action=login&status=success&request_token=XXXXX`.
+4. Copy the redirected URL and paste it into the terminal. The agent will regex-extract `request_token`, generate `access_token.txt`, and cache the session for the entire trading day.
