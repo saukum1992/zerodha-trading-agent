@@ -6,6 +6,37 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
 TOKEN_FILE_PATH = BASE_DIR / "access_token.txt"
+STOCKS_FILE_PATH = BASE_DIR / "stocks.md"
+
+def load_watchlist_from_file() -> list:
+    """
+    Reads stocks.md and extracts active stock symbols.
+    Only parses list items (starting with -, *, or numbers) or standalone symbols.
+    Ignores prose, sentences, headers, comments, and empty lines.
+    """
+    if not STOCKS_FILE_PATH.exists():
+        return ["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"]
+
+    stocks = []
+    with open(STOCKS_FILE_PATH, "r", encoding="utf-8") as f:
+        for line in f:
+            raw = line.strip()
+            # Ignore headers, markdown comments, empty lines
+            if not raw or raw.startswith("#") or raw.startswith("<!--") or raw.startswith(">"):
+                continue
+
+            # Only accept lines that explicitly start with a list bullet (-, *, •, or 1.)
+            if raw.startswith(("-", "*", "•")) or (raw[0].isdigit() and "." in raw[:3]):
+                clean = raw.lstrip("-*•0123456789. \t").strip()
+                # Take first word (ticker)
+                symbol = clean.split()[0].replace("`", "").strip().upper()
+                # Must be a valid ticker format (letters, digits, &, ^, and reasonable length)
+                if symbol and 1 <= len(symbol) <= 15 and symbol.isalnum() or "&" in symbol or "^" in symbol:
+                    stocks.append(symbol)
+
+    # Return unique list while preserving order
+    seen = set()
+    return [s for s in stocks if not (s in seen or seen.add(s))]
 
 # Load .env file
 load_dotenv(dotenv_path=ENV_PATH)

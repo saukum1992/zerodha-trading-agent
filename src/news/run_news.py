@@ -1,5 +1,6 @@
 import argparse
 from src.news.news_fetcher import fetch_stock_news, fetch_market_news
+from src import config
 
 def display_stock_news(symbol: str):
     data = fetch_stock_news(symbol)
@@ -72,9 +73,10 @@ def main():
         stocks = [s.strip().upper() for s in args.watchlist.split(",") if s.strip()]
         display_watchlist_news(stocks)
     else:
-        # Default: Show market news + default portfolio watchlist
+        # Default: Show market news + stocks from stocks.md
         display_market_news()
-        display_watchlist_news(["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"])
+        stocks = config.load_watchlist_from_file()
+        display_watchlist_news(stocks)
 
 if __name__ == "__main__":
     main()

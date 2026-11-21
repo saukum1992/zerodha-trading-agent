@@ -25,8 +25,8 @@ Examples:
     parser.add_argument(
         "--watchlist",
         type=str,
-        default="M&M,IOC,HEROMOTOCO,POWERGRID,WIPRO,INFY",
-        help="Comma-separated stock symbols (default: M&M,IOC,HEROMOTOCO,POWERGRID,WIPRO,INFY)"
+        default=None,
+        help="Optional comma-separated stock symbols (overrides stocks.md)"
     )
     parser.add_argument(
         "--scan",
@@ -56,7 +56,11 @@ Examples:
     )
 
     args = parser.parse_args()
-    stocks = [s.strip().upper() for s in args.watchlist.split(",") if s.strip()]
+    if args.watchlist:
+        stocks = [s.strip().upper() for s in args.watchlist.split(",") if s.strip()]
+    else:
+        stocks = config.load_watchlist_from_file()
+        print(f"[Watchlist] Loaded {len(stocks)} stocks from stocks.md: {', '.join(stocks[:6])}{'...' if len(stocks) > 6 else ''}")
 
     agent = TradingAgent(
         strategy_name=args.strategy,

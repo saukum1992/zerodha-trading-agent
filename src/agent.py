@@ -29,7 +29,7 @@ class TradingAgent:
         interval: str = "15m"
     ):
         self.mode = mode.upper()
-        self.watchlist = watchlist or ["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"]
+        self.watchlist = watchlist or config.load_watchlist_from_file()
         self.interval = interval
         self.order_manager = OrderManager(mode=self.mode)
         
