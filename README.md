@@ -13,9 +13,13 @@ zerodha-trading-agent/
 ├── requirements.txt            # kiteconnect, yfinance, pandas, pyotp, requests
 ├── access_token.txt            # Daily cached Kite session token (auto-managed)
 ├── data/                       # Cached historical candles and paper trade logs
+├── main.py                     # Main Python agent CLI entrypoint
+├── INSTRUCTIONS.md             # Complete step-by-step user guide
+├── AGENT.md                    # Technical architecture & operational specs
 └── src/
     ├── config.py               # Global settings & risk parameters
     ├── auth.py                 # OAuth login & daily session management
+    ├── agent.py                # TradingAgent loop, market clock & decision engine
     ├── fetch_holdings.py       # Live account portfolio, margins & PnL reporting
     ├── strategy/
     │   ├── data_loader.py      # Free historical candle loader (NSE/BSE)
@@ -31,17 +35,17 @@ zerodha-trading-agent/
 
 ---
 
-## Quick Start Guide
+## Python Quick Start Commands
 
 ### 1. View Account & Stock Holdings
 Fetches live account funds, margins, and stock holdings with unrealized P&L:
-```powershell
+```bash
 python -m src.fetch_holdings
 ```
 
 ### 2. Run Strategy Backtesting
 Compare SuperTrend, EMA Crossover, and RSI strategies on any NSE stock or index:
-```powershell
+```bash
 # Backtest M&M for 2 years
 python -m src.strategy.run_backtest --symbol "M&M" --period "2y"
 
@@ -52,9 +56,21 @@ python -m src.strategy.run_backtest --symbol "HEROMOTOCO" --period "2y"
 python -m src.strategy.run_backtest --symbol "^NSEI" --period "1y"
 ```
 
-### 3. Test Order Execution & Risk Controls
+### 3. Run the Autonomous Trading Agent
+```bash
+# Scan watchlist and view Buy/Sell signals (read-only)
+python main.py --scan
+
+# Run a test cycle immediately (works off-market / on weekends)
+python main.py --run-now
+
+# Run continuous trading loop during market hours (9:15 AM - 3:30 PM IST)
+python main.py --loop --interval-sec 60
+```
+
+### 4. Test Order Execution & Risk Controls
 Verifies simulated order placement and RMS rejection of high-risk trades:
-```powershell
+```bash
 python -m src.execution.test_execution
 ```
 
