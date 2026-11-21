@@ -1,0 +1,205 @@
+import time
+import argparse
+from datetime import datetime, time as dtime
+from typing import List, Dict, Any
+import pytz
+
+from src import config
+from src.auth import get_kite_client
+from src.strategy.data_loader import get_historical_candles
+from src.strategy.strategies import RSIMeanReversionStrategy, SuperTrendStrategy, EMACrossoverStrategy
+from src.execution.order_manager import OrderManager
+
+IST = pytz.timezone("Asia/Kolkata")
+MARKET_OPEN = dtime(9, 15)
+MARKET_CLOSE = dtime(15, 30)
+INTRADAY_SQUARE_OFF = dtime(15, 15)
+
+class TradingAgent:
+    """
+    Autonomous Trading Agent that monitors a watchlist, runs strategy analysis,
+    and executes trades according to risk limits.
+    """
+    def __init__(
+        self,
+        strategy_name: str = "rsi",
+        watchlist: List[str] = None,
+        mode: str = config.TRADING_MODE,
+        interval: str = "15m"
+    ):
+        self.mode = mode.upper()
+        self.watchlist = watchlist or ["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"]
+        self.interval = interval
+        self.order_manager = OrderManager(mode=self.mode)
+        
+        # Select strategy
+        if strategy_name.lower() == "supertrend":
+            self.strategy = SuperTrendStrategy(period=10, multiplier=3.0)
+        elif strategy_name.lower() == "ema":
+            self.strategy = EMACrossoverStrategy(fast_period=9, slow_period=21)
+        else:
+            self.strategy = RSIMeanReversionStrategy(period=14, oversold=30.0, overbought=70.0)
+
+        # In-memory tracking of active positions opened by this agent
+        self.active_positions: Dict[str, Dict[str, Any]] = {}
+
+    def is_market_open(self) -> bool:
+        """Checks if current time in IST is within trading hours (Mon-Fri 9:15-15:30)."""
+        now = datetime.now(IST)
+        # Monday is 0, Sunday is 6
+        if now.weekday() >= 5:
+            return False
+        current_time = now.time()
+        return MARKET_OPEN <= current_time <= MARKET_CLOSE
+
+    def should_square_off(self) -> bool:
+        """Checks if it is past intraday cutoff (3:15 PM IST)."""
+        now = datetime.now(IST)
+        return now.time() >= INTRADAY_SQUARE_OFF
+
+    def scan_watchlist(self) -> List[Dict[str, Any]]:
+        """
+        Scans all symbols in the watchlist and evaluates strategy signals.
+        """
+        signals = []
+        print("\n" + "=" * 65)
+        print(f"🔍 SCANNING WATCHLIST ({len(self.watchlist)} stocks) | Strategy: {self.strategy.name}")
+        print("=" * 65)
+
+        for symbol in self.watchlist:
+            try:
+                # Fetch recent candles for analysis
+                df = get_historical_candles(symbol, period="1mo", interval=self.interval)
+                analyzed_df = self.strategy.generate_signals(df)
+
+                latest_candle = analyzed_df.iloc[-1]
+                latest_close = float(latest_candle["Close"])
+                latest_signal = int(latest_candle["signal"])
+
+                # Determine actionable status
+                action = "HOLD"
+                if latest_signal == 1:
+                    action = "BUY (Bullish)"
+                elif latest_signal == -1:
+                    action = "SELL / EXIT (Bearish)"
+
+                signals.append({
+                    "symbol": symbol,
+                    "price": round(latest_close, 2),
+                    "signal": latest_signal,
+                    "action": action
+                })
+
+                print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Signal: {action}")
+
+            except Exception as e:
+                print(f" • {symbol:<12} | Error fetching data: {e}")
+
+        return signals
+
+    def evaluate_and_trade(self, signals: List[Dict[str, Any]]):
+        """
+        Executes orders based on signals and current position status.
+        """
+        for item in signals:
+            symbol = item["symbol"]
+            price = item["price"]
+            signal = item["signal"]
+
+            # Scenario A: BUY signal and no open position in this stock
+            if signal == 1 and symbol not in self.active_positions:
+                # Calculate Stop-Loss (3% below price)
+                stop_loss = round(price * 0.97, 2)
+                target = round(price * 1.06, 2)
+                
+                # Position sizing based on MAX_RISK_PER_TRADE
+                risk_per_share = price - stop_loss
+                qty = max(1, int(config.MAX_RISK_PER_TRADE / risk_per_share))
+
+                print(f"\n[Agent Action] BUY signal for {symbol}. Placing order for {qty} shares...")
+                order_result = self.order_manager.place_order(
+                    symbol=symbol,
+                    transaction_type="BUY",
+                    quantity=qty,
+                    order_type="MARKET",
+                    price=price,
+                    product="MIS",
+                    stop_loss_price=stop_loss
+                )
+
+                if order_result.get("status") == "success":
+                    self.active_positions[symbol] = {
+                        "entry_price": price,
+                        "quantity": qty,
+                        "stop_loss": stop_loss,
+                        "target": target,
+                        "order_id": order_result.get("order_id")
+                    }
+
+            # Scenario B: Currently holding stock -> check for exit signal or SL/TP
+            elif symbol in self.active_positions:
+                pos = self.active_positions[symbol]
+                qty = pos["quantity"]
+                entry = pos["entry_price"]
+                sl = pos["stop_loss"]
+                tp = pos["target"]
+
+                should_exit = False
+                exit_reason = ""
+
+                if price <= sl:
+                    should_exit = True
+                    exit_reason = f"Stop-Loss Hit (Price: ₹{price} <= SL: ₹{sl})"
+                elif price >= tp:
+                    should_exit = True
+                    exit_reason = f"Target Hit (Price: ₹{price} >= TP: ₹{tp})"
+                elif signal == -1:
+                    should_exit = True
+                    exit_reason = "Strategy Exit Signal (Bearish)"
+
+                if should_exit:
+                    print(f"\n[Agent Action] Exiting {symbol}: {exit_reason}")
+                    exit_result = self.order_manager.place_order(
+                        symbol=symbol,
+                        transaction_type="SELL",
+                        quantity=qty,
+                        order_type="MARKET",
+                        price=price,
+                        product="MIS"
+                    )
+                    if exit_result.get("status") == "success":
+                        del self.active_positions[symbol]
+
+    def run_cycle(self, ignore_hours: bool = False):
+        """Runs a single decision cycle."""
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        print(f"\n[{now_str}] Agent Cycle Started (Mode: {self.mode})")
+
+        # Check market hours unless overridden
+        if not ignore_hours and not self.is_market_open():
+            print("[Clock] Indian Stock Market is currently CLOSED.")
+            print("        Operating Hours: Monday-Friday 9:15 AM to 3:30 PM IST.")
+            return
+
+        # Check intraday square-off time
+        if not ignore_hours and self.should_square_off():
+            print("[Clock] 3:15 PM reached. Squaring off all open intraday positions...")
+            self.order_manager.square_off_all_mis()
+            return
+
+        # Scan and trade
+        signals = self.scan_watchlist()
+        self.evaluate_and_trade(signals)
+
+    def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
+        """Runs the agent in a continuous automated loop."""
+        print(f"\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
+        print(f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}")
+        print("Press Ctrl+C to stop.\n")
+
+        try:
+            while True:
+                self.run_cycle(ignore_hours=ignore_hours)
+                time.sleep(poll_interval_seconds)
+        except KeyboardInterrupt:
+            print("\n[Agent] Stopped by user.")
