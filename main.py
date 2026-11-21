@@ -34,6 +34,11 @@ Examples:
         help="Only scan watchlist and print signals, do not execute orders"
     )
     parser.add_argument(
+        "--with-news",
+        action="store_true",
+        help="Include news sentiment analysis alongside technical strategy signals"
+    )
+    parser.add_argument(
         "--run-now",
         action="store_true",
         help="Run a single evaluation and execution cycle immediately (ignores market hours check)"
@@ -61,7 +66,7 @@ Examples:
 
     if args.scan:
         print("\n[Mode] Read-Only Watchlist Scan")
-        agent.scan_watchlist()
+        agent.scan_watchlist(with_news=args.with_news)
     elif args.run_now:
         print("\n[Mode] Instant Cycle Execution")
         agent.run_cycle(ignore_hours=True)
