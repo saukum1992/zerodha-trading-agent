@@ -1,6 +1,10 @@
 import os
 import requests
+from datetime import datetime
+import pytz
 from src import config
+
+IST = pytz.timezone("Asia/Kolkata")
 
 class TelegramNotifier:
     """
@@ -38,32 +42,70 @@ class TelegramNotifier:
             print(f"[Telegram Alert Error] Failed to send notification: {e}")
             return False
 
-    def alert_order_placed(self, mode: str, symbol: str, side: str, qty: int, price: float, sl: float, target: float):
-        msg = (
-            f"🔔 <b>[{mode.upper()} TRADE EXECUTED]</b>\n"
-            f"• <b>Symbol</b>: <code>{symbol}</code>\n"
-            f"• <b>Side</b>: <code>{side.upper()}</code>\n"
-            f"• <b>Quantity</b>: <code>{qty}</code>\n"
-            f"• <b>Price</b>: <code>₹{price:,.2f}</code>\n"
-            f"• <b>Stop-Loss</b>: <code>₹{sl:,.2f}</code> (-3.0%)\n"
-            f"• <b>Target</b>: <code>₹{target:,.2f}</code> (+6.0%)\n"
-        )
+    def alert_order_placed(
+        self, 
+        mode: str, 
+        symbol: str, 
+        side: str, 
+        qty: int, 
+        price: float, 
+        sl: float, 
+        target: float,
+        remaining_budget: float = None,
+        available_balance: float = None
+    ):
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        order_cost = round(price * qty, 2)
+        lines = [
+            f"🔔 <b>[{mode.upper()} TRADE EXECUTED]</b>",
+            f"• <b>Time</b>: <code>{now_str}</code>",
+            f"• <b>Symbol</b>: <code>{symbol}</code>",
+            f"• <b>Side</b>: <code>{side.upper()}</code>",
+            f"• <b>Quantity</b>: <code>{qty}</code>",
+            f"• <b>Price</b>: <code>₹{price:,.2f}</code>",
+            f"• <b>Order Value</b>: <code>₹{order_cost:,.2f}</code>",
+            f"• <b>Stop-Loss</b>: <code>₹{sl:,.2f}</code>",
+            f"• <b>Target</b>: <code>₹{target:,.2f}</code>",
+        ]
+        if remaining_budget is not None:
+            lines.append(f"• <b>Pending Daily Budget</b>: <code>₹{remaining_budget:,.2f}</code>")
+        if available_balance is not None and mode.upper() == "LIVE":
+            lines.append(f"• <b>Zerodha Account Balance</b>: <code>₹{available_balance:,.2f}</code>")
+
+        msg = "\n".join(lines)
         self.send_message(msg)
 
-    def alert_trade_closed(self, mode: str, symbol: str, exit_reason: str, pnl: float, return_pct: float, exit_price: float):
+    def alert_trade_closed(
+        self, 
+        mode: str, 
+        symbol: str, 
+        exit_reason: str, 
+        pnl: float, 
+        return_pct: float, 
+        exit_price: float,
+        remaining_budget: float = None
+    ):
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         emoji = "🎯" if pnl >= 0 else "🛑"
-        msg = (
-            f"{emoji} <b>[{mode.upper()} POSITION CLOSED]</b>\n"
-            f"• <b>Symbol</b>: <code>{symbol}</code>\n"
-            f"• <b>Exit Price</b>: <code>₹{exit_price:,.2f}</code>\n"
-            f"• <b>Reason</b>: {exit_reason}\n"
-            f"• <b>P&L</b>: <b>INR {pnl:+,.2f}</b> ({return_pct:+,.2f}%)\n"
-        )
+        lines = [
+            f"{emoji} <b>[{mode.upper()} POSITION CLOSED]</b>",
+            f"• <b>Time</b>: <code>{now_str}</code>",
+            f"• <b>Symbol</b>: <code>{symbol}</code>",
+            f"• <b>Exit Price</b>: <code>₹{exit_price:,.2f}</code>",
+            f"• <b>Reason</b>: {exit_reason}",
+            f"• <b>P&L</b>: <b>INR {pnl:+,.2f}</b> ({return_pct:+,.2f}%)",
+        ]
+        if remaining_budget is not None:
+            lines.append(f"• <b>Pending Daily Budget</b>: <code>₹{remaining_budget:,.2f}</code>")
+
+        msg = "\n".join(lines)
         self.send_message(msg)
 
     def alert_trailing_sl(self, symbol: str, new_sl: float, peak_price: float):
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         msg = (
             f"📈 <b>[TRAILING STOP-LOSS UPDATED]</b>\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n"
             f"• <b>Symbol</b>: <code>{symbol}</code>\n"
             f"• <b>Peak Price</b>: <code>₹{peak_price:,.2f}</code>\n"
             f"• <b>New Trailed Stop-Loss</b>: <code>₹{new_sl:,.2f}</code>\n"
@@ -71,8 +113,10 @@ class TelegramNotifier:
         self.send_message(msg)
 
     def alert_kill_switch(self, loss_amount: float, limit: float):
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         msg = (
             f"🚨 <b>[RMS KILL-SWITCH ACTIVATED]</b>\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n"
             f"Daily loss cutoff hit: <b>INR {loss_amount:,.2f}</b> (Limit: ₹{limit:,.2f}).\n"
             f"All pending orders cancelled. Further buying blocked for the day."
         )

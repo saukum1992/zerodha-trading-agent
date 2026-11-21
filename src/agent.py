@@ -378,10 +378,17 @@ class TradingAgent:
                         "exit_reason": exit_reason,
                         "mode": self.mode
                     }
-                    self._record_closed_trade(trade_record)
-                    self.notifier.alert_trade_closed(self.mode, symbol, exit_reason, pnl, ret_pct, price)
                     del self.active_positions[symbol]
                     self._save_active_positions()
+
+                    # Calculate remaining daily budget after this position is closed
+                    deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+                    pending_budget = max(0.0, self.daily_budget - deployed)
+
+                    self.notifier.alert_trade_closed(
+                        self.mode, symbol, exit_reason, pnl, ret_pct, price,
+                        remaining_budget=pending_budget
+                    )
 
         # =========================================================================
         # PHASE 2: Conviction Ranking, Sector Exposure & Capital Slicing
@@ -524,7 +531,25 @@ class TradingAgent:
                     "sl_order_id": order_result.get("sl_order_id")
                 }
                 self._save_active_positions()
-                self.notifier.alert_order_placed(self.mode, symbol, "BUY", qty, price, stop_loss, target)
+
+                # Calculate remaining daily budget after this trade
+                deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+                pending_budget = max(0.0, self.daily_budget - deployed)
+
+                # Fetch live cash balance if in LIVE mode
+                live_bal = None
+                if self.mode == "LIVE":
+                    try:
+                        kite = get_kite_client()
+                        live_bal = float(kite.margins().get("equity", {}).get("available", {}).get("live_balance", 0.0))
+                    except Exception:
+                        pass
+
+                self.notifier.alert_order_placed(
+                    self.mode, symbol, "BUY", qty, price, stop_loss, target,
+                    remaining_budget=pending_budget,
+                    available_balance=live_bal
+                )
 
                 current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
                 available_slots -= 1

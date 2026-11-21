@@ -13,8 +13,12 @@ Usage:
 """
 
 import sys
+from datetime import datetime
+import pytz
 from src import config
 from src.agent import TradingAgent
+
+IST = pytz.timezone("Asia/Kolkata")
 
 def show_help():
     print("""
@@ -160,16 +164,19 @@ def cmd_alert():
             print("   2. Put TELEGRAM_CHAT_ID=<numeric_id> in .env")
             return
 
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
     print(f"• Configured Chat ID           : {current_chat}")
     print("\n🚀 Sending test trade notification to Telegram...")
     success = notifier.send_message(
         "🔔 <b>[ZERODHA TRADING AGENT ALERT TEST]</b>\n\n"
+        f"• <b>Time</b>: <code>{now_str}</code>\n"
         "• <b>Status</b>: ✅ Connected & Operational\n"
         f"• <b>Trading Mode</b>: <code>{config.TRADING_MODE}</code>\n"
         f"• <b>Max Daily Loss Cap</b>: ₹{config.MAX_DAILY_LOSS:,.2f}\n"
-        f"• <b>Daily Capital Budget</b>: ₹{config.DAILY_BUDGET:,.2f}\n"
+        f"• <b>Total Daily Budget</b>: ₹{config.DAILY_BUDGET:,.2f}\n"
+        f"• <b>Pending Daily Budget</b>: ₹{config.DAILY_BUDGET:,.2f}\n"
         f"• <b>Max Risk Per Trade</b>: ₹{config.MAX_RISK_PER_TRADE:,.2f}\n\n"
-        "<i>You will receive real-time notifications for trade entries, trailing SL updates, and exit fills!</i>"
+        "<i>You will receive real-time notifications with execution timestamps and remaining balance!</i>"
     )
     if success:
         print("✅ SUCCESS! Test notification delivered to your Telegram app.")
