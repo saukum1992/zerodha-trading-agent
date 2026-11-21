@@ -117,3 +117,53 @@ class RSIMeanReversionStrategy(BaseStrategy):
         data["signal"] = data["signal"].replace(0, np.nan).ffill().fillna(0)
         data["position"] = data["signal"].diff()
         return data
+
+
+class EnsembleMultiStrategy(BaseStrategy):
+    """
+    Multi-Strategy Consensus / Ensemble Engine.
+    Combines SuperTrend, EMA Crossover, and RSI Mean Reversion concurrently.
+    A trade signal requires a majority consensus (at least 2 out of 3 strategies in agreement).
+    """
+    def __init__(
+        self,
+        st_period: int = 10,
+        st_multiplier: float = 3.0,
+        ema_fast: int = 9,
+        ema_slow: int = 21,
+        rsi_period: int = 14
+    ):
+        super().__init__(name="Ensemble_Consensus_Engine")
+        self.supertrend = SuperTrendStrategy(period=st_period, multiplier=st_multiplier)
+        self.ema = EMACrossoverStrategy(fast_period=ema_fast, slow_period=ema_slow)
+        self.rsi = RSIMeanReversionStrategy(period=rsi_period, oversold=35.0, overbought=65.0)
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        df_st = self.supertrend.generate_signals(df)
+        df_ema = self.ema.generate_signals(df)
+        df_rsi = self.rsi.generate_signals(df)
+
+        data = df.copy()
+        data["sig_supertrend"] = df_st["signal"]
+        data["sig_ema"] = df_ema["signal"]
+        data["sig_rsi"] = df_rsi["signal"]
+
+        # Calculate votes for BUY and SELL
+        data["buy_votes"] = (
+            (data["sig_supertrend"] == 1).astype(int) +
+            (data["sig_ema"] == 1).astype(int) +
+            (data["sig_rsi"] == 1).astype(int)
+        )
+        data["sell_votes"] = (
+            (data["sig_supertrend"] == -1).astype(int) +
+            (data["sig_ema"] == -1).astype(int) +
+            (data["sig_rsi"] == -1).astype(int)
+        )
+
+        # Consensus: Majority vote (>= 2 out of 3)
+        data["signal"] = 0
+        data.loc[data["buy_votes"] >= 2, "signal"] = 1
+        data.loc[data["sell_votes"] >= 2, "signal"] = -1
+
+        data["position"] = data["signal"].diff()
+        return data

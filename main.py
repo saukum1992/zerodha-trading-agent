@@ -18,9 +18,9 @@ Examples:
     parser.add_argument(
         "--strategy",
         type=str,
-        default="rsi",
-        choices=["rsi", "supertrend", "ema"],
-        help="Strategy to trade with (default: rsi)"
+        default="ensemble",
+        choices=["ensemble", "rsi", "supertrend", "ema"],
+        help="Strategy to trade with: ensemble (default: all strategies running concurrently in consensus), rsi, supertrend, ema"
     )
     parser.add_argument(
         "--watchlist",

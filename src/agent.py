@@ -9,7 +9,12 @@ import pytz
 from src import config
 from src.auth import get_kite_client
 from src.strategy.data_loader import get_historical_candles
-from src.strategy.strategies import RSIMeanReversionStrategy, SuperTrendStrategy, EMACrossoverStrategy
+from src.strategy.strategies import (
+    RSIMeanReversionStrategy, 
+    SuperTrendStrategy, 
+    EMACrossoverStrategy, 
+    EnsembleMultiStrategy
+)
 from src.execution.order_manager import OrderManager
 from src.news.news_fetcher import fetch_stock_news
 
@@ -29,7 +34,7 @@ class TradingAgent:
     """
     def __init__(
         self,
-        strategy_name: str = "rsi",
+        strategy_name: str = "ensemble",
         watchlist: List[str] = None,
         mode: str = config.TRADING_MODE,
         interval: str = "15m",
@@ -42,12 +47,16 @@ class TradingAgent:
         self.order_manager = OrderManager(mode=self.mode)
         
         # Select strategy
-        if strategy_name.lower() == "supertrend":
+        strat_key = strategy_name.lower().strip()
+        if strat_key == "supertrend":
             self.strategy = SuperTrendStrategy(period=10, multiplier=3.0)
-        elif strategy_name.lower() == "ema":
+        elif strat_key == "ema":
             self.strategy = EMACrossoverStrategy(fast_period=9, slow_period=21)
-        else:
+        elif strat_key == "rsi":
             self.strategy = RSIMeanReversionStrategy(period=14, oversold=30.0, overbought=70.0)
+        else:
+            # Default: Run all strategies together in consensus
+            self.strategy = EnsembleMultiStrategy()
 
         # Persistent tracking of active positions opened by this agent
         self.active_positions: Dict[str, Dict[str, Any]] = self._load_active_positions()
@@ -120,6 +129,17 @@ class TradingAgent:
                 elif latest_signal == -1:
                     action = "SELL / EXIT (Bearish)"
 
+                votes_tag = ""
+                if "buy_votes" in latest_candle:
+                    bv = int(latest_candle["buy_votes"])
+                    sv = int(latest_candle["sell_votes"])
+                    if latest_signal == 1:
+                        votes_tag = f"[{bv}/3 Strategies: BUY]"
+                    elif latest_signal == -1:
+                        votes_tag = f"[{sv}/3 Strategies: SELL]"
+                    else:
+                        votes_tag = f"[{bv} Buy, {sv} Sell: HOLD]"
+
                 news_sentiment = "N/A"
                 if with_news:
                     try:
@@ -133,13 +153,17 @@ class TradingAgent:
                     "price": round(latest_close, 2),
                     "signal": latest_signal,
                     "action": action,
-                    "news_sentiment": news_sentiment
+                    "news_sentiment": news_sentiment,
+                    "votes_tag": votes_tag
                 })
 
                 if with_news:
-                    print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Signal: {action:<20} | News: {news_sentiment}")
+                    if votes_tag:
+                        print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Consensus: {action:<18} {votes_tag:<24} | News: {news_sentiment}")
+                    else:
+                        print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Signal: {action:<20} | News: {news_sentiment}")
                 else:
-                    print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Signal: {action}")
+                    print(f" • {symbol:<12} | Price: ₹{latest_close:>8.2f} | Signal: {action} {votes_tag}")
 
             except Exception as e:
                 print(f" • {symbol:<12} | Error fetching data: {e}")
