@@ -13,30 +13,33 @@
 
 ```mermaid
 flowchart TD
-    subgraph DataFeed ["Market Data Engine"]
-        A1[yfinance Free Historical OHLCV] --> B[Data Normalizer]
+    subgraph DataFeed ["Market Data & Intelligence Layer"]
+        A1[Free Historical OHLCV Feed] --> B[Data Normalizer]
         A2[Kite Connect Live Quotes] --> B
+        A3[Financial News & Media Feeds] --> N[Sentiment Analyzer]
     end
 
-    subgraph StrategyCore ["Strategy & Signal Engine"]
-        B --> C1[SuperTrend ATR Multiplier]
-        B --> C2[EMA Crossover 9/21]
-        B --> C3[RSI Mean Reversion 14]
-        C1 & C2 & C3 --> D[Signal Generator: BUY / SELL / HOLD]
+    subgraph StrategyCore ["Dual-Filter Decision Engine"]
+        B --> C[Strategy Engine: RSI / SuperTrend / EMA]
+        C -->|Technical Signal| D{Signal Gate}
+        N -->|News Polarity| D
+        D -->|Tech BUY + Bullish/Neutral News| E[CONFIRMED BUY]
+        D -->|Tech BUY + Bearish News| V[NEWS VETO - ORDER BLOCKED]
+        D -->|Tech SELL / Exit| S[EXIT SIGNAL]
     end
 
     subgraph RiskEngine ["Risk Management System RMS"]
-        D --> E{RMS Gatekeeper}
-        E -->|Check 1| F1[Daily MTM Loss < MAX_DAILY_LOSS]
-        E -->|Check 2| F2[Trade Risk <= MAX_RISK_PER_TRADE]
-        E -->|Check 3| F3[Available Margin Sufficient]
+        E --> R{RMS Gatekeeper}
+        R -->|Check 1| F1[Daily MTM Loss < MAX_DAILY_LOSS]
+        R -->|Check 2| F2[Trade Risk <= MAX_RISK_PER_TRADE]
+        R -->|Check 3| F3[Available Margin Sufficient]
     end
 
     subgraph ExecutionCore ["Execution Router"]
         F1 & F2 & F3 -->|Approved| G{TRADING_MODE}
         G -->|PAPER| H1[Virtual Simulator data/paper_orders.json]
         G -->|LIVE| H2[Zerodha Kite place_order API]
-        E -->|Rejected| J[RMS Block Log & Halt]
+        R -->|Rejected| J[RMS Block Log & Halt]
     end
 ```
 
