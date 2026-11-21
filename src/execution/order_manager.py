@@ -51,11 +51,11 @@ class OrderManager:
         """
         Places order in either PAPER mode (simulation) or LIVE mode (Zerodha Kite).
         """
-        # Fetch current available cash for risk checks
+        # Fetch current available cash / collateral margin for risk checks
         available_margin = 0.0
         try:
             margins = self.kite.margins(segment="equity")
-            available_margin = margins.get("available", {}).get("live_balance", 0.0)
+            available_margin = float(margins.get("net", margins.get("available", {}).get("live_balance", 0.0)))
         except Exception:
             pass
 

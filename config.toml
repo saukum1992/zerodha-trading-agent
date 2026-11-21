@@ -32,8 +32,13 @@ poll_interval_sec = 60
 use_news_filter = true
 
 [risk]
-# Total trading budget allocated for the day in INR.
-# The agent will never deploy more capital than this limit across all active trades combined.
+# Dynamic Portfolio Margin Allocation:
+# When true, the agent dynamically fetches your actual live available margin (net equity margin)
+# from Zerodha Kite Connect and uses it as the daily trading budget instead of a static number.
+use_live_portfolio_margin = true
+margin_utilization_pct = 0.90   # Deploy 90% of available margin (10% safety buffer for intraday MTM swings)
+
+# Fallback daily budget in INR (used if Zerodha API is unreachable or in offline simulation)
 daily_budget = 50000.0
 
 # Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR

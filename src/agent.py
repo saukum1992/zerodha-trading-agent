@@ -61,7 +61,10 @@ class TradingAgent:
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
         self.rank_by_conviction = config.RANK_BY_CONVICTION
-        self.base_daily_budget = config.DAILY_BUDGET
+        self.use_live_portfolio_margin = config.USE_LIVE_PORTFOLIO_MARGIN
+        self.margin_utilization_pct = config.MARGIN_UTILIZATION_PCT
+        self.fallback_daily_budget = config.DAILY_BUDGET
+        self.base_daily_budget = self.fallback_daily_budget
         self.daily_budget = self.base_daily_budget
         self.use_vix_governor = config.USE_VIX_GOVERNOR
         self.vix_threshold = config.VIX_THRESHOLD
@@ -131,6 +134,31 @@ class TradingAgent:
             return False
         current_time = now.time()
         return MARKET_OPEN <= current_time <= MARKET_CLOSE
+
+    def get_live_portfolio_margin(self) -> tuple[float, str]:
+        """
+        Fetches live available equity margin (cash + collateral) directly from Zerodha Kite Connect.
+        Dynamically adjusts the trading budget to scale position sizing with live portfolio equity.
+        """
+        try:
+            kite = get_kite_client()
+            margins = kite.margins(segment="equity")
+            net_margin = float(margins.get("net", 0.0))
+            avail = margins.get("available", {})
+            live_bal = float(avail.get("live_balance", 0.0))
+            collateral = float(avail.get("collateral", 0.0))
+
+            target_margin = net_margin if net_margin > 0 else (live_bal + collateral)
+            if target_margin > 0:
+                effective_budget = round(target_margin * self.margin_utilization_pct, 2)
+                desc = (
+                    f"Zerodha Live Net Margin: ₹{target_margin:,.2f} "
+                    f"({int(self.margin_utilization_pct * 100)}% deployed = ₹{effective_budget:,.2f})"
+                )
+                return effective_budget, desc
+        except Exception:
+            pass
+        return self.fallback_daily_budget, f"Fallback Static Config: ₹{self.fallback_daily_budget:,.2f}"
 
     def should_square_off(self) -> bool:
         """Checks if it is past intraday cutoff (3:15 PM IST)."""
@@ -717,14 +745,17 @@ class TradingAgent:
         is_killed = self.order_manager.risk_manager.kill_switch_triggered
 
         status_text = "🛑 HALTED (Kill-Switch Active)" if is_killed else "🟢 ACTIVE & MONITORING"
+        slot_limit = self.daily_budget / self.max_open_positions
         lines = [
             f"📊 <b>[TRADING AGENT STATUS]</b>\n",
             f"• <b>Time</b>: <code>{now_str}</code>",
             f"• <b>Agent State</b>: <code>{status_text}</code>",
             f"• <b>Trading Mode</b>: <code>{self.mode}</code>",
             f"• <b>Active Positions</b>: <code>{len(self.active_positions)} / {self.max_open_positions}</code>",
+            f"• <b>Portfolio Margin Budget</b>: <code>₹{self.daily_budget:,.2f}</code>",
+            f"• <b>Per-Slot Capital Cap</b>: <code>₹{slot_limit:,.2f}</code>",
             f"• <b>Deployed Capital</b>: <code>₹{deployed:,.2f}</code>",
-            f"• <b>Pending Daily Budget</b>: <code>₹{pending_budget:,.2f}</code>",
+            f"• <b>Pending Available Budget</b>: <code>₹{pending_budget:,.2f}</code>",
         ]
         if self.active_positions:
             lines.append("\n<b>Open Positions:</b>")
@@ -771,6 +802,15 @@ class TradingAgent:
             self.order_manager.square_off_all_mis()
             return
 
+        # 1. Dynamic Portfolio Margin Evaluation
+        margin_status_desc = ""
+        if self.use_live_portfolio_margin:
+            live_budget, margin_status_desc = self.get_live_portfolio_margin()
+            self.base_daily_budget = live_budget
+        else:
+            self.base_daily_budget = self.fallback_daily_budget
+            margin_status_desc = f"Static Budget: ₹{self.base_daily_budget:,.2f}"
+
         # Macro Market Regime & Volatility Governor Check
         allow_longs = True
         if self.use_market_regime:
@@ -799,6 +839,7 @@ class TradingAgent:
             print("\n" + "-" * 80)
             print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%)")
             print(f"   Trend Context     : {reason}")
+            print(f"   Portfolio Margin  : {margin_status_desc}")
             print(f"   India VIX Governor: {vix_note}")
             print("-" * 80)
 
