@@ -73,16 +73,16 @@ USER_ID = os.getenv("ZERODHA_USER_ID", "").strip()
 PASSWORD = os.getenv("ZERODHA_PASSWORD", "").strip()
 TOTP_KEY = os.getenv("ZERODHA_TOTP_KEY", "").strip()
 
-# Settings from config.toml (with .env fallback)
-TRADING_MODE = trading_cfg.get("mode", os.getenv("TRADING_MODE", "PAPER")).upper()
+# Settings from config.toml
+TRADING_MODE = trading_cfg.get("mode", "PAPER").upper()
 STRATEGY = trading_cfg.get("strategy", "ensemble").lower()
 CANDLE_INTERVAL = trading_cfg.get("candle_interval", "15m")
 LOOKBACK_PERIOD = trading_cfg.get("lookback_period", "1mo")
 POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
-USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", os.getenv("USE_NEWS_FILTER", "true").lower() in ("true", "1", "yes")))
+USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", True))
 
 # Risk parameters from config.toml
-MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", os.getenv("MAX_DAILY_LOSS", "2000")))
-MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", os.getenv("MAX_RISK_PER_TRADE", "500")))
+MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", 2000.0))
+MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", 500.0))
 STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.03))
 TARGET_PCT = float(risk_cfg.get("target_pct", 0.06))
