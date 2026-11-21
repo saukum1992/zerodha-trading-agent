@@ -66,6 +66,7 @@ class TradingAgent:
         self.rank_by_conviction = config.RANK_BY_CONVICTION
         self.use_live_portfolio_margin = config.USE_LIVE_PORTFOLIO_MARGIN
         self.margin_utilization_pct = config.MARGIN_UTILIZATION_PCT
+        self.mis_leverage_multiplier = config.MIS_LEVERAGE_MULTIPLIER
         self.fallback_daily_budget = config.DAILY_BUDGET
         self.base_daily_budget = self.fallback_daily_budget
         self.daily_budget = self.base_daily_budget
@@ -160,15 +161,17 @@ class TradingAgent:
 
             target_margin = net_margin if net_margin > 0 else (live_bal + collateral)
             if target_margin > 0:
-                effective_budget = round(target_margin * self.margin_utilization_pct, 2)
+                base_budget = target_margin * self.margin_utilization_pct
+                effective_budget = round(base_budget * self.mis_leverage_multiplier, 2)
                 desc = (
                     f"Zerodha Live Net Margin: ₹{target_margin:,.2f} "
-                    f"({int(self.margin_utilization_pct * 100)}% deployed = ₹{effective_budget:,.2f})"
+                    f"({int(self.margin_utilization_pct * 100)}% deployed x {self.mis_leverage_multiplier:.1f}x MIS Leverage = ₹{effective_budget:,.2f})"
                 )
                 return effective_budget, desc
         except Exception:
             pass
-        return self.fallback_daily_budget, f"Fallback Static Config: ₹{self.fallback_daily_budget:,.2f}"
+        fallback_with_leverage = round(self.fallback_daily_budget * self.mis_leverage_multiplier, 2)
+        return fallback_with_leverage, f"Fallback Static Config: ₹{fallback_with_leverage:,.2f} ({self.mis_leverage_multiplier:.1f}x Leverage)"
 
     def should_square_off(self) -> bool:
         """Checks if it is past intraday cutoff (3:15 PM IST)."""
@@ -687,11 +690,15 @@ class TradingAgent:
             if self.use_atr_volatility_sizing and cand.get("atr"):
                 atr_val = cand["atr"]
                 sl_dist = max(0.5, round(atr_val * self.atr_sl_multiplier, 2))
-                tp_dist = max(1.0, round(atr_val * self.atr_tp_multiplier, 2))
+                # Dynamic ATR Target Expansion on A+ Setups (Score >= 80)
+                tp_mult = self.atr_tp_multiplier
+                if score >= 80.0:
+                    tp_mult = round(self.atr_tp_multiplier * 1.3, 1) # 2.0x -> 2.6x ATR on A+ momentum
+                tp_dist = max(1.0, round(atr_val * tp_mult, 2))
                 stop_loss = round(price - sl_dist, 2)
                 target = round(price + tp_dist, 2)
                 risk_per_share = sl_dist
-                sizing_label = f"ATR Volatility (SL: -{self.atr_sl_multiplier}x ATR = ₹{sl_dist:,.2f}, TP: +{self.atr_tp_multiplier}x ATR = ₹{tp_dist:,.2f})"
+                sizing_label = f"ATR Volatility (SL: -{self.atr_sl_multiplier}x ATR = ₹{sl_dist:,.2f}, TP: +{tp_mult}x ATR = ₹{tp_dist:,.2f})"
             else:
                 stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
                 target = round(price * (1 + config.TARGET_PCT), 2)

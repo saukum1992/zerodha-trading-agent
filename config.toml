@@ -43,14 +43,19 @@ use_news_filter = true
 use_live_portfolio_margin = true
 margin_utilization_pct = 0.90   # Deploy 90% of available margin (10% safety buffer for intraday MTM swings)
 
+# Intraday MIS Leverage Multiplier:
+# SEBI allows up to 5x leverage for MIS. Setting to 2.0x deploys a conservative 2x exposure
+# (e.g. ₹77k net cash x 2.0 = ~₹1,54,000 total exposure across 3 slots = ~₹51,300 per slot)
+mis_leverage_multiplier = 2.0
+
 # Fallback daily budget in INR (used if Zerodha API is unreachable or in offline simulation)
-daily_budget = 50000.0
+daily_budget = 100000.0
 
-# Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR
-max_daily_loss = 1000.0
+# Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR (calibrated 2x for ₹1.5L exposure)
+max_daily_loss = 2000.0
 
-# Maximum allowed capital loss on any single trade in INR
-max_risk_per_trade = 300.0
+# Maximum allowed capital loss on any single trade in INR (calibrated 2x for ₹50k slot sizing)
+max_risk_per_trade = 600.0
 
 # Pre-set Stop-Loss and Target percentages (Calibrated for 15m Intraday Reality)
 stop_loss_pct = 0.015       # 1.5% Stop-Loss below buy price
