@@ -1,72 +1,47 @@
-# 📈 Stock Watchlist by Industry Sector
+# 📈 Stock Watchlist by Industry Sector (Filtered: Price ≤ ₹800)
 
 This file defines the active watchlist monitored by the Trading Agent, Strategy Scanner, and News Engine.
-Stocks are organized by industry sector, including all stocks from your Zerodha portfolio alongside the most prominent market leaders.
+Stocks are filtered to prices ≤ ₹800 for optimal intraday position sizing and capital efficiency.
 
 ---
 
 ### 🚗 Automobiles & Auto Ancillaries
-- M&M                 # (In Portfolio) Mahindra & Mahindra - Auto & Farm
-- HEROMOTOCO          # (In Portfolio) Hero MotoCorp - 2-Wheelers
-- MOTHERSON           # (In Portfolio) Samvardhana Motherson - Auto Components
-- SUNDRMFAST          # (In Portfolio) Sundram Fasteners - Auto Components
-- KPITTECH            # (In Portfolio) KPIT Technologies - Automotive Software
-- MARUTI              # Maruti Suzuki - India's Largest Car Maker
-- BAJAJ-AUTO          # Bajaj Auto - 2 & 3 Wheeler Leader
-- BHARATFORG          # Bharat Forge - Global Forging Leader
-- TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta)
-- TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner)
+- MOTHERSON           # (In Portfolio) Samvardhana Motherson - Auto Components (₹165)
+- KPITTECH            # (In Portfolio) KPIT Technologies - Automotive Software (₹520)
+- TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta) (₹266)
+- TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner) (₹456)
 
 ---
 
 ### 💻 Information Technology (IT & Software)
-- WIPRO               # (In Portfolio) Wipro Ltd - Global IT Services
-- TATAELXSI           # (In Portfolio) Tata Elxsi - Design & Product Engineering
-- INFY                # Infosys - IT & Digital Consulting
-- TCS                 # Tata Consultancy Services - IT Market Leader
+- WIPRO               # (In Portfolio) Wipro Ltd - Global IT Services (₹185)
 
 ---
 
 ### 🏦 Banking & Financial Services (BFSI)
-- SBIN                # (In Portfolio) State Bank of India - Largest PSU Bank
-- JSFB                # (In Portfolio) Jana Small Finance Bank - Retail & MSME Banking
-- HDFCBANK            # HDFC Bank - India's Largest Private Bank
-- ICICIBANK           # ICICI Bank - Leading Private Bank
-- AXISBANK            # Axis Bank - Major Private Bank
+- JSFB                # (In Portfolio) Jana Small Finance Bank - Retail & MSME Banking (₹430)
 
 ---
 
 ### ⚡ Power, Utilities & Energy
-- POWERGRID           # (In Portfolio) Power Grid Corporation of India - Transmission Leader
-- IOC                 # (In Portfolio) Indian Oil Corporation - Refineries & Fuel Retail
-- RELIANCE            # Reliance Industries - Conglomerate, Refining & Telecom
-- NTPC                # NTPC Ltd - Largest Power Generation Utility
-- TATAPOWER           # Tata Power - Renewable Energy & EV Charging
-- ONGC                # Oil & Natural Gas Corp - Crude Exploration
+- POWERGRID           # (In Portfolio) Power Grid Corporation of India - Transmission Leader (₹268)
+- IOC                 # (In Portfolio) Indian Oil Corporation - Refineries & Fuel Retail (₹150)
+- NTPC                # NTPC Ltd - Largest Power Generation Utility (₹321)
+- TATAPOWER           # Tata Power - Renewable Energy & EV Charging (₹341)
+- ONGC                # Oil & Natural Gas Corp - Crude Exploration (₹224)
 
 ---
 
 ### 🛒 FMCG & Consumer Goods
-- ITC                 # ITC Ltd - Diversified FMCG, Cigarettes & Hotels
-- HINDUNILVR          # Hindustan Unilever - Consumer Goods Leader
+- ITC                 # ITC Ltd - Diversified FMCG, Cigarettes & Hotels (₹299)
 
 ---
 
 ### ⚙️ Metals & Mining
-- TATASTEEL           # Tata Steel - Global Steel Producer
-- JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer
-- HINDALCO            # Hindalco Industries - Aluminum & Copper Giant (High Beta Intraday Leader)
-
----
-
-### 🚀 High-Beta Conglomerates & Intraday Movers
-- ADANIENT            # Adani Enterprises - Flagship Incubator & #1 Intraday Large-Cap Mover (3-6% Range)
+- TATASTEEL           # Tata Steel - Global Steel Producer (₹178)
 
 ---
 
 ### 📡 Telecommunications & Digital Infrastructure
-- JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
-- BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
-- INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
-- TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
-- HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer
+- INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure (₹385)
+- HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer (₹188)
