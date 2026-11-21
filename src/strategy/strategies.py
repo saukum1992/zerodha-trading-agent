@@ -147,6 +147,7 @@ class EnsembleMultiStrategy(BaseStrategy):
         data["sig_supertrend"] = df_st["signal"]
         data["sig_ema"] = df_ema["signal"]
         data["sig_rsi"] = df_rsi["signal"]
+        data["rsi"] = df_rsi["rsi"]
 
         # Calculate votes for BUY and SELL
         data["buy_votes"] = (

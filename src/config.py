@@ -61,6 +61,48 @@ def load_watchlist_from_file() -> list:
     seen = set()
     return [s for s in stocks if not (s in seen or seen.add(s))]
 
+def load_watchlist_sectors() -> dict:
+    """
+    Parses stocks.md and returns a dictionary mapping symbol -> industry sector name.
+    """
+    source_filename = toml_config.get("watchlist", {}).get("source_file", "stocks.md")
+    target_path = BASE_DIR / source_filename
+    if not target_path.exists():
+        target_path = STOCKS_FILE_PATH
+
+    symbol_to_sector = {}
+    current_sector = "General"
+
+    if not target_path.exists():
+        return symbol_to_sector
+
+    with open(target_path, "r", encoding="utf-8") as f:
+        for line in f:
+            raw = line.strip()
+            if not raw or raw.startswith(("---", "___", "<!--")):
+                continue
+
+            # Detect Sector Header (e.g. ### 🚗 Automobiles & Auto Ancillaries)
+            if raw.startswith("###"):
+                header_text = raw.lstrip("#").strip()
+                # Remove emojis and leading symbols
+                clean_sec = "".join(c for c in header_text if c.isalnum() or c in (" ", "&", "-")).strip()
+                if clean_sec:
+                    current_sector = clean_sec
+                continue
+
+            # Detect Stock Bullet
+            if raw.startswith(("-", "*", "•")) or (raw[0].isdigit() and "." in raw[:3]):
+                clean = raw.lstrip("-*•0123456789. \t").strip()
+                if not clean:
+                    continue
+                symbol = clean.split()[0].replace("`", "").strip().upper()
+                valid_chars = symbol.replace("-", "").replace("&", "").replace("^", "")
+                if symbol and 1 <= len(symbol) <= 15 and valid_chars.isalnum():
+                    symbol_to_sector[symbol] = current_sector
+
+    return symbol_to_sector
+
 # Load .env file for private credentials
 load_dotenv(dotenv_path=ENV_PATH)
 
@@ -90,6 +132,9 @@ STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.03))
 TARGET_PCT = float(risk_cfg.get("target_pct", 0.06))
 TRAILING_STOP_LOSS = bool(risk_cfg.get("trailing_stop_loss", True))
 TRAILING_TRIGGER_PCT = float(risk_cfg.get("trailing_trigger_pct", 0.02))
+MAX_OPEN_POSITIONS = int(risk_cfg.get("max_open_positions", 5))
+MAX_SECTOR_ALLOCATION = int(risk_cfg.get("max_sector_allocation", 2))
+RANK_BY_CONVICTION = bool(risk_cfg.get("rank_by_conviction", True))
 
 # Alerts
 TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))

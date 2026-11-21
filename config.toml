@@ -51,6 +51,19 @@ target_pct = 0.06          # 6% Profit Target above buy price (1:2 Risk/Reward)
 trailing_stop_loss = true   # Set to true to activate dynamic trailing stop-loss
 trailing_trigger_pct = 0.02 # Trail activates once position reaches +2% profit
 
+# Maximum concurrent open positions (guarantees equal capital slicing)
+# Daily budget is divided across these slots: ₹50,000 / 5 = ₹10,000 max per position
+max_open_positions = 5
+
+# Maximum allowed concurrent positions from the same industry sector
+# Prevents overexposure to a single sector (e.g., max 2 Auto or max 2 IT stocks)
+max_sector_allocation = 2
+
+# Conviction Ranking Engine:
+# When true, candidate BUY signals are evaluated and sorted by Composite Conviction Score
+# (Strategy Consensus + News Sentiment + RSI Momentum) before deploying capital
+rank_by_conviction = true
+
 [alerts]
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
 telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env

@@ -12,7 +12,7 @@ class RiskManager:
         daily_budget: float = config.DAILY_BUDGET,
         max_daily_loss: float = config.MAX_DAILY_LOSS,
         max_risk_per_trade: float = config.MAX_RISK_PER_TRADE,
-        max_open_positions: int = 5
+        max_open_positions: int = config.MAX_OPEN_POSITIONS
     ):
         self.daily_budget = daily_budget
         self.max_daily_loss = max_daily_loss

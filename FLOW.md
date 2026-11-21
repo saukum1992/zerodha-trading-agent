@@ -34,25 +34,33 @@ flowchart TD
         Signal --> Gate{"Is News Sentiment BEARISH?"}
         News -.-> Gate
         Gate -->|Yes| Veto["🚫 NEWS VETO: Order Blocked"]
-        Gate -->|No: Bullish/Neutral| Approved["✅ CONFIRMED: High Probability Trade"]
+        Gate -->|No: Bullish/Neutral| Candidate["Candidate BUY Setup"]
     end
 
-    subgraph RMS ["5. Risk Management System"]
-        Approved --> R1{"Daily Loss >= MAX_DAILY_LOSS?"}
+    subgraph RankingEngine ["5. Conviction Ranking & Portfolio Allocator"]
+        Candidate --> Scorer["Compute Conviction Score (0-100):<br/>Consensus (40) + News (35) + RSI Runway (25)"]
+        Scorer --> Leaderboard["Sort Leaderboard: Descending Conviction"]
+        Leaderboard --> SectorCheck{"Sector Count >= max_sector_allocation (2)?"}
+        SectorCheck -->|Yes| SecBlock["🚫 SECTOR LIMIT: Skip Candidate"]
+        SectorCheck -->|No| Slicing["Equal Capital Slicing:<br/>max_per_slot = daily_budget / max_positions (₹10,000)<br/>qty = min(risk_sizing, capital_slice)"]
+    end
+
+    subgraph RMS ["6. Risk Management System"]
+        Slicing --> R1{"Daily Loss >= MAX_DAILY_LOSS?"}
         R1 -->|Yes| KillSwitch["🚨 KILL-SWITCH: Block Orders"]
-        R1 -->|No| R2{"Order + Deployed > daily_budget?"}
+        R1 -->|No| R2{"Deployed + Order > daily_budget?"}
         R2 -->|Yes| BudgetBlock["❌ Budget Exceeded"]
-        R2 -->|No| Sizing["Calculate Position Size: Cap Risk at ₹500"]
+        R2 -->|No| Approved["✅ APPROVED FOR ROUTING"]
     end
 
-    subgraph Execution ["6. Order Execution Router"]
-        Sizing --> Mode{"Mode: PAPER or LIVE?"}
+    subgraph Execution ["7. Order Execution Router"]
+        Approved --> Mode{"Mode: PAPER or LIVE?"}
         Mode -->|PAPER| Sim["Simulate Fill in data/paper_orders.json"]
         Mode -->|LIVE| Kite["kite.place_order (NSE Regular MIS)"]
         Kite --> SL["Register Exchange SL-M Order"]
     end
 
-    subgraph PostTrade ["7. Active Position Management"]
+    subgraph PostTrade ["8. Active Position Management"]
         Sim & SL --> Monitor["Track Peak Price & Trailing SL"]
         Monitor -->|Profit >= 2%| Trail["Move SL Upward Behind Peak"]
         Monitor -->|Target or SL Hit| Exit["Execute Sell Exit Order"]

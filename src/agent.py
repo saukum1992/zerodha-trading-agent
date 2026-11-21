@@ -50,6 +50,11 @@ class TradingAgent:
         self.use_news_filter = use_news_filter
         self.order_manager = OrderManager(mode=self.mode)
         self.notifier = TelegramNotifier()
+        self.stock_sectors = config.load_watchlist_sectors()
+        self.max_open_positions = config.MAX_OPEN_POSITIONS
+        self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
+        self.rank_by_conviction = config.RANK_BY_CONVICTION
+        self.daily_budget = config.DAILY_BUDGET
         
         # Select strategy
         strat_key = strategy_name.lower().strip()
@@ -142,13 +147,22 @@ class TradingAgent:
                 except Exception:
                     news_sentiment = "ERROR"
 
+            buy_votes = int(latest_candle.get("buy_votes", 0)) if "buy_votes" in latest_candle else 0
+            sell_votes = int(latest_candle.get("sell_votes", 0)) if "sell_votes" in latest_candle else 0
+            rsi_val = round(float(latest_candle.get("rsi", 50.0)), 1) if "rsi" in latest_candle else None
+            sector = self.stock_sectors.get(symbol, "General")
+
             return {
                 "symbol": symbol,
                 "price": round(latest_close, 2),
                 "signal": latest_signal,
                 "action": action,
                 "news_sentiment": news_sentiment,
-                "votes_tag": votes_tag
+                "votes_tag": votes_tag,
+                "buy_votes": buy_votes,
+                "sell_votes": sell_votes,
+                "rsi": rsi_val,
+                "sector": sector
             }
         except Exception as e:
             return {"symbol": symbol, "error": str(e)}
@@ -203,136 +217,273 @@ class TradingAgent:
 
         return signals
 
+    def calculate_conviction_score(self, item: Dict[str, Any]) -> float:
+        """
+        Calculates Composite Conviction Score (0 to 100) for a BUY candidate:
+        - Consensus Agreement (up to 40 pts): 3/3 votes = 40 pts, 2/3 votes = 25 pts
+        - News Sentiment (up to 35 pts): BULLISH = 35 pts, NEUTRAL = 15 pts, BEARISH = 0 pts
+        - Momentum & RSI Headroom (up to 25 pts):
+            * RSI between 40-58 (optimal momentum runway before overbought): 25 pts
+            * RSI < 40 (oversold bounce): 20 pts
+            * RSI 58-64 (approaching resistance): 12 pts
+            * RSI >= 65 (near overbought resistance): 5 pts
+        """
+        score = 0.0
+
+        # 1. Consensus Agreement
+        buy_votes = item.get("buy_votes", 2)
+        if buy_votes >= 3:
+            score += 40.0
+        elif buy_votes == 2:
+            score += 25.0
+        else:
+            score += 10.0
+
+        # 2. News Sentiment
+        news = str(item.get("news_sentiment", "NEUTRAL")).upper()
+        if news == "BULLISH":
+            score += 35.0
+        elif news == "NEUTRAL":
+            score += 15.0
+        elif news == "BEARISH":
+            score += 0.0
+        else:
+            score += 15.0
+
+        # 3. RSI Headroom
+        rsi = item.get("rsi")
+        if rsi is not None:
+            if 40.0 <= rsi <= 58.0:
+                score += 25.0
+            elif rsi < 40.0:
+                score += 20.0
+            elif 58.0 < rsi <= 64.0:
+                score += 12.0
+            else:
+                score += 5.0
+        else:
+            score += 15.0
+
+        return round(score, 1)
+
     def evaluate_and_trade(self, signals: List[Dict[str, Any]]):
         """
-        Executes orders based on signals and current position status.
+        Executes orders with Conviction Ranking, Sector Exposure Limits,
+        and Equal Capital Slicing across available portfolio slots.
         """
-        for item in signals:
-            symbol = item["symbol"]
+        # Map signals by symbol for quick lookup
+        signal_map = {item["symbol"]: item for item in signals if "error" not in item}
+
+        # =========================================================================
+        # PHASE 1: Monitor Active Positions (Dynamic Trailing SL & Trade Exits)
+        # =========================================================================
+        # Processing exits first ensures freed capital and slots are recycled immediately!
+        active_symbols = list(self.active_positions.keys())
+        for symbol in active_symbols:
+            pos = self.active_positions[symbol]
+            item = signal_map.get(symbol)
+            if not item:
+                continue
+
             price = item["price"]
             signal = item["signal"]
+            qty = pos["quantity"]
+            entry = pos["entry_price"]
+            sl = pos["stop_loss"]
+            tp = pos["target"]
+            peak_price = pos.get("peak_price", entry)
+            sl_order_id = pos.get("sl_order_id")
 
-            # Scenario A: BUY signal and no open position in this stock
-            if signal == 1 and symbol not in self.active_positions:
-                news_sentiment = item.get("news_sentiment", "NEUTRAL")
-                
-                # NEWS FILTER GATE: Block BUY orders if news sentiment is BEARISH
-                if self.use_news_filter and news_sentiment == "BEARISH":
-                    print(f"\n🚫 [NEWS FILTER VETO] Technical BUY signal for {symbol} BLOCKED because news sentiment is BEARISH.")
-                    continue
+            # Track peak price reached since entry
+            if price > peak_price:
+                pos["peak_price"] = price
+                peak_price = price
 
-                # Calculate Stop-Loss (3% below price)
-                stop_loss = round(price * 0.97, 2)
-                target = round(price * 1.06, 2)
-                
-                # Position sizing based on MAX_RISK_PER_TRADE
-                risk_per_share = price - stop_loss
-                qty = max(1, int(config.MAX_RISK_PER_TRADE / risk_per_share))
+            # Dynamic Trailing Stop-Loss logic
+            if config.TRAILING_STOP_LOSS:
+                profit_pct = (peak_price - entry) / entry
+                if profit_pct >= config.TRAILING_TRIGGER_PCT:
+                    trailed_sl = round(peak_price * (1 - config.STOP_LOSS_PCT), 2)
+                    if trailed_sl > sl:
+                        pos["stop_loss"] = trailed_sl
+                        self._save_active_positions()
+                        print(f"📈 [Trailing SL Activated] {symbol}: Moved SL upwards from ₹{sl:,.2f} to ₹{trailed_sl:,.2f} (Peak Price: ₹{peak_price:,.2f})")
+                        self.notifier.alert_trailing_sl(symbol, trailed_sl, peak_price)
+                        if sl_order_id:
+                            self.order_manager.modify_stop_loss(sl_order_id, trailed_sl)
+                        sl = trailed_sl
 
-                print(f"\n[Agent Action] BUY signal for {symbol} confirmed ({news_sentiment} news). Placing order for {qty} shares...")
-                order_result = self.order_manager.place_order(
+            should_exit = False
+            exit_reason = ""
+
+            if price <= sl:
+                should_exit = True
+                exit_reason = f"Stop-Loss Hit (Price: ₹{price} <= SL: ₹{sl})"
+            elif price >= tp:
+                should_exit = True
+                exit_reason = f"Target Hit (Price: ₹{price} >= TP: ₹{tp})"
+            elif signal == -1:
+                should_exit = True
+                exit_reason = "Strategy Exit Signal (Bearish)"
+
+            if should_exit:
+                print(f"\n[Agent Action] Exiting {symbol}: {exit_reason}")
+                exit_result = self.order_manager.place_order(
                     symbol=symbol,
-                    transaction_type="BUY",
+                    transaction_type="SELL",
                     quantity=qty,
                     order_type="MARKET",
                     price=price,
-                    product="MIS",
-                    stop_loss_price=stop_loss
+                    product="MIS"
                 )
+                if exit_result.get("status") == "success":
+                    if sl_order_id:
+                        self.order_manager.cancel_order(sl_order_id)
 
-                if order_result.get("status") == "success":
-                    self.active_positions[symbol] = {
-                        "entry_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
-                        "entry_price": price,
+                    entry_date = pos.get("entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"))
+                    pnl = round((price - entry) * qty, 2)
+                    ret_pct = round(((price - entry) / entry) * 100, 2)
+
+                    trade_record = {
+                        "symbol": symbol,
+                        "entry_time": entry_date,
+                        "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
                         "quantity": qty,
-                        "stop_loss": stop_loss,
-                        "target": target,
-                        "peak_price": price,
-                        "order_id": order_result.get("order_id"),
-                        "sl_order_id": order_result.get("sl_order_id")
+                        "entry_price": entry,
+                        "exit_price": price,
+                        "pnl": pnl,
+                        "return_pct": ret_pct,
+                        "exit_reason": exit_reason,
+                        "mode": self.mode
                     }
+                    self._record_closed_trade(trade_record)
+                    self.notifier.alert_trade_closed(self.mode, symbol, exit_reason, pnl, ret_pct, price)
+                    del self.active_positions[symbol]
                     self._save_active_positions()
-                    self.notifier.alert_order_placed(self.mode, symbol, "BUY", qty, price, stop_loss, target)
 
-            # Scenario B: Currently holding stock -> check for exit signal or SL/TP
-            elif symbol in self.active_positions:
-                pos = self.active_positions[symbol]
-                qty = pos["quantity"]
-                entry = pos["entry_price"]
-                sl = pos["stop_loss"]
-                tp = pos["target"]
-                peak_price = pos.get("peak_price", entry)
-                sl_order_id = pos.get("sl_order_id")
+        # =========================================================================
+        # PHASE 2: Conviction Ranking, Sector Exposure & Capital Slicing
+        # =========================================================================
+        available_slots = self.max_open_positions - len(self.active_positions)
+        if available_slots <= 0:
+            print(f"\n💼 [Portfolio Allocation] All {self.max_open_positions} position slots currently active. Monitoring open positions.")
+            return
 
-                # Track peak price reached since entry
-                if price > peak_price:
-                    pos["peak_price"] = price
-                    peak_price = price
+        # Collect BUY candidates
+        buy_candidates = []
+        for item in signals:
+            symbol = item.get("symbol")
+            if not symbol or item.get("signal") != 1:
+                continue
 
-                # Dynamic Trailing Stop-Loss logic
-                if config.TRAILING_STOP_LOSS:
-                    profit_pct = (peak_price - entry) / entry
-                    if profit_pct >= config.TRAILING_TRIGGER_PCT:
-                        # Trail SL upwards at the configured stop loss percentage below the peak
-                        trailed_sl = round(peak_price * (1 - config.STOP_LOSS_PCT), 2)
-                        if trailed_sl > sl:
-                            pos["stop_loss"] = trailed_sl
-                            self._save_active_positions()
-                            print(f"📈 [Trailing SL Activated] {symbol}: Moved SL upwards from ₹{sl:,.2f} to ₹{trailed_sl:,.2f} (Peak Price: ₹{peak_price:,.2f})")
-                            self.notifier.alert_trailing_sl(symbol, trailed_sl, peak_price)
-                            if sl_order_id:
-                                self.order_manager.modify_stop_loss(sl_order_id, trailed_sl)
-                            sl = trailed_sl
+            # Skip if already holding this stock
+            if symbol in self.active_positions:
+                continue
 
-                should_exit = False
-                exit_reason = ""
+            # News sentiment filter gate
+            news_sentiment = item.get("news_sentiment", "NEUTRAL")
+            if self.use_news_filter and news_sentiment == "BEARISH":
+                print(f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED (Bearish news sentiment).")
+                continue
 
-                if price <= sl:
-                    should_exit = True
-                    exit_reason = f"Stop-Loss Hit (Price: ₹{price} <= SL: ₹{sl})"
-                elif price >= tp:
-                    should_exit = True
-                    exit_reason = f"Target Hit (Price: ₹{price} >= TP: ₹{tp})"
-                elif signal == -1:
-                    should_exit = True
-                    exit_reason = "Strategy Exit Signal (Bearish)"
+            score = self.calculate_conviction_score(item)
+            item["conviction_score"] = score
+            buy_candidates.append(item)
 
-                if should_exit:
-                    print(f"\n[Agent Action] Exiting {symbol}: {exit_reason}")
-                    exit_result = self.order_manager.place_order(
-                        symbol=symbol,
-                        transaction_type="SELL",
-                        quantity=qty,
-                        order_type="MARKET",
-                        price=price,
-                        product="MIS"
-                    )
-                    if exit_result.get("status") == "success":
-                        # Cancel open exchange Stop-Loss order if exists
-                        if sl_order_id:
-                            self.order_manager.cancel_order(sl_order_id)
+        if not buy_candidates:
+            return
 
-                        # Record completed trade
-                        entry_date = pos.get("entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"))
-                        pnl = round((price - entry) * qty, 2)
-                        ret_pct = round(((price - entry) / entry) * 100, 2)
+        # Sort candidates by conviction score (highest conviction first)
+        if self.rank_by_conviction:
+            buy_candidates.sort(key=lambda x: x.get("conviction_score", 0), reverse=True)
 
-                        trade_record = {
-                            "symbol": symbol,
-                            "entry_time": entry_date,
-                            "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
-                            "quantity": qty,
-                            "entry_price": entry,
-                            "exit_price": price,
-                            "pnl": pnl,
-                            "return_pct": ret_pct,
-                            "exit_reason": exit_reason,
-                            "mode": self.mode
-                        }
-                        self._record_closed_trade(trade_record)
-                        self.notifier.alert_trade_closed(self.mode, symbol, exit_reason, pnl, ret_pct, price)
-                        del self.active_positions[symbol]
-                        self._save_active_positions()
+        print("\n" + "=" * 80)
+        print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} BUY Setups Found | {available_slots} Slots Available)")
+        print("=" * 80)
+        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'News':<9} | {'RSI':<6} | {'Sector':<20}")
+        print("-" * 80)
+        for idx, cand in enumerate(buy_candidates, 1):
+            sym = cand["symbol"]
+            sc = cand.get("conviction_score", 0)
+            bv = f"{cand.get('buy_votes', 2)}/3"
+            nw = cand.get("news_sentiment", "NEUTRAL")
+            rsi_str = f"{cand.get('rsi', 50.0):.1f}" if cand.get("rsi") else "N/A"
+            sec = cand.get("sector", "General")
+            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {nw:<9} | {rsi_str:<6} | {sec:<20}")
+        print("=" * 80)
+
+        # Equal Capital Slicing: Maximum capital allowed per position slot
+        max_capital_per_slot = self.daily_budget / self.max_open_positions
+
+        # Calculate current sector exposure in open positions
+        current_sector_counts = {}
+        for pos_data in self.active_positions.values():
+            s_symbol = pos_data.get("symbol")
+            sec = self.stock_sectors.get(s_symbol, "General")
+            current_sector_counts[sec] = current_sector_counts.get(sec, 0) + 1
+
+        # Execute top-ranked candidates
+        for cand in buy_candidates:
+            if available_slots <= 0:
+                print(f"\n💼 [Portfolio Full] Reached maximum {self.max_open_positions} concurrent positions.")
+                break
+
+            symbol = cand["symbol"]
+            price = cand["price"]
+            sector = cand.get("sector", "General")
+            score = cand.get("conviction_score", 0)
+
+            # Sector Concentration Check
+            sec_count = current_sector_counts.get(sector, 0)
+            if sec_count >= self.max_sector_allocation:
+                print(f"\n🚫 [SECTOR LIMIT] Skipping #{symbol}: Sector '{sector}' already has {sec_count} active trades (Max: {self.max_sector_allocation}).")
+                continue
+
+            # Stop-Loss & Target calculation
+            stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
+            target = round(price * (1 + config.TARGET_PCT), 2)
+            risk_per_share = max(0.01, price - stop_loss)
+
+            # Dual-Constraint Position Sizing:
+            # 1. Risk-based sizing (never risk more than MAX_RISK_PER_TRADE)
+            qty_by_risk = max(1, int(config.MAX_RISK_PER_TRADE / risk_per_share))
+            # 2. Capital-slice sizing (never allocate more than budget / max_positions per trade)
+            qty_by_capital = max(1, int(max_capital_per_slot / price))
+            # Final quantity is the lower of both bounds
+            qty = min(qty_by_risk, qty_by_capital)
+            order_cost = round(price * qty, 2)
+
+            print(f"\n[Agent Action] Executing Top-Ranked #{symbol} (Score: {score:.1f} | Sector: {sector})...")
+            print(f"               Allocating: {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f})")
+
+            order_result = self.order_manager.place_order(
+                symbol=symbol,
+                transaction_type="BUY",
+                quantity=qty,
+                order_type="MARKET",
+                price=price,
+                product="MIS",
+                stop_loss_price=stop_loss
+            )
+
+            if order_result.get("status") == "success":
+                self.active_positions[symbol] = {
+                    "symbol": symbol,
+                    "entry_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                    "entry_price": price,
+                    "quantity": qty,
+                    "stop_loss": stop_loss,
+                    "target": target,
+                    "peak_price": price,
+                    "sector": sector,
+                    "order_id": order_result.get("order_id"),
+                    "sl_order_id": order_result.get("sl_order_id")
+                }
+                self._save_active_positions()
+                self.notifier.alert_order_placed(self.mode, symbol, "BUY", qty, price, stop_loss, target)
+
+                current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
+                available_slots -= 1
 
     def run_cycle(self, ignore_hours: bool = False):
         """Runs a single decision cycle."""
