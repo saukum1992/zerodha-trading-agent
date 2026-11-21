@@ -1,41 +1,69 @@
-# Zerodha Trading Agent
+# Zerodha Algorithmic Trading Agent
 
-An automated trading agent framework built with Python and Zerodha's [Kite Connect API](https://kite.trade/).
+A modular, production-ready Algorithmic Trading Agent framework built with Python and Zerodha's [Kite Connect API](https://kite.trade/) following official Zerodha agent standards.
 
-## Directory Structure
+---
+
+## Architecture Overview
 
 ```text
 zerodha-trading-agent/
-├── .env                # Your private API credentials (never committed to git)
-├── .env.example        # Template for credentials
-├── .gitignore          # Keeps secrets and tokens out of version control
-├── requirements.txt    # Python dependencies
-├── access_token.txt    # Cached daily access token (auto-generated)
+├── .env                        # Private API keys & risk thresholds (git-ignored)
+├── .env.example                # Template for credentials
+├── requirements.txt            # kiteconnect, yfinance, pandas, pyotp, requests
+├── access_token.txt            # Daily cached Kite session token (auto-managed)
+├── data/                       # Cached historical candles and paper trade logs
 └── src/
-    ├── __init__.py
-    ├── config.py       # Configuration and environment loader
-    ├── auth.py         # Zerodha OAuth session and token manager
-    └── test_connection.py # Health check for API connectivity and account funds
+    ├── config.py               # Global settings & risk parameters
+    ├── auth.py                 # OAuth login & daily session management
+    ├── fetch_holdings.py       # Live account portfolio, margins & PnL reporting
+    ├── strategy/
+    │   ├── data_loader.py      # Free historical candle loader (NSE/BSE)
+    │   ├── base_strategy.py    # Abstract strategy class
+    │   ├── strategies.py       # SuperTrend, EMA Crossover, RSI Mean Reversion
+    │   ├── backtester.py       # Quantitative backtest engine with SL/TP & sizing
+    │   └── run_backtest.py     # CLI to backtest any stock across timeframes
+    └── execution/
+        ├── risk_manager.py     # RMS guardrails: Max daily loss kill-switch & trade risk
+        ├── order_manager.py    # Order router supporting PAPER and LIVE Kite execution
+        └── test_execution.py   # Test suite for order simulation and RMS protection
 ```
 
-## Setup Instructions
+---
 
-### 1. Install Dependencies
-```bash
-pip install -r requirements.txt
+## Quick Start Guide
+
+### 1. View Account & Stock Holdings
+Fetches live account funds, margins, and stock holdings with unrealized P&L:
+```powershell
+python -m src.fetch_holdings
 ```
 
-### 2. Configure Your `.env`
-Open `.env` in this directory and fill in your Kite Connect API credentials:
-```ini
-ZERODHA_API_KEY=your_kite_api_key
-ZERODHA_API_SECRET=your_kite_api_secret
-REDIRECT_URL=http://127.0.0.1
+### 2. Run Strategy Backtesting
+Compare SuperTrend, EMA Crossover, and RSI strategies on any NSE stock or index:
+```powershell
+# Backtest M&M for 2 years
+python -m src.strategy.run_backtest --symbol "M&M" --period "2y"
+
+# Backtest any stock in your portfolio (e.g. HEROMOTOCO, IOC, POWERGRID)
+python -m src.strategy.run_backtest --symbol "HEROMOTOCO" --period "2y"
+
+# Backtest NIFTY 50 index
+python -m src.strategy.run_backtest --symbol "^NSEI" --period "1y"
 ```
 
-### 3. Verify Connection
-Run the connection test script:
-```bash
-python -m src.test_connection
+### 3. Test Order Execution & Risk Controls
+Verifies simulated order placement and RMS rejection of high-risk trades:
+```powershell
+python -m src.execution.test_execution
 ```
-The script will give you a login link. Open it in your browser, log in, copy the `request_token` from your address bar, and paste it into the terminal. Once verified, your access token is cached locally for the day.
+
+---
+
+## Risk Management (RMS) & Trading Modes
+
+* **PAPER Mode (Default)**: In `.env`, setting `TRADING_MODE=PAPER` allows full strategy testing and order logging without sending real orders to Zerodha.
+* **LIVE Mode**: Changing `TRADING_MODE=LIVE` routes real orders to Zerodha Kite.
+* **Safety Guardrails**:
+  * `MAX_DAILY_LOSS`: Automatic kill-switch that blocks new buy orders if cumulative loss hits the cutoff.
+  * `MAX_RISK_PER_TRADE`: Blocks individual orders whose Stop-Loss risk exceeds the limit.
