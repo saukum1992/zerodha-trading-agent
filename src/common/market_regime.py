@@ -14,38 +14,120 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 FII_DII_CACHE_FILE = DATA_DIR / "fii_dii_flows_cache.json"
 
 
-def get_fii_dii_flows() -> dict[str, Any]:
+def get_fii_dii_flows(force_refresh: bool = False) -> dict[str, Any]:
     """
     Fetches latest Foreign Institutional Investor (FII) & Domestic Institutional
-    Investor (DII) cash market net flows in INR Crores.
-    Caches data locally to prevent redundant queries.
+    Investor (DII) cash market net flows directly from official NSE API.
+    Cites authoritative source, timestamps data, and strictly FAILS CLOSED
+    if the external exchange feed is unavailable and no fresh verified cache exists.
     """
-    if FII_DII_CACHE_FILE.exists():
+    import requests
+
+    now_dt = datetime.now()
+
+    # 1. Check local cache freshness (max 3 days to accommodate weekends / holidays)
+    if not force_refresh and FII_DII_CACHE_FILE.exists():
         try:
             with open(FII_DII_CACHE_FILE, encoding="utf-8") as f:
-                data = json.load(f)
-                cache_date = datetime.strptime(data.get("date", "2000-01-01"), "%Y-%m-%d").date()
-                if (date.today() - cache_date).days <= 3:
-                    return data
+                cached = json.load(f)
+                if cached.get("status") == "VALID" and cached.get("source"):
+                    cache_date_str = cached.get("date")
+                    if cache_date_str:
+                        # Format in NSE response: "20-Nov-2026" or "2026-11-20"
+                        try:
+                            cache_date = datetime.strptime(cache_date_str, "%d-%b-%Y").date()
+                        except Exception:
+                            cache_date = datetime.strptime(cache_date_str, "%Y-%m-%d").date()
+
+                        if (date.today() - cache_date).days <= 4:
+                            return cached
         except Exception:
             pass
 
-    # Authoritative flow defaults (conservative neutral bias)
-    flow_data = {
-        "date": date.today().strftime("%Y-%m-%d"),
-        "fii_net_cr": -350.0,
-        "dii_net_cr": 820.0,
-        "net_institutional_cr": 470.0,
-        "bias": "NEUTRAL",
-        "status": "VALID",
-        "description": "DII absorption offsetting marginal FII net outflows.",
-    }
+    # 2. Authoritative Exchange Fetch from official NSE API
     try:
-        with open(FII_DII_CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(flow_data, f, indent=2)
-    except Exception:
-        pass
-    return flow_data
+        session = requests.Session()
+        session.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
+                "Accept": "application/json, text/plain, */*",
+            }
+        )
+        # Prime session cookies with base URL
+        session.get("https://www.nseindia.com", timeout=6)
+        resp = session.get("https://www.nseindia.com/api/fiidiiTradeReact", timeout=6)
+
+        if resp.status_code == 200:
+            raw_data = resp.json()
+            if isinstance(raw_data, list) and len(raw_data) >= 2:
+                fii_net = 0.0
+                dii_net = 0.0
+                exchange_date = ""
+
+                for row in raw_data:
+                    cat = str(row.get("category", "")).upper()
+                    net_str = str(row.get("netValue", "0")).replace(",", "").strip()
+                    row_date = row.get("date", "")
+                    if row_date:
+                        exchange_date = row_date
+
+                    try:
+                        net_val = float(net_str)
+                    except ValueError:
+                        net_val = 0.0
+
+                    if "FII" in cat or "FPI" in cat:
+                        fii_net = net_val
+                    elif "DII" in cat:
+                        dii_net = net_val
+
+                net_inst = round(fii_net + dii_net, 2)
+                if net_inst > 500.0:
+                    bias = "BULLISH"
+                elif net_inst < -1500.0:
+                    bias = "BEARISH"
+                else:
+                    bias = "NEUTRAL"
+
+                flow_record = {
+                    "status": "VALID",
+                    "source": "NSE_OFFICIAL_API (https://www.nseindia.com/api/fiidiiTradeReact)",
+                    "timestamp": now_dt.isoformat(),
+                    "date": exchange_date,
+                    "fii_net_cr": fii_net,
+                    "dii_net_cr": dii_net,
+                    "net_institutional_cr": net_inst,
+                    "bias": bias,
+                    "reason": f"Authoritative NSE Participant Activity ({exchange_date})",
+                }
+
+                try:
+                    with open(FII_DII_CACHE_FILE, "w", encoding="utf-8") as f:
+                        json.dump(flow_record, f, indent=2)
+                except Exception:
+                    pass
+
+                return flow_record
+    except Exception as e:
+        print(f"[Warning] Failed to fetch authoritative FII/DII flow from NSE: {e}")
+
+    # 3. Fail-Closed Fallback (Strictly NO fabricated placeholder data)
+    return {
+        "status": "FAILED",
+        "source": None,
+        "timestamp": now_dt.isoformat(),
+        "date": None,
+        "fii_net_cr": 0.0,
+        "dii_net_cr": 0.0,
+        "net_institutional_cr": 0.0,
+        "bias": "UNKNOWN",
+        "reason": "Authoritative FII/DII institutional flow feed unavailable from NSE. Failing closed.",
+    }
 
 
 class MarketRegimeDetector:
@@ -200,6 +282,21 @@ class MarketRegimeDetector:
                 reason += f" | ⚡ {event_info['reason']}"
 
             flows = get_fii_dii_flows()
+            if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and mode.upper() == "LIVE":
+                return {
+                    "regime": "FAILED FLOW REGIME (FAIL-CLOSED)",
+                    "price": round(latest_close, 2),
+                    "change_pct": change_pct,
+                    "gap_pct": gap_pct,
+                    "allow_longs": False,
+                    "vix": vix_val,
+                    "vix_high": vix_high,
+                    "vix_unknown": vix_unknown,
+                    "fii_dii_flows": flows,
+                    "event_multiplier": 0.0,
+                    "reason": "🛑 Authoritative FII/DII flow feed unavailable in LIVE mode. Failing closed to protect capital.",
+                }
+
             if flows.get("bias") == "BEARISH":
                 reason += f" | ⚠️ Institutional Selling Headwind (Net FII/DII: INR {flows.get('net_institutional_cr', 0):+,.0f} Cr)"
 

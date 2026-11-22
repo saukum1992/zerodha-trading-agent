@@ -255,7 +255,7 @@ class TestAuditFixes(unittest.TestCase):
         from src.common.events import is_corporate_action_blackout
 
         # 1. Mapped watchlist symbol (INFY) on non-blackout date -> VALID, False
-        is_bo, status, reason = is_corporate_action_blackout("INFY", target_date=date(2026, 6, 15))
+        is_bo, status, reason = is_corporate_action_blackout("INFY", target_date=date(2026, 11, 22))
         self.assertEqual(status, "VALID")
         self.assertFalse(is_bo)
 
@@ -270,17 +270,73 @@ class TestAuditFixes(unittest.TestCase):
         self.assertEqual(status_unmapped, "FAILED")
         self.assertIn("unverified or unavailable", reason_unmapped)
 
-    def test_fii_dii_flow_integration(self):
+    def test_corporate_action_calendar_staleness_and_source_validation(self):
         """
-        Verifies institutional FII/DII net cash flow integration and regime inclusion.
+        Verifies CorporateActionCalendar strictly rejects stale calendars (> 90 days)
+        and untrusted/unapproved data sources.
         """
-        from src.common.market_regime import get_fii_dii_flows
+        from src.common.events import CorporateActionCalendar
 
+        # 1. Stale calendar metadata (> 90 days old)
+        stale_meta = {
+            "source": "NSE_CORPORATE_ACTIONS_OFFICIAL",
+            "last_updated": "2026-01-01",
+        }
+        valid, reason = CorporateActionCalendar.validate_metadata(stale_meta, target_date=date(2026, 11, 22))
+        self.assertFalse(valid)
+        self.assertIn("STALE", reason)
+
+        # 2. Untrusted / invalid source
+        untrusted_meta = {
+            "source": "RANDOM_BLOG_SCRAPER",
+            "last_updated": "2026-11-20",
+        }
+        valid_src, reason_src = CorporateActionCalendar.validate_metadata(untrusted_meta, target_date=date(2026, 11, 22))
+        self.assertFalse(valid_src)
+        self.assertIn("Invalid or untrusted corporate actions source", reason_src)
+
+    def test_fii_dii_flow_authoritative_fetch_and_fail_closed(self):
+        """
+        Verifies authoritative FII/DII flow parsing and strict fail-closed behavior
+        when external feed is unavailable without synthetic placeholder values.
+        """
+        from src.common.market_regime import MarketRegimeDetector, get_fii_dii_flows
+
+        # 1. Authoritative fetch or fresh cache returns valid metadata with source citation
         flows = get_fii_dii_flows()
-        self.assertEqual(flows.get("status"), "VALID")
-        self.assertIn("net_institutional_cr", flows)
-        self.assertIn("fii_net_cr", flows)
-        self.assertIn("dii_net_cr", flows)
+        if flows.get("status") == "VALID":
+            self.assertIn("NSE_OFFICIAL_API", flows.get("source", ""))
+            self.assertIn("timestamp", flows)
+            self.assertIn("net_institutional_cr", flows)
+
+        # 2. Fail-closed test: simulate network failure when cache file does not exist
+        with patch("src.common.market_regime.FII_DII_CACHE_FILE", self.temp_path / "non_existent_cache.json"):
+            with patch("requests.Session") as mock_session_cls:
+                mock_s = MagicMock()
+                mock_s.get.side_effect = RuntimeError("503 Service Unavailable")
+                mock_session_cls.return_value = mock_s
+
+                failed_flow = get_fii_dii_flows(force_refresh=True)
+                self.assertEqual(failed_flow.get("status"), "FAILED")
+                self.assertIsNone(failed_flow.get("source"))
+                self.assertIn("unavailable from NSE", failed_flow.get("reason", ""))
+                # Zero synthetic data
+                self.assertEqual(failed_flow.get("fii_net_cr"), 0.0)
+                self.assertEqual(failed_flow.get("dii_net_cr"), 0.0)
+
+        # 3. Fail-closed regime veto in LIVE mode when USE_FII_DII_FLOW is enabled
+        detector = MarketRegimeDetector()
+        detector.get_vix = MagicMock(return_value=14.5)
+        with patch("src.common.market_regime.config.USE_FII_DII_FLOW", True):
+            with patch("src.common.market_regime.get_fii_dii_flows") as mock_get_flows:
+                mock_get_flows.return_value = {
+                    "status": "FAILED",
+                    "reason": "NSE feed down",
+                }
+                regime = detector.detect_regime(mode="LIVE")
+                self.assertFalse(regime["allow_longs"])
+                self.assertIn("FAILED FLOW", regime["regime"])
+                self.assertIn("failing closed", regime["reason"].lower())
 
 
 if __name__ == "__main__":

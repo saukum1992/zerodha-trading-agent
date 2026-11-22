@@ -196,9 +196,12 @@ _CACHED_CORP_CALENDAR: dict[str, Any] | None = None
 class CorporateActionCalendar:
     """
     Maintained authoritative corporate actions and earnings registry.
-    Loads from data/corporate_actions_calendar.json and fails closed if
-    a symbol cannot be verified.
+    Loads from data/corporate_actions_calendar.json and strictly enforces
+    source authenticity and staleness validation before approving symbols.
     """
+
+    MAX_CALENDAR_AGE_DAYS: int = 90
+    VALID_SOURCES: set[str] = {"NSE_CORPORATE_ACTIONS_OFFICIAL", "EXCHANGE_OFFICIAL"}
 
     @classmethod
     def load_calendar(cls, force_reload: bool = False) -> dict[str, Any]:
@@ -218,13 +221,68 @@ class CorporateActionCalendar:
         return _CACHED_CORP_CALENDAR
 
     @classmethod
-    def get_symbol_events(cls, symbol: str) -> tuple[str, list[dict[str, Any]]]:
+    def validate_metadata(
+        cls,
+        meta: dict[str, Any],
+        as_of_date: date | None = None,
+        target_date: date | None = None,
+    ) -> tuple[bool, str]:
         """
-        Retrieves events for symbol.
+        Validates calendar source and freshness against maximum allowed age.
+        Fails closed if source is unapproved or calendar is stale.
+        """
+        source = meta.get("source", "")
+        if source not in cls.VALID_SOURCES:
+            return (
+                False,
+                f"Invalid or untrusted corporate actions source: '{source}'. Approved sources: {cls.VALID_SOURCES}.",
+            )
+
+        last_updated_str = meta.get("last_updated", "")
+        if not last_updated_str:
+            return (
+                False,
+                "Corporate action calendar missing 'last_updated' timestamp. Failing closed.",
+            )
+
+        try:
+            last_updated_date = datetime.strptime(last_updated_str, "%Y-%m-%d").date()
+        except Exception:
+            return (
+                False,
+                f"Corporate action calendar has invalid 'last_updated' format: '{last_updated_str}'. Failing closed.",
+            )
+
+        ref_date = as_of_date or target_date or date.today()
+        age_days = (ref_date - last_updated_date).days
+        if age_days > cls.MAX_CALENDAR_AGE_DAYS:
+            return (
+                False,
+                f"Corporate action calendar is STALE ({age_days} days old > {cls.MAX_CALENDAR_AGE_DAYS} days max). Failing closed until updated.",
+            )
+        if age_days < -1:
+            return (
+                False,
+                f"Corporate action calendar has future 'last_updated' date ({last_updated_date}). Failing closed.",
+            )
+
+        return True, "Metadata valid and fresh."
+
+    @classmethod
+    def get_symbol_events(
+        cls, symbol: str, as_of_date: date | None = None
+    ) -> tuple[str, list[dict[str, Any]], str]:
+        """
+        Retrieves events for symbol after strictly validating calendar metadata freshness.
         Returns:
-            (status: "VALID" | "FAILED", events: list of event dicts)
+            (status: "VALID" | "FAILED", events: list of event dicts, reason: str)
         """
         cal = cls.load_calendar()
+        meta = cal.get("meta", {})
+        is_meta_valid, meta_reason = cls.validate_metadata(meta, as_of_date=as_of_date or date.today())
+        if not is_meta_valid:
+            return "FAILED", [], meta_reason
+
         symbols = cal.get("symbols", {})
         clean_sym = symbol.upper().strip()
 
@@ -235,10 +293,14 @@ class CorporateActionCalendar:
 
         sym_data = symbols.get(clean_sym) or symbols.get(resolved_sym)
         if sym_data and sym_data.get("status") == "VALID":
-            return "VALID", sym_data.get("events", [])
+            return "VALID", sym_data.get("events", []), "Authoritative corporate actions verified."
 
         # If not in maintained calendar, fail closed
-        return "FAILED", []
+        return (
+            "FAILED",
+            [],
+            f"Corporate action / earnings calendar unverified or unavailable for {clean_sym}. Failing closed.",
+        )
 
 
 def get_theoretical_monthly_expiry(year: int, month: int) -> date:
@@ -416,12 +478,12 @@ def is_corporate_action_blackout(
     d = target_date or date.today()
     clean_sym = symbol.upper().strip()
 
-    status, events = CorporateActionCalendar.get_symbol_events(clean_sym)
+    status, events, meta_reason = CorporateActionCalendar.get_symbol_events(clean_sym, as_of_date=date.today())
     if status != "VALID":
         return (
             False,
             "FAILED",
-            f"Corporate action / earnings calendar unverified or unavailable for {clean_sym}. Failing closed.",
+            meta_reason,
         )
 
     for event in events:
