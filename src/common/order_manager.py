@@ -357,15 +357,28 @@ class OrderManager:
 
         # Calculate currently deployed capital across mode-specific open positions
         deployed_capital = 0.0
-        try:
-            if self.positions_log_file.exists():
-                with open(self.positions_log_file) as f:
-                    pos_data = json.load(f)
-                    deployed_capital = sum(
-                        p.get("quantity", 0) * p.get("entry_price", 0.0) for p in pos_data.values()
-                    )
-        except Exception:
-            deployed_capital = 0.0
+        pos_data: dict[str, Any] = {}
+        if product.upper() == "CNC":
+            try:
+                from src.swing.portfolio_manager import SwingPortfolioManager
+
+                spm = SwingPortfolioManager(mode=self.mode)
+                pos_data = spm.load_portfolio()
+                deployed_capital = spm.get_deployed_capital()
+            except Exception:
+                pos_data = {}
+                deployed_capital = 0.0
+        else:
+            try:
+                if self.positions_log_file.exists():
+                    with open(self.positions_log_file) as f:
+                        pos_data = json.load(f)
+                        deployed_capital = sum(
+                            p.get("quantity", 0) * p.get("entry_price", 0.0)
+                            for p in pos_data.values()
+                        )
+            except Exception:
+                deployed_capital = 0.0
 
         # Date rollover check for daily order count
         now_date = datetime.now(IST).date()
@@ -388,9 +401,7 @@ class OrderManager:
 
         # Independent Position Cap Gate (enforced independently from agent)
         if transaction_type.upper() == "BUY":
-            active_pos_count = (
-                len(pos_data) if "pos_data" in locals() and isinstance(pos_data, dict) else 0
-            )
+            active_pos_count = len(pos_data)
             if self.mode == "LIVE" and self.kite:
                 try:
                     b_positions = self.kite.positions().get("net", [])
@@ -409,8 +420,11 @@ class OrderManager:
                     print(f"[RMS BLOCKED] {msg}")
                     return {"status": "rejected", "reason": msg}
 
-            if active_pos_count >= self.max_open_positions:
-                msg = f"Order rejected: Maximum concurrent open positions limit reached ({active_pos_count}/{self.max_open_positions})."
+            effective_max_positions = (
+                config.SWING_MAX_POSITIONS if product.upper() == "CNC" else self.max_open_positions
+            )
+            if active_pos_count >= effective_max_positions:
+                msg = f"Order rejected: Maximum concurrent open positions limit reached ({active_pos_count}/{effective_max_positions})."
                 print(f"[RMS BLOCKED] {msg}")
                 return {"status": "rejected", "reason": msg}
 

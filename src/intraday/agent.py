@@ -17,7 +17,7 @@ from src.common.events import (
     NSE_HOLIDAYS_2024_2027,
     get_conglomerate_group,
     is_corporate_action_blackout,
-    is_exchange_holiday,
+    is_market_open,
 )
 from src.common.indicators import (
     calculate_adx,
@@ -182,22 +182,7 @@ class TradingAgent:
 
     def is_market_open(self) -> tuple[bool, str]:
         """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE/BSE holiday."""
-        now = datetime.now(IST)
-        today = now.date()
-
-        # Check exchange holiday / calendar expiration
-        is_hol, hol_reason = is_exchange_holiday(today)
-        if is_hol:
-            return False, hol_reason
-
-        current_time = now.time()
-        if not (MARKET_OPEN <= current_time <= MARKET_CLOSE):
-            return (
-                False,
-                f"Outside operating hours ({current_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)",
-            )
-
-        return True, "Market is Open"
+        return is_market_open()
 
     def square_off_all_positions(self, reason: str = "3:15 PM Intraday Cutoff"):
         """

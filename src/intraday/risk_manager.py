@@ -227,6 +227,8 @@ class RiskManager:
         active_positions: dict[str, Any] | None = None,
         current_prices: dict[str, float] | None = None,
         kite_client: Any | None = None,
+        product: str = "MIS",
+        max_risk_per_trade: float | None = None,
     ) -> tuple[bool, str]:
         """
         Validates an incoming order against RMS rules before transmission.
@@ -242,13 +244,43 @@ class RiskManager:
             return False, f"Order rejected: Kill-switch is active ({self.kill_reason})."
 
         # Pre-Trade Atomic Daily Loss & MTM Check
-        loss_ok, loss_msg = self.check_daily_loss(
-            active_positions=active_positions,
-            current_prices=current_prices,
-            kite_client=kite_client,
-        )
-        if not loss_ok:
-            return False, f"Order rejected: Pre-trade live daily loss check failed ({loss_msg})."
+        if product.upper() == "CNC":
+            from src.swing.portfolio_manager import SwingPortfolioManager
+
+            spm = SwingPortfolioManager(mode=self.mode)
+            today_str = datetime.now(IST).strftime("%Y-%m-%d")
+            history = spm.load_trade_history()
+            realized_today = sum(
+                float(t.get("net_pnl", 0.0))
+                for t in history
+                if str(t.get("exit_date", "")).startswith(today_str)
+            )
+            portfolio = active_positions if active_positions is not None else spm.load_portfolio()
+            unrealized = 0.0
+            prices = current_prices or {}
+            for sym, pos in portfolio.items():
+                qty = int(pos.get("quantity", 0))
+                entry = float(pos.get("entry_price", 0.0))
+                cmp_p = prices.get(sym, entry)
+                unrealized += (cmp_p - entry) * qty
+            total_day_pnl = round(realized_today + unrealized, 2)
+            max_swing_loss = getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)
+            if total_day_pnl <= -max_swing_loss:
+                return (
+                    False,
+                    f"Order rejected: Pre-trade swing daily loss check failed ({total_day_pnl:+,.2f} <= -{max_swing_loss:,.2f}).",
+                )
+        else:
+            loss_ok, loss_msg = self.check_daily_loss(
+                active_positions=active_positions,
+                current_prices=current_prices,
+                kite_client=kite_client,
+            )
+            if not loss_ok:
+                return (
+                    False,
+                    f"Order rejected: Pre-trade live daily loss check failed ({loss_msg}).",
+                )
 
         # 1. Quantity check (strictly > 0)
         if quantity <= 0:
@@ -279,10 +311,21 @@ class RiskManager:
 
             per_share_risk = price - stop_loss_price
             total_trade_risk = per_share_risk * quantity
-            if total_trade_risk > self.max_risk_per_trade:
+            effective_max_risk = (
+                max_risk_per_trade if max_risk_per_trade is not None else self.max_risk_per_trade
+            )
+            if product.upper() == "CNC" and max_risk_per_trade is None:
+                # Swing orders use segregated delivery allocation risk rather than intraday per-trade cap
+                effective_max_risk = max(
+                    self.max_risk_per_trade,
+                    config.SWING_CAPITAL_BUDGET
+                    * config.SWING_MAX_ALLOCATION_PER_STOCK
+                    * config.SWING_STOP_LOSS_PCT,
+                )
+            if total_trade_risk > effective_max_risk:
                 return False, (
                     f"Order rejected: Trade risk INR {total_trade_risk:,.2f} exceeds "
-                    f"maximum allowed risk per trade INR {self.max_risk_per_trade:,.2f}."
+                    f"maximum allowed risk per trade INR {effective_max_risk:,.2f}."
                 )
         elif transaction_type.upper() == "SELL":
             if stop_loss_price is not None and stop_loss_price <= price:
@@ -294,10 +337,15 @@ class RiskManager:
         # 4. Daily Budget check
         order_cost = price * quantity
         if transaction_type.upper() == "BUY":
-            if (deployed_capital + order_cost) > self.daily_budget:
+            budget_limit = (
+                getattr(config, "SWING_CAPITAL_BUDGET", 100000.0)
+                if product.upper() == "CNC"
+                else self.daily_budget
+            )
+            if (deployed_capital + order_cost) > budget_limit:
                 return False, (
                     f"Order rejected: Order cost (INR {order_cost:,.2f}) + deployed capital "
-                    f"(INR {deployed_capital:,.2f}) exceeds daily budget of INR {self.daily_budget:,.2f}."
+                    f"(INR {deployed_capital:,.2f}) exceeds budget of INR {budget_limit:,.2f}."
                 )
 
         # 5. Live Margin check for LIVE mode (Blocker #5: guard against non-positive available margin)

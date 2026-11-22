@@ -260,14 +260,24 @@ flowchart TD
         ADXGate -->|No| RejectADX["Skip: Weak Daily Trend"]
         ADXGate -->|Yes| RVolGate{"Daily Volume >= 1.3x 50-SMA Vol?"}
         RVolGate -->|No| RejectVol["Skip: Insufficient Institutional Volume"]
-        RVolGate -->|Yes| RegCheck{"Critical NSE Regulatory Filing?"}
+        RVolGate -->|Yes| RSFloor{"Relative Strength Alpha > 0.0%?"}
+        RSFloor -->|No| RejectRS["Skip: Negative Benchmark Alpha"]
+        RSFloor -->|Yes| RegCheck{"Critical NSE Regulatory Filing?"}
         RegCheck -->|Yes: SEBI/CFO/NCLT| VetoReg["🚫 REGULATORY VETO: Exclude Stock"]
         RegCheck -->|No: Clean| Qualify["Qualified Candidate: Conviction Scored (0-100)"]
     end
 
-    subgraph SwingExecution ["3. CNC Delivery Execution Router"]
+    subgraph SwingExecution ["3. CNC Delivery Execution Router & Pre-Trade Gates"]
         Qualify --> Rank["Sort Candidates by Conviction Descending"]
-        Rank --> BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
+        Rank --> MarketOpenGate{"is_market_open() True?"}
+        MarketOpenGate -->|No| BlockClock["🚫 BLOCK: Market Closed / Weekend"]
+        MarketOpenGate -->|Yes| RegimeGate{"Market Regime allow_longs True?"}
+        RegimeGate -->|No| BlockRegime["🚫 BLOCK: Macro Bearish Regime"]
+        RegimeGate -->|Yes| RiskCapGate{"Aggregate Risk <= 3% Budget?"}
+        RiskCapGate -->|No| BlockRisk["🚫 BLOCK: Portfolio Risk Cap Reached"]
+        RiskCapGate -->|Yes| PreTradeGate{"PreTradeValidator (Sector Cap <= 2)?"}
+        PreTradeGate -->|No| BlockPTV["🚫 BLOCK: Sector / RMS Veto"]
+        PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
         ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json"]
         ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET'"]

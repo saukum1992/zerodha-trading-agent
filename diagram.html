@@ -328,7 +328,9 @@
                     end
 
                     subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
-                        RankSetup --> BuyCNC["Execute BUY (product='CNC')"]
+                        RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
+                        PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC')"]
+                        PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
                         DailyMonitor -->|Close < 50-day EMA| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]

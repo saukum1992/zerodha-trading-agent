@@ -11,14 +11,15 @@ Protects capital from unpredictable event-volatility spikes:
 
 import json
 from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 from typing import Any
 
 import pytz
 
-# -----------------------------------------------------------------------------
-# Official Indian Stock Exchange (NSE / BSE) Trading Holidays (2024 - 2028)
-# -----------------------------------------------------------------------------
+IST = pytz.timezone("Asia/Kolkata")
+MARKET_OPEN = dtime(9, 15)
+MARKET_CLOSE = dtime(15, 30)
 EXCHANGE_HOLIDAYS_NSE_BSE: dict[date, str] = {
     # 2024
     date(2024, 1, 22): "Special Holiday (Ayodhya Pran Pratishtha)",
@@ -121,6 +122,30 @@ def is_exchange_holiday(target_date: date) -> tuple[bool, str]:
     if target_date in EXCHANGE_HOLIDAYS_NSE_BSE:
         return True, f"Exchange Trading Holiday: {EXCHANGE_HOLIDAYS_NSE_BSE[target_date]}"
     return False, "Trading Day"
+
+
+def is_market_open(current_dt: datetime | None = None) -> tuple[bool, str]:
+    """
+    Checks if given time (default now in IST) is within trading hours,
+    not a weekend, and not an official NSE/BSE holiday.
+    Returns (True, "Market is Open") or (False, reason).
+    """
+    now = current_dt or datetime.now(IST)
+    today = now.date()
+
+    # Check exchange holiday / calendar expiration / weekend
+    is_hol, hol_reason = is_exchange_holiday(today)
+    if is_hol:
+        return False, hol_reason
+
+    curr_time = now.time()
+    if not (MARKET_OPEN <= curr_time <= MARKET_CLOSE):
+        return (
+            False,
+            f"Outside operating hours ({curr_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)",
+        )
+
+    return True, "Market is Open"
 
 
 # -----------------------------------------------------------------------------

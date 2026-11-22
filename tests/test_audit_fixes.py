@@ -148,6 +148,7 @@ class TestAuditFixes(unittest.TestCase):
         )
         approved, reason = validator.validate_intent(
             intent=intent_tata,
+            sector_counts={},
             active_conglomerates={"TATA_GROUP"},
             conglomerate_group="TATA_GROUP",
         )
@@ -228,7 +229,9 @@ class TestAuditFixes(unittest.TestCase):
             "src.common.events.CorporateActionCalendar.load_calendar", return_value=mock_live_cal
         ):
             # 1. Rejected when available_margin is 0.0
-            rejected, reason = validator.validate_intent(intent=intent, available_margin=0.0)
+            rejected, reason = validator.validate_intent(
+                intent=intent, sector_counts={}, available_margin=0.0
+            )
             self.assertFalse(rejected)
             self.assertTrue(
                 "zero or negative" in reason.lower() or "non-positive" in reason.lower(),
@@ -236,7 +239,9 @@ class TestAuditFixes(unittest.TestCase):
             )
 
             # 2. Approved when verified available_margin is sufficient (₹50,000 > ₹15,000 order cost)
-            approved, ok_reason = validator.validate_intent(intent=intent, available_margin=50000.0)
+            approved, ok_reason = validator.validate_intent(
+                intent=intent, sector_counts={}, available_margin=50000.0
+            )
             self.assertTrue(approved)
             self.assertIn("Approved", ok_reason)
 
@@ -473,7 +478,7 @@ class TestAuditFixes(unittest.TestCase):
                 },
                 "symbols": {"INFY": {"status": "VALID", "events": []}},
             }
-            approved, reason = validator.validate_intent(intent)
+            approved, reason = validator.validate_intent(intent, sector_counts={})
             self.assertFalse(approved)
             self.assertIn("Corporate Action Data Failure", reason)
 

@@ -31,6 +31,7 @@ class OrderIntent:
     sector: str = ""
     conviction_score: float = 0.0
     reason: str = ""
+    idempotency_key: str = ""
 
 
 class PreTradeValidator:
@@ -83,14 +84,18 @@ class PreTradeValidator:
                 f"Sector Governance Veto: Unmapped sector for {intent.symbol}. Complete sector mapping required.",
             )
 
-        # Rule 3: Sector Concentration Limit
-        if sector_counts:
-            current_sec_count = sector_counts.get(clean_sec, 0)
-            if current_sec_count >= self.max_sector_allocation:
-                return (
-                    False,
-                    f"Sector Concentration Limit: {clean_sec} already has {current_sec_count} active position(s) (Cap: {self.max_sector_allocation}).",
-                )
+        # Rule 3: Sector Concentration Limit (Requires explicit sector_counts context)
+        if sector_counts is None:
+            return (
+                False,
+                f"Sector Governance Veto: Missing sector counts context for {intent.symbol}. Failing closed.",
+            )
+        current_sec_count = sector_counts.get(clean_sec, 0)
+        if current_sec_count >= self.max_sector_allocation:
+            return (
+                False,
+                f"Sector Concentration Limit: {clean_sec} already has {current_sec_count} active position(s) (Cap: {self.max_sector_allocation}).",
+            )
 
         # Rule 4: Conglomerate Group Concentration Limit (Max 1 per corporate group)
         if conglomerate_group and active_conglomerates:
@@ -155,6 +160,7 @@ class PreTradeValidator:
                 active_positions=active_positions,
                 current_prices=current_prices,
                 kite_client=self.kite,
+                product=intent.product,
             )
             if not allowed:
                 return False, f"RMS Pre-Trade Rejection: {msg}"

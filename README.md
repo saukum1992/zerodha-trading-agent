@@ -99,8 +99,15 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **20-Day Momentum Breakout**: Price breaking out to fresh 20-day high.
   * **Institutional Volume Expansion**: $\text{RVol} \ge 1.3\text{x}$ 50-day Volume SMA.
   * **Trend Strength**: Wilder's Daily $\text{ADX}(14) \ge 20.0$.
-  * **Relative Strength (RS)**: Outperforming NIFTY 50 over 3-month lookback.
+  * **Relative Strength (RS) Floor**: Outperforming NIFTY 50 over 3-month lookback with strict $\text{RS} > 0.0\%$ floor.
   * **Direct NSE Regulatory Clearance**: Zero Critical Red Flags (SEBI raids, CFO/auditor resignations, NCLT insolvency).
+* **Execution & Pre-Trade Risk Guardrails**:
+  * **Market Hours Gate**: Evaluates `is_market_open()` across entries, exits, and cycles, strictly failing closed on weekends and outside market hours.
+  * **Macro Regime Gate**: Verifies NIFTY 50 macro regime allows long entries (`allow_longs`); fails closed on disruption.
+  * **Unified PreTradeValidator Parity**: Routes BOTH PAPER and LIVE entries through `PreTradeValidator.validate_intent` enforcing sector caps (max 2 per sector) derived from active swing holdings.
+  * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 3% of capital budget) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
+  * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
+  * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
 * **Multi-Stage Dynamic Exits**:
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
-Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes, timeout recovery, and pre-trade risk controls.
+Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes, timeout recovery, pre-trade risk controls, and swing portfolio guardrails.
 
 Usage:
   python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
@@ -14,7 +14,7 @@ Usage:
   python trade.py alert         Check Telegram bot connection & send test alert
   python trade.py backtest      Run backtest on a stock (e.g. python trade.py backtest M&M)
   python trade.py swing scan    Scan watchlist for Stage 2 Swing Momentum breakout setups
-  python trade.py swing run     Run swing cycle (manage exits + execute new CNC entries)
+  python trade.py swing run     Run swing cycle (gated by market hours, regime, risk caps & PreTradeValidator)
   python trade.py swing portfolio View swing positions, trailing stops & unrealized PnL
   python trade.py swing history View closed swing trade history & performance
 """
@@ -34,7 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Gateway: Idempotent tags, batched quotes, aligned backtesting, paper slippage, fail-conservative MTM, supervisor & PreTradeValidator
+   Gateway: Idempotent tags, batched quotes, aligned backtesting, paper slippage, fail-conservative MTM, supervisor, PreTradeValidator & swing guardrails
 =============================================================================
 All settings are configured in: config.toml
 
@@ -51,7 +51,7 @@ Available Commands (Intraday MIS Engine):
 
 Available Commands (Swing / Long-Term Momentum CNC Engine):
   python trade.py swing scan       Scan watchlist for Stage 2 Swing Momentum setups
-  python trade.py swing run        Execute swing cycle (manage exits + new CNC entries)
+  python trade.py swing run        Execute swing cycle (gated: market hours, regime, risk caps, PreTradeValidator)
   python trade.py swing portfolio  View active swing positions, trailing stops & PnL
   python trade.py swing history    View closed swing trade history & performance
 =============================================================================

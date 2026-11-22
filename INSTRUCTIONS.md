@@ -125,6 +125,18 @@ midday_blackout_end = "13:15"
 
 [watchlist]
 source_file = "stocks.md"
+
+[swing]
+mode = "PAPER"                     # "PAPER" or "LIVE"
+capital_budget = 100000.0          # Dedicated swing capital in INR
+max_positions = 5                  # Maximum concurrent swing positions (~₹20,000 / slot)
+max_allocation_per_stock = 0.20    # Max 20% capital to any single stock
+max_portfolio_risk_pct = 0.03       # Aggregate portfolio open risk cap (3% of budget)
+max_daily_loss = 3000.0             # Daily loss kill-switch threshold for swing trading
+stop_loss_pct = 0.08               # Initial stop-loss: 8% below buy price
+trail_ema_period = 50              # Dynamic trailing stop: daily close < 50-EMA
+take_profit_target_1 = 0.15        # +15% First profit target (breakeven lock)
+take_profit_target_2 = 0.25        # +25% Runner target
 ```
 
 ---

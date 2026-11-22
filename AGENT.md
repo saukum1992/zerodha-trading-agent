@@ -189,14 +189,21 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   2. The 15:15 IST intraday emergency square-off routine strictly filters for `product == "MIS"` on the exchange; it **NEVER touches or modifies CNC positions**.
   3. Deployed swing capital is deducted strictly from `[swing]` `capital_budget` and does not diminish the intraday margin pool.
 
-### 8.2. Quantitative Stage 2 Swing Strategy
+### 8.2. Quantitative Stage 2 Swing Strategy & Risk Guardrails
 * **Timeframe**: Daily candles (`1d`) with 1-year lookback (`1y`).
 * **Stage 2 Filter**: Price $> 50\text{-day EMA} > 200\text{-day SMA}$.
 * **Momentum Breakout**: Daily Close breaking out to fresh 20-day high ($\ge 0.99 \times \text{High}_{20\text{d}}$).
 * **Institutional Volume Surge**: Daily Volume $\ge 1.3\text{x}$ 50-day Volume SMA.
 * **Trend Hurdle**: Wilder's Daily $\text{ADX}(14) \ge 20.0$.
-* **Relative Strength vs NIFTY 50**: Outperforming the broader benchmark over a 60-trading-day window.
+* **Relative Strength vs NIFTY 50**: Outperforming the broader benchmark with strict $\text{RS} > 0.0\%$ floor.
 * **Regulatory Cleanliness**: Zero active Critical Red Flags via direct NSE corporate announcement analysis.
+* **Pre-Trade & Risk Guardrails**:
+  * **Shared Market Hours Gate**: Swing entries and exits call `is_market_open()` and fail closed on weekends / holidays.
+  * **Market Regime Validation**: Long entries permitted only when NIFTY 50 macro regime confirms `allow_longs = True`.
+  * **Unified PreTradeValidator**: PAPER and LIVE entries enforce sector limits (max 2 per sector) based on active swing portfolio.
+  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (3% default).
+  * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
+  * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
 * **Dynamic Multi-Tier Exits**:
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA.
