@@ -145,9 +145,11 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
 
 ---
 
-## 7. Mandatory Agent Rule: Continuous Documentation & Markdown Maintenance
+## 7. Mandatory Agent Rule: Continuous Documentation & In-Code Docstring Maintenance
 
 Whenever any code change, feature enhancement, bugfix, or refactor is made in this repository:
-1. **Always Update Docs on Commit**: The agent **MUST ALWAYS** update `README.md`, `INSTRUCTIONS.md`, `AGENT.md`, `FLOW.md`, and any related `.md` files alongside or before creating a git commit.
-2. **No Stale Documentation**: All new CLI commands, architectural components, risk gates, and configuration options must be thoroughly reflected in documentation so that markdown files are 100% synchronized with the live codebase.
+1. **Always Update Docs & Docstrings on Commit**: The agent **MUST ALWAYS** update:
+   - All `.md` files (`README.md`, `INSTRUCTIONS.md`, `AGENT.md`, `FLOW.md`, `diagram.html`, `stocks.md`).
+   - All in-code header docstrings and CLI help menus (e.g., `trade.py`, `main.py`, `report.py`) to accurately reflect all available commands, options, and behaviors.
+2. **No Stale Documentation**: All new CLI commands, architectural components, risk gates, and configuration options must be thoroughly reflected across both documentation files and script docstrings so they are 100% synchronized with the live codebase.
 3. **Verify Standards Before Commit**: Code must satisfy `python -m pyright .` (`0 errors, 0 warnings`), `python -m ruff check .` (PEP 8 clean), and unit tests (`python -m unittest tests/test_safety_guards.py`).
