@@ -213,3 +213,30 @@ Once activated, run `python trade.py <command>`.
 2. Complete your login and 2FA.
 3. Your browser will redirect to `http://127.0.0.1/?action=login&status=success&request_token=XXXXX`.
 4. Copy the redirected URL and paste it into the terminal. The agent will regex-extract `request_token`, generate `access_token.txt`, and cache the session for the entire trading day.
+
+---
+
+## 🔬 Live 1-Share Broker GTT Diagnostic Script (`scripts/verify_gtt_live.py`)
+
+To verify Zerodha Kite Connect live GTT behavior on same-day (T+0) delivery purchases without risking capital:
+
+```powershell
+# PowerShell
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_gtt_live.py MOTHERSON
+
+# Bash / macOS / Linux
+export CONFIRM_REAL_ORDER=YES
+python scripts/verify_gtt_live.py MOTHERSON
+```
+
+### Safety Architecture:
+1. **Double Safety Lock**: Strictly refuses execution unless `CONFIRM_REAL_ORDER=YES` is present in the environment AND the exact symbol name is typed at the terminal prompt.
+2. **Minimal Capital & Fee Transparency**: Purchases exactly 1 share of a cheap liquid stock (`MOTHERSON` < ₹200). Displays an exact breakdown of DP charges (₹15.93 on sell), STT, exchange turnover fees, and GST before asking for confirmation.
+3. **Round-Trip Test Sequence**:
+   - Executes 1-share CNC BUY.
+   - Registers Kite GTT stop-loss (trigger -8.0%, 4% limit buffer).
+   - Verifies active status in `kite.get_gtts()`.
+   - Deletes the GTT order.
+   - Executes 1-share CNC SELL to return position flat.
+4. **Graceful Same-Day Rejection Defense**: If the broker rejects GTT placement on unsettled T+0 holdings, `SwingTradingEngine` and `OrderManager` retry once, retain the holding with `gtt_pending` status under software stop-loss check, and retry placement on the next cycle rather than auto-flattening delivery holdings.

@@ -235,11 +235,7 @@ All simulation runs automatically persist granular, audit-ready artifacts to `da
 > 1. The agent enforces **`TRADING_MODE = "PAPER"`** by default.
 > 2. `report.py` strictly mandates a **Statistical Confidence Sample Gate of $\ge 30$ verified closed paper trades** before any live capital deployment is permissible.
 
-### 3. Complete Test Isolation & Data Folder Protection
-Unit test execution is 100% isolated from the real filesystem:
-* **Automatic `tests/_isolation.py` Framework**: Every `unittest.TestCase` execution is automatically wrapped in a dynamic `tempfile.TemporaryDirectory` fixture that patches all `DATA_DIR` references across `src/` modules.
-* **Zero Real Data Mutation**: Real trade logs (`orders_*.json`, `rms_state_*.json`, `swing_portfolio_*.json`) and caches are never modified, created, or deleted during test runs.
-* **Integrity Guard (`test_zz_data_unchanged.py`)**: Runs last in the test discovery order, asserting that every file in `data/` has identical size, modification timestamp, and SHA-256 digest before and after the test run.
+### 2. Multi-Day Swing / Delivery Momentum Backtests (Daily Lookback)
 Swing backtest simulations evaluate Stage 2 momentum breakout expectancy under dynamic 50-EMA trailing stops, profit targets (+15% and +25%), and statutory delivery costs.
 
 > [!IMPORTANT]
@@ -248,4 +244,25 @@ Swing backtest simulations evaluate Stage 2 momentum breakout expectancy under d
 > 2. **Statistical Confidence Gate ($N \ge 30$)**: If out-of-sample simulation generates fewer than 30 closed trades, the engine flags `INSUFFICIENT SAMPLE` and completely suppresses edge/profitability verdicts.
 > 3. **Benchmark Comparison & Regime Split**: All runs display buy-and-hold NIFTY 50 benchmark alpha and split performance across Bull ($\text{NIFTY} \ge \text{200 SMA}$) and Bear ($\text{NIFTY} < \text{200 SMA}$) regimes.
 > 4. **Survivorship & Selection Bias**: Tests run on the current hand-picked watchlist (`stocks.md`). Historical results do not account for past index delistings, bankruptcies, or index reconstitutions, which artificially inflates historical performance.
+
+---
+
+### 3. Complete Test Isolation & Data Folder Protection
+Unit test execution is 100% isolated from the real filesystem:
+* **Automatic `tests/_isolation.py` Framework**: Every `unittest.TestCase` execution is automatically wrapped in a dynamic `tempfile.TemporaryDirectory` fixture that patches all `DATA_DIR` references across `src/` modules.
+* **Zero Real Data Mutation**: Real trade logs (`orders_*.json`, `rms_state_*.json`, `swing_portfolio_*.json`) and caches are never modified, created, or deleted during test runs.
+* **Integrity Guard (`test_zz_data_unchanged.py`)**: Runs last in the test discovery order, asserting that every file in `data/` has identical size, modification timestamp, and SHA-256 digest before and after the test run.
+
+---
+
+### 4. Live 1-Share Broker GTT Verification (`scripts/verify_gtt_live.py`)
+To safely verify Kite Connect's exchange GTT stop-loss behavior on same-day (T+0) delivery equity purchases without risking capital, run the dedicated 1-share diagnostic script:
+```powershell
+# PowerShell
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_gtt_live.py MOTHERSON
+```
+* **Strict Safety Controls**: Requires `CONFIRM_REAL_ORDER=YES` environment variable and interactive keyboard typing of the target symbol to execute.
+* **1-Share Scope**: Buys 1 share of a low-cost liquid watchlist stock (`MOTHERSON` < ₹200), registers an exchange GTT stop (-8% trigger, 4% limit buffer), confirms active status via `get_gtts()`, deletes the GTT, and immediately sells the share to return flat.
+* **Graceful Same-Day GTT Rejection Defense**: If Kite rejects GTT placement on unsettled T+0 shares, the engine retries once after a delay; if still rejected, it retains the position with status `gtt_pending`, protects it under software stop-loss check, and retries GTT placement on the next cycle rather than auto-flattening delivery holdings.
 

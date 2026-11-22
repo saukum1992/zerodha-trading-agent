@@ -844,64 +844,67 @@ class OrderManager:
                     sl_limit_price = snap_to_tick(trigger_price * 0.997)
 
                 if product.upper() == "CNC":
-                    try:
-                        gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
-                        order_item = {
-                            "exchange": sdk_exchange,
-                            "tradingsymbol": trading_symbol,
-                            "transaction_type": getattr(self.kite, "TRANSACTION_TYPE_SELL", "SELL"),
-                            "quantity": int(filled_qty),
-                            "order_type": getattr(self.kite, "ORDER_TYPE_LIMIT", "LIMIT"),
-                            "product": sdk_product,
-                            "price": float(sl_limit_price),
-                        }
-                        gtt_res = self.kite.place_gtt(
-                            trigger_type=gtt_type,
-                            tradingsymbol=trading_symbol,
-                            exchange=sdk_exchange,
-                            trigger_values=[trigger_price],
-                            last_price=avg_price,
-                            orders=[order_item],
-                        )
-                        raw_id = (
-                            gtt_res.get("trigger_id", gtt_res)
-                            if isinstance(gtt_res, dict)
-                            else gtt_res
-                        )
-                        gtt_id = str(raw_id)
-                        print(
-                            f"🛡️ [Exchange GTT Registered] GTT ID: {gtt_id} for {filled_qty}x {trading_symbol} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
-                        )
-                    except Exception as e:
-                        print(
-                            f"🚨 [CRITICAL: GTT Placement Failed] Could not place exchange GTT stop for {trading_symbol}: {e}"
-                        )
-                        print(
-                            f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order..."
-                        )
+                    gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
+                    order_item = {
+                        "exchange": sdk_exchange,
+                        "tradingsymbol": trading_symbol,
+                        "transaction_type": getattr(self.kite, "TRANSACTION_TYPE_SELL", "SELL"),
+                        "quantity": int(filled_qty),
+                        "order_type": getattr(self.kite, "ORDER_TYPE_LIMIT", "LIMIT"),
+                        "product": sdk_product,
+                        "price": float(sl_limit_price),
+                    }
+                    gtt_placed = False
+                    for attempt in range(2):
                         try:
-                            flatten_res = self.kite.place_order(
-                                variety=self.kite.VARIETY_REGULAR,
-                                exchange=sdk_exchange,
+                            gtt_res = self.kite.place_gtt(
+                                trigger_type=gtt_type,
                                 tradingsymbol=trading_symbol,
-                                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
-                                quantity=filled_qty,
-                                product=sdk_product,
-                                order_type=self.kite.ORDER_TYPE_MARKET,
-                                validity=self.kite.VALIDITY_DAY,
+                                exchange=sdk_exchange,
+                                trigger_values=[trigger_price],
+                                last_price=avg_price,
+                                orders=[order_item],
+                            )
+                            raw_id = (
+                                gtt_res.get("trigger_id", gtt_res)
+                                if isinstance(gtt_res, dict)
+                                else gtt_res
+                            )
+                            gtt_id = str(raw_id)
+                            self.gtt_registry.add_gtt(
+                                gtt_id=gtt_id,
+                                symbol=trading_symbol,
+                                quantity=int(filled_qty),
+                                trigger_price=trigger_price,
+                                limit_price=sl_limit_price,
+                                status="active",
                             )
                             print(
-                                f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk."
+                                f"🛡️ [Exchange GTT Registered] GTT ID: {gtt_id} for {filled_qty}x {trading_symbol} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
                             )
-                        except Exception as fe:
-                            print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
+                            gtt_placed = True
+                            break
+                        except Exception as ge:
+                            print(
+                                f"⚠️ [GTT Placement Attempt {attempt + 1} Failed] {trading_symbol}: {ge}"
+                            )
+                            if attempt == 0:
+                                time.sleep(1.0)
 
-                        return {
-                            "status": "rejected",
-                            "reason": f"GTT placement failed ({e}); position auto-flattened",
-                            "order_id": order_id,
-                            "mode": "LIVE",
-                        }
+                    if not gtt_placed:
+                        gtt_id = "gtt_pending"
+                        warn_msg = (
+                            f"⚠️ [GTT Rejected — Pending Re-arm] Broker rejected GTT for {trading_symbol} (T+0 unsettled holding). "
+                            f"Retained position under software stop-loss @ ₹{trigger_price:,.2f}. Will retry on next cycle."
+                        )
+                        print(warn_msg)
+                        from src.common.alerts.telegram_notifier import send_telegram_alert
+
+                        send_telegram_alert(
+                            f"⚠️ *[GTT REJECTED — PENDING RE-ARM]*\n"
+                            f"Broker rejected GTT for `{trading_symbol}` ({filled_qty} shares).\n"
+                            f"Position retained under software stop-loss (₹{trigger_price:,.2f}). Will retry next cycle."
+                        )
                 else:
                     try:
                         sl_order_id = self.kite.place_order(

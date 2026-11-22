@@ -414,7 +414,11 @@ class SwingTradingEngine:
         # 3. Check held swing positions that have no active GTT
         for symbol, pos in portfolio.items():
             pos_gtt_id = str(pos.get("gtt_id", "")) if pos.get("gtt_id") else None
-            if not pos_gtt_id or pos_gtt_id not in broker_active_by_id:
+            if (
+                not pos_gtt_id
+                or pos_gtt_id == "gtt_pending"
+                or pos_gtt_id not in broker_active_by_id
+            ):
                 if pos_gtt_id in matched_gtt_ids:
                     continue
                 sl_price = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))

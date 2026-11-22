@@ -215,6 +215,7 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
 * **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
 * **Dynamic Multi-Tier Exits & Durable GTT Protection**:
   * **Durable Kite GTT Stop-Loss with 4% Gap Buffer**: LIVE CNC delivery entries automatically register a durable single-trigger SELL GTT stop-loss on Kite with a configurable 4% limit buffer (`swing.gtt_limit_buffer_pct = 0.04`) to withstand overnight gap-downs (MIS stops remain 0.3%).
+  * **Graceful GTT Rejection & Same-Day Settlement Defense**: If Kite rejects GTT placement on same-day (T+0) purchases, the agent retries once after a delay; if still rejected, it retains the position with status `gtt_pending`, protects it under software stop-loss check, and retries GTT placement on the next cycle, strictly preventing erroneous auto-flattening of delivery holdings.
   * **Gap-Down Software Stop-Loss**: At the start of cycle evaluation, if CMP is at or below stop price, verifies broker holdings: if 0 shares remain (GTT executed), position is closed in portfolio without placing duplicate orders; if shares remain, MARKET SELL is placed and the GTT is deleted.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.05` / +5.0%).

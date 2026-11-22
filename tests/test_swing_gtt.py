@@ -339,21 +339,28 @@ class TestSwingGTT(unittest.TestCase):
             # Registry should remove the triggered GTT
             self.assertFalse(om.gtt_registry.is_registered("55555"))
 
-    def test_gtt_placement_failure_auto_flattens_position(self):
-        with patch("src.common.order_manager.DATA_DIR", self.temp_path):
+    @patch("src.common.alerts.telegram_notifier.send_telegram_alert")
+    def test_gtt_rejection_on_buy_retains_position_gtt_pending_and_retries_next_cycle(
+        self, mock_tg
+    ):
+        """When GTT placement is rejected on CNC BUY, retain position with gtt_pending (no auto-flatten), and retry on next cycle."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
+        ):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
             om.orders_today_count = 0
             om.pre_trade_validator.validate_intent = MagicMock(return_value=(True, "Approved"))
 
-            # BUY order succeeds
-            self.mock_kite.place_order.side_effect = ["BUY_ORD_11", "FLATTEN_ORD_22"]
+            # BUY order succeeds, but GTT placement raises error on both attempts
+            self.mock_kite.place_order.return_value = "BUY_ORD_11"
             self.mock_kite.order_history.return_value = [
                 {"status": "COMPLETE", "filled_quantity": 20, "average_price": 500.0}
             ]
             self.mock_kite.orders.return_value = []
-            # GTT placement fails with broker exception
             self.mock_kite.place_gtt.side_effect = RuntimeError(
-                "Broker GTT trigger rejected: Margin exceeded"
+                "Broker GTT trigger rejected: Unsettled delivery holding"
             )
 
             res = om.place_order(
@@ -366,16 +373,40 @@ class TestSwingGTT(unittest.TestCase):
                 stop_loss_price=460.0,
             )
 
-            self.assertEqual(res.get("status"), "rejected")
-            self.assertIn("GTT placement failed", res.get("reason", ""))
+            # BUY is successful and gtt_id is marked "gtt_pending"
+            self.assertEqual(res.get("status"), "success")
+            self.assertEqual(res.get("gtt_id"), "gtt_pending")
 
-            # Verify auto-flatten market SELL order was placed
-            self.assertEqual(self.mock_kite.place_order.call_count, 2)
-            flatten_call = self.mock_kite.place_order.call_args_list[1][1]
-            self.assertEqual(flatten_call["transaction_type"], "SELL")
-            self.assertEqual(flatten_call["quantity"], 20)
-            self.assertEqual(flatten_call["order_type"], "MARKET")
-            self.assertEqual(flatten_call["product"], "CNC")
+            # Crucial: place_order was called ONLY ONCE for the BUY (NO auto-flatten SELL order)
+            self.assertEqual(self.mock_kite.place_order.call_count, 1)
+
+            # Engine adds position to portfolio with gtt_pending
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+            engine.portfolio_mgr.add_position(
+                symbol="SBIN",
+                entry_price=500.0,
+                quantity=20,
+                stop_loss=460.0,
+                trail_ema=480.0,
+                target_1=575.0,
+                target_2=625.0,
+                gtt_id="gtt_pending",
+            )
+            self.assertEqual(engine.portfolio_mgr.load_portfolio()["SBIN"]["gtt_id"], "gtt_pending")
+
+            # On next cycle, GTT placement succeeds during reconcile_gtts
+            self.mock_kite.place_gtt.side_effect = None
+            self.mock_kite.place_gtt.return_value = {"trigger_id": 99988}
+            self.mock_kite.get_gtts.return_value = []
+
+            reconcile_res = engine.reconcile_gtts()
+            self.assertEqual(len(reconcile_res["rearmed"]), 1)
+            self.assertEqual(reconcile_res["rearmed"][0]["symbol"], "SBIN")
+            self.assertEqual(reconcile_res["rearmed"][0]["gtt_id"], "99988")
+
+            # Portfolio now updated with real GTT id
+            self.assertEqual(engine.portfolio_mgr.load_portfolio()["SBIN"]["gtt_id"], "99988")
+            self.assertTrue(om.gtt_registry.is_registered("99988"))
 
     def test_gtt_limit_buffer_pct_for_cnc_and_mis(self):
         """CNC GTT stop-loss uses 4% limit buffer (gtt_limit_buffer_pct), while MIS SL uses 0.3%."""
