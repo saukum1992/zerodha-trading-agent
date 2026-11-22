@@ -46,6 +46,8 @@ class SwingTradingEngine:
         mode: str = config.SWING_MODE,
         watchlist: list[str] | None = None,
         capital_budget: float | None = None,
+        kite_client: Any = None,
+        order_manager: OrderManager | None = None,
     ):
         self.mode = mode.upper()
         self.portfolio_mgr = SwingPortfolioManager(mode=self.mode)
@@ -53,7 +55,7 @@ class SwingTradingEngine:
             self.portfolio_mgr.capital_budget = float(capital_budget)
 
         self.watchlist = watchlist or config.load_watchlist_from_file()
-        self.order_mgr = OrderManager(mode=self.mode)
+        self.order_mgr = order_manager or OrderManager(mode=self.mode, kite_client=kite_client)
 
         self.trail_ema_period = int(config.SWING_TRAIL_EMA_PERIOD)
         self.stop_loss_pct = float(config.SWING_STOP_LOSS_PCT)
@@ -70,6 +72,7 @@ class SwingTradingEngine:
         self._reg_feed_alert_timestamps: dict[str, float] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
+        self.reconcile_gtts()
 
     def check_swing_daily_loss(
         self, current_prices: dict[str, float] | None = None
@@ -270,6 +273,102 @@ class SwingTradingEngine:
         print(f"\n📊 Swing Scan Complete: Found {len(candidates)} high-conviction candidate(s).")
         return candidates
 
+    def reconcile_gtts(self) -> dict[str, Any]:
+        """
+        Reconciles exchange GTT stop-loss orders with the active swing portfolio:
+          - Held position with missing or inactive GTT: re-arms GTT stop and alerts via Telegram.
+          - Active GTT with no matching held position: cancels orphan GTT and alerts via Telegram.
+        """
+        if self.mode != "LIVE" or not self.order_mgr.kite:
+            return {"rearmed": [], "cancelled": []}
+
+        portfolio = self.portfolio_mgr.load_portfolio()
+        active_gtts = self.order_mgr.get_active_gtts()
+
+        gtt_by_id: dict[str, dict[str, Any]] = {}
+        gtts_by_symbol: dict[str, list[dict[str, Any]]] = {}
+
+        for g in active_gtts:
+            raw_id = str(g.get("id", g.get("trigger_id", "")))
+            gtt_by_id[raw_id] = g
+            sym = g.get("condition", {}).get("tradingsymbol", "")
+            if not sym and g.get("orders"):
+                sym = g["orders"][0].get("tradingsymbol", "")
+            if sym:
+                gtts_by_symbol.setdefault(sym.upper().strip(), []).append(g)
+
+        rearmed = []
+        cancelled = []
+        matched_gtt_ids = set()
+
+        # 1. Check all held positions
+        for symbol, pos in portfolio.items():
+            clean_sym = symbol.upper().strip()
+            pos_gtt_id = str(pos.get("gtt_id", "")) if pos.get("gtt_id") else None
+            active_gtt = gtt_by_id.get(pos_gtt_id) if pos_gtt_id else None
+
+            if not active_gtt and clean_sym in gtts_by_symbol and gtts_by_symbol[clean_sym]:
+                candidate = gtts_by_symbol[clean_sym][0]
+                cand_id = str(candidate.get("id", candidate.get("trigger_id", "")))
+                active_gtt = candidate
+                pos_gtt_id = cand_id
+                self.portfolio_mgr.update_position(symbol, {"gtt_id": cand_id})
+
+            if active_gtt and pos_gtt_id:
+                matched_gtt_ids.add(pos_gtt_id)
+            else:
+                sl_price = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
+                qty = int(pos.get("quantity", 0))
+                if sl_price > 0 and qty > 0:
+                    print(
+                        f"⚠️ [GTT Re-Arming] Held position {symbol} ({qty} qty) has no active GTT. Re-arming SL @ ₹{sl_price:,.2f}..."
+                    )
+                    try:
+                        new_gtt_id = self.order_mgr.place_gtt_stop_loss(
+                            symbol=symbol,
+                            quantity=qty,
+                            trigger_price=sl_price,
+                        )
+                        if new_gtt_id:
+                            self.portfolio_mgr.update_position(symbol, {"gtt_id": str(new_gtt_id)})
+                            matched_gtt_ids.add(str(new_gtt_id))
+                            rearmed.append(
+                                {
+                                    "symbol": symbol,
+                                    "gtt_id": str(new_gtt_id),
+                                    "trigger_price": sl_price,
+                                }
+                            )
+                            alert_msg = (
+                                f"🛡️ *[GTT RE-ARMED — {self.mode}]*\n"
+                                f"Held position `{symbol}` had no active exchange GTT stop-loss.\n"
+                                f"Re-armed GTT ID: `{new_gtt_id}` | Qty: {qty} @ Trigger: ₹{sl_price:,.2f}"
+                            )
+                            send_telegram_alert(alert_msg)
+                    except Exception as ge:
+                        print(f"🚨 [GTT Re-Arming Failed] Failed to re-arm GTT for {symbol}: {ge}")
+
+        # 2. Check for orphan GTTs
+        for g in active_gtts:
+            raw_id = str(g.get("id", g.get("trigger_id", "")))
+            if raw_id not in matched_gtt_ids:
+                sym = g.get("condition", {}).get("tradingsymbol", "")
+                if not sym and g.get("orders"):
+                    sym = g["orders"][0].get("tradingsymbol", "")
+                print(
+                    f"🚨 [Orphan GTT] GTT ID {raw_id} for {sym} has no matching open swing position. Cancelling..."
+                )
+                self.order_mgr.delete_gtt_order(raw_id)
+                cancelled.append({"id": raw_id, "symbol": sym})
+                alert_msg = (
+                    f"🚨 *[ORPHAN GTT CANCELLED — {self.mode}]*\n"
+                    f"Active exchange GTT ID `{raw_id}` ({sym}) had no matching position in swing portfolio.\n"
+                    f"Successfully deleted orphan GTT from exchange."
+                )
+                send_telegram_alert(alert_msg)
+
+        return {"rearmed": rearmed, "cancelled": cancelled}
+
     def manage_open_positions(self, ignore_hours: bool = False) -> list[dict[str, Any]]:
         """
         Evaluates active swing positions against daily candle closes:
@@ -344,6 +443,10 @@ class SwingTradingEngine:
                 print(
                     f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
                 )
+                # Cancel / delete GTT order if active
+                if pos.get("gtt_id"):
+                    self.order_mgr.delete_gtt_order(str(pos["gtt_id"]))
+
                 # Execute SELL order
                 part_qty = None
                 exit_price_used = curr_price
@@ -396,6 +499,17 @@ class SwingTradingEngine:
                     updates["current_stop_loss"] = round(entry_price, 2)
                     print(
                         f"🎯 [SWING TARGET 1 HIT] {symbol} reached +{self.target_1_pct * 100:.1f}%. Moving SL to breakeven (₹{entry_price:,.2f})."
+                    )
+
+                old_sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
+                new_sl = float(updates.get("current_stop_loss", old_sl))
+                if new_sl != old_sl and pos.get("gtt_id"):
+                    self.order_mgr.modify_gtt_stop_loss(
+                        gtt_id=str(pos["gtt_id"]),
+                        symbol=symbol,
+                        quantity=pos["quantity"],
+                        new_trigger_price=new_sl,
+                        last_price=curr_price,
                     )
 
                 self.portfolio_mgr.update_position(symbol, updates)
@@ -581,6 +695,7 @@ class SwingTradingEngine:
             )
 
             # Execute LIVE CNC delivery order with unified pre-trade compliance parameters
+            gtt_id = None
             if self.mode == "LIVE":
                 order_res = self.order_mgr.place_order(
                     symbol=symbol,
@@ -607,6 +722,7 @@ class SwingTradingEngine:
                         f"[Swing Engine] Order rejected by OrderManager: {order_res.get('reason')}. Skipping position recording."
                     )
                     continue
+                gtt_id = order_res.get("gtt_id")
 
             pos_record = self.portfolio_mgr.add_position(
                 symbol=symbol,
@@ -617,6 +733,7 @@ class SwingTradingEngine:
                 target_1=target_1,
                 target_2=target_2,
                 conviction_score=cand["conviction_score"],
+                gtt_id=gtt_id,
                 notes=f"Stage 2 Breakout | ADX {cand['adx']} | RVol {cand['rvol']}x | RS {cand['rs_alpha']:+0.1f}%",
             )
             new_entries.append(pos_record)
@@ -674,6 +791,9 @@ class SwingTradingEngine:
                 "deployed_capital": self.portfolio_mgr.get_deployed_capital(),
                 "available_budget": self.portfolio_mgr.get_available_budget(),
             }
+
+        # 0. Reconcile exchange GTT stop-loss orders with portfolio state
+        self.reconcile_gtts()
 
         # 1. Manage Active Positions
         closed_trades = self.manage_open_positions(ignore_hours=ignore_hours)

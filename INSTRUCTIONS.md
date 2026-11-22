@@ -169,6 +169,7 @@ All order calls in LIVE mode strictly enforce institutional safety:
 * **Pre-Dispatch Duplicate Check**: Queries `kite.orders()` before dispatch; adopts existing orders without placing duplicates.
 * **Timeout Recovery**: Catches network disruptions, waits 1s, and re-queries orders by tag to adopt exchange-accepted orders.
 * **Pending Reconcile Locks**: If an order status is unconfirmed (`unknown`), the symbol is locked against re-entry until `reconcile_with_broker()` synchronizes ground-truth exchange positions.
+* **Durable Kite GTT Stop-Loss Protection**: LIVE CNC delivery orders automatically register an exchange GTT stop-loss valid across trading sessions with a 0.3% limit execution buffer. The stop is modified to breakeven when Target 1 (+15%) is hit, deleted on position exit, and reconciled on startup and every cycle (re-arming missing stops and deleting orphan GTTs).
 * **Order Accounting & Rate Limiting**: `orders_today_count` tracks all order operations (places, cancels, modifies), strictly conforming to Kite's 10 requests/second and 200 requests/minute rate limits.
 * **Statutory Delivery Fees & DP Charges**: Accurately computes delivery equity costs with ₹13.50 + 18% GST (₹15.93) DP charges on sale, and 18% GST on (brokerage + exchange charges + SEBI turnover fees).
 

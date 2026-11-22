@@ -182,6 +182,7 @@ class SwingPortfolioManager:
         target_2: float,
         conviction_score: float = 0.0,
         notes: str = "",
+        gtt_id: str | None = None,
     ) -> dict[str, Any]:
         """Adds a newly executed swing position to the persistent portfolio."""
         clean_sym = symbol.upper().strip()
@@ -204,6 +205,7 @@ class SwingPortfolioManager:
             "target_1_hit": False,
             "product": "CNC",
             "conviction_score": round(conviction_score, 1),
+            "gtt_id": gtt_id,
             "notes": notes,
         }
 

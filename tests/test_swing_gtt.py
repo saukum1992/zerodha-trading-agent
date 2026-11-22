@@ -1,0 +1,243 @@
+"""
+Unit tests for Item 2: Durable GTT stop-loss orders for multi-day CNC holds and reconciliation.
+Tests mock Zerodha KiteConnect APIs and verify:
+1. Placing a CNC BUY creates a GTT with the right trigger, limit (0.3% buffer), and quantity.
+2. Modifying the stop modifies the GTT, and exiting cancels it.
+3. Reconciliation re-arms a missing GTT and cancels an orphan GTT.
+4. If GTT placement fails, the position is immediately auto-flattened via MARKET order.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+
+from src.common.order_manager import OrderManager
+from src.swing.swing_engine import SwingTradingEngine
+
+
+class TestSwingGTT(unittest.TestCase):
+    def setUp(self):
+        self.mock_kite = MagicMock()
+        # Setup constants on mock kite
+        self.mock_kite.VARIETY_REGULAR = "regular"
+        self.mock_kite.EXCHANGE_NSE = "NSE"
+        self.mock_kite.TRANSACTION_TYPE_BUY = "BUY"
+        self.mock_kite.TRANSACTION_TYPE_SELL = "SELL"
+        self.mock_kite.PRODUCT_CNC = "CNC"
+        self.mock_kite.PRODUCT_MIS = "MIS"
+        self.mock_kite.ORDER_TYPE_MARKET = "MARKET"
+        self.mock_kite.ORDER_TYPE_LIMIT = "LIMIT"
+        self.mock_kite.ORDER_TYPE_SL = "SL"
+        self.mock_kite.VALIDITY_DAY = "DAY"
+        self.mock_kite.GTT_TYPE_SINGLE = "single"
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_path = Path(self.temp_dir.name)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_cnc_buy_creates_gtt_with_trigger_limit_and_quantity(self):
+        with patch("src.common.order_manager.DATA_DIR", self.temp_path):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            om.orders_today_count = 0
+            om.pre_trade_validator.validate_intent = MagicMock(return_value=(True, "Approved"))
+
+            # Mock order placement and completion
+            self.mock_kite.place_order.return_value = "ORD_12345"
+            self.mock_kite.order_history.return_value = [
+                {"status": "COMPLETE", "filled_quantity": 25, "average_price": 1000.0}
+            ]
+            self.mock_kite.place_gtt.return_value = {"trigger_id": 99901}
+            self.mock_kite.orders.return_value = []
+
+            res = om.place_order(
+                symbol="INFY",
+                transaction_type="BUY",
+                quantity=25,
+                order_type="MARKET",
+                price=1000.0,
+                product="CNC",
+                stop_loss_price=920.0,
+            )
+
+            self.assertEqual(res.get("status"), "success")
+            self.assertEqual(res.get("gtt_id"), "99901")
+
+            # Verify Kite place_gtt was called
+            self.mock_kite.place_gtt.assert_called_once()
+            gtt_call_kwargs = self.mock_kite.place_gtt.call_args[1]
+            self.assertEqual(gtt_call_kwargs["trigger_type"], "single")
+            self.assertEqual(gtt_call_kwargs["tradingsymbol"], "INFY")
+            self.assertEqual(gtt_call_kwargs["trigger_values"], [920.0])
+            # Limit price must be 0.3% below trigger (snap to tick 0.05) -> 920 * 0.997 = 917.24 -> 917.25
+            order_item = gtt_call_kwargs["orders"][0]
+            self.assertEqual(order_item["quantity"], 25)
+            self.assertEqual(order_item["transaction_type"], "SELL")
+            self.assertEqual(order_item["product"], "CNC")
+            self.assertEqual(order_item["price"], 917.25)
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    @patch("src.swing.swing_engine.check_symbol_regulatory_flags")
+    @patch("src.swing.swing_engine.is_market_open")
+    def test_modifying_stop_modifies_gtt_and_exit_cancels_gtt(
+        self, mock_is_open, mock_reg, mock_tg
+    ):
+        mock_is_open.return_value = (True, "Open")
+        mock_reg.return_value = {"status": "VALID", "has_critical_issue": False}
+
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+            engine.portfolio_mgr.capital_budget = 100000.0
+
+            # Add position with GTT ID
+            pos = engine.portfolio_mgr.add_position(
+                symbol="TCS",
+                entry_price=3000.0,
+                quantity=10,
+                stop_loss=2760.0,
+                trail_ema=2900.0,
+                target_1=3450.0,
+                target_2=3750.0,
+                conviction_score=80.0,
+                gtt_id="555",
+            )
+            self.assertEqual(pos["gtt_id"], "555")
+
+            # 1. Modify stop test directly on OrderManager
+            engine.order_mgr.modify_gtt_stop_loss(
+                gtt_id="555",
+                symbol="TCS",
+                quantity=10,
+                new_trigger_price=3000.0,
+                last_price=3460.0,
+            )
+            self.mock_kite.modify_gtt.assert_called_once()
+            call_kwargs = self.mock_kite.modify_gtt.call_args[1]
+            self.assertEqual(call_kwargs["trigger_id"], 555)
+            self.assertEqual(call_kwargs["trigger_values"], [3000.0])
+            # Limit price = 3000 * 0.997 = 2991.0
+            self.assertEqual(call_kwargs["orders"][0]["price"], 2991.0)
+
+            # 2. Exit test: price hits initial SL -> exits and cancels GTT
+            sl_df = pd.DataFrame(
+                {
+                    "Open": [2700.0],
+                    "High": [2720.0],
+                    "Low": [2690.0],
+                    "Close": [2700.0],
+                    "Volume": [100000],
+                }
+            )
+            engine.fetch_daily_candles = MagicMock(return_value=sl_df)  # type: ignore
+            self.mock_kite.quote.return_value = {"NSE:TCS": {"last_price": 2700.0}}
+            self.mock_kite.positions.return_value = {
+                "net": [{"tradingsymbol": "TCS", "product": "CNC", "quantity": 10}]
+            }
+            self.mock_kite.place_order.return_value = "EXIT_ORD_99"
+            self.mock_kite.order_history.return_value = [
+                {"status": "COMPLETE", "filled_quantity": 10, "average_price": 2700.0}
+            ]
+
+            exit_actions = engine.manage_open_positions(ignore_hours=True)
+            self.assertEqual(len(exit_actions), 1)
+            # Verify Kite delete_gtt was called
+            self.mock_kite.delete_gtt.assert_called_with(trigger_id=555)
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    def test_reconciliation_rearms_missing_gtt_and_cancels_orphan_gtt(self, mock_tg):
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            # Add held position with NO active GTT
+            engine.portfolio_mgr.add_position(
+                symbol="RELIANCE",
+                entry_price=2500.0,
+                quantity=10,
+                stop_loss=2300.0,
+                trail_ema=2400.0,
+                target_1=2875.0,
+                target_2=3125.0,
+                conviction_score=85.0,
+                gtt_id=None,
+            )
+
+            # Broker reports active GTT for INFY (not in portfolio -> orphan)
+            self.mock_kite.get_gtts.return_value = [
+                {
+                    "id": 88812,
+                    "status": "active",
+                    "condition": {"tradingsymbol": "INFY", "trigger_values": [1400.0]},
+                    "orders": [{"tradingsymbol": "INFY", "quantity": 5, "price": 1395.0}],
+                }
+            ]
+            self.mock_kite.place_gtt.return_value = {"trigger_id": 99977}
+
+            res = engine.reconcile_gtts()
+
+            # Verify orphan INFY GTT was cancelled
+            self.assertEqual(len(res["cancelled"]), 1)
+            self.assertEqual(res["cancelled"][0]["id"], "88812")
+            self.mock_kite.delete_gtt.assert_called_with(trigger_id=88812)
+
+            # Verify missing RELIANCE GTT was re-armed
+            self.assertEqual(len(res["rearmed"]), 1)
+            self.assertEqual(res["rearmed"][0]["symbol"], "RELIANCE")
+            self.assertEqual(res["rearmed"][0]["gtt_id"], "99977")
+
+            # Check portfolio was updated with new GTT ID
+            updated_port = engine.portfolio_mgr.load_portfolio()
+            self.assertEqual(updated_port["RELIANCE"]["gtt_id"], "99977")
+
+    def test_gtt_placement_failure_auto_flattens_position(self):
+        with patch("src.common.order_manager.DATA_DIR", self.temp_path):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            om.orders_today_count = 0
+            om.pre_trade_validator.validate_intent = MagicMock(return_value=(True, "Approved"))
+
+            # BUY order succeeds
+            self.mock_kite.place_order.side_effect = ["BUY_ORD_11", "FLATTEN_ORD_22"]
+            self.mock_kite.order_history.return_value = [
+                {"status": "COMPLETE", "filled_quantity": 20, "average_price": 500.0}
+            ]
+            self.mock_kite.orders.return_value = []
+            # GTT placement fails with broker exception
+            self.mock_kite.place_gtt.side_effect = RuntimeError(
+                "Broker GTT trigger rejected: Margin exceeded"
+            )
+
+            res = om.place_order(
+                symbol="SBIN",
+                transaction_type="BUY",
+                quantity=20,
+                order_type="MARKET",
+                price=500.0,
+                product="CNC",
+                stop_loss_price=460.0,
+            )
+
+            self.assertEqual(res.get("status"), "rejected")
+            self.assertIn("GTT placement failed", res.get("reason", ""))
+
+            # Verify auto-flatten market SELL order was placed
+            self.assertEqual(self.mock_kite.place_order.call_count, 2)
+            flatten_call = self.mock_kite.place_order.call_args_list[1][1]
+            self.assertEqual(flatten_call["transaction_type"], "SELL")
+            self.assertEqual(flatten_call["quantity"], 20)
+            self.assertEqual(flatten_call["order_type"], "MARKET")
+            self.assertEqual(flatten_call["product"], "CNC")
+
+
+if __name__ == "__main__":
+    unittest.main()

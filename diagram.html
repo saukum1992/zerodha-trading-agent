@@ -331,15 +331,18 @@
                         RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
                         PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC')"]
                         PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
-                        BuyCNC --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
+                        BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
+                        PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
+                        ActivePos -.->|Reconciliation| ReconcileGTT["Startup & Per-Cycle GTT Reconciliation (Re-arms Missing, Cancels Orphans)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
                         DailyMonitor -->|Close < 50-day EMA| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
                         DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
-                        DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven"]
+                        DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven & Modify GTT"]
                         DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]
                         DailyMonitor -->|Critical Filing (VALID Feed)| ExitReg["Emergency Regulatory Exit -> SELL CNC"]
                         DailyMonitor -.->|Feed Failure (FAILED)| HoldFeed["Protect Holding (No Liquidation on Error)"]
-                        ExitEMA & ExitSL & ExitTP & ExitReg --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
+                        ExitEMA & ExitSL & ExitTP & ExitReg --> DeleteGTT["Cancel/Delete Exchange GTT Order"]
+                        DeleteGTT --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
                     end
             </div>
         </div>

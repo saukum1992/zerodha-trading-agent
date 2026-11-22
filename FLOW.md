@@ -279,21 +279,24 @@ flowchart TD
         PreTradeGate -->|No| BlockPTV["🚫 BLOCK: Sector / RMS Veto"]
         PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
-        ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json"]
+        ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json (Simulated GTT)"]
         ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET'"]
+        LiveCNC --> GTTStop["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
         BudgetCheck -->|No| SkipCap["Skip: Swing Capital Exhausted"]
     end
 
     subgraph SwingLifecycle ["4. Active Position Monitoring & Exits"]
-        SimCNC & LiveCNC --> ActiveHolding["Active Swing Holding (CNC Delivery)"]
+        SimCNC & GTTStop --> ActiveHolding["Active Swing Holding (CNC Delivery with GTT Protection)"]
+        ActiveHolding -.->|Reconcile| ReconcileGTT["Startup & Per-Cycle GTT Reconciliation (Re-arms Missing, Deletes Orphans)"]
         ActiveHolding -.->|Daily Check| Exits{"Exit Evaluation"}
         Exits -->|Daily Close < 50-day EMA| ExitTrail["Dynamic 50-EMA Breakdown -> SELL CNC"]
         Exits -->|Price <= Entry - 8%| ExitSL["Initial Hard Stop-Loss (-8%) -> SELL CNC"]
-        Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven"]
+        Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven & Modify GTT"]
         Exits -->|Price >= Entry + 25%| ExitTP["Target 2 Runner Profit (+25%) -> SELL CNC"]
         Exits -->|Critical Regulatory Red Flag (VALID feed only)| EmergencyExit["Emergency Regulatory Exit -> SELL CNC"]
         Exits -.->|Feed Failure (status: FAILED)| HoldSafe["Protect Holding: Keep Position & Alert, Retry Next Cycle"]
-        ExitTrail & ExitSL & ExitTP & EmergencyExit --> SettleFees["Deduct Statutory Taxes & DP Fees (₹15.93/sell)"]
+        ExitTrail & ExitSL & ExitTP & EmergencyExit --> CancelGTT["Delete Exchange GTT Stop-Loss Order"]
+        CancelGTT --> SettleFees["Deduct Statutory Taxes & DP Fees (₹15.93/sell)"]
         SettleFees --> Ledger["Record to data/swing_trades_{mode}.json & Release Budget"]
     end
 ```

@@ -128,11 +128,13 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 3% of capital budget) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
   * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
-* **Multi-Stage Dynamic Exits**:
+* **Multi-Stage Dynamic Exits & Durable GTT Protection**:
+  * **Durable Kite GTT Stop-Loss**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a 0.3% limit execution buffer.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA.
-  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
+  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and modifies the exchange GTT trigger.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+  * **GTT Reconciliation & Cleanup**: Exchange GTTs are deleted on exit; startup and per-cycle reconciliation automatically re-arms missing GTTs for open holdings and cancels orphan GTTs.
 * **Exact Statutory Delivery Charges & DP Fees**: Calculates exact delivery fees with ₹0 Zerodha delivery brokerage, STT 0.1% buy + 0.1% sell, exchange charges 0.00297% (NSE equity cash), SEBI turnover fees ₹10/crore, GST 18% on (exchange + SEBI charges), stamp duty 0.015%, and DP charges ₹13.50 + 18% GST (₹15.93 per scrip debited on sell).
 * **Order Accounting & Kite Rate Limiting**: `orders_today_count` comprehensively tracks all order operations (BUY entries, SELL exits, stop-loss placements, cancels, and modifies). Thread-safe rate limiter strictly enforces Kite Connect's per-second (max 10 requests/s) and per-minute (max 200 requests/min) API limits across all calls.
 

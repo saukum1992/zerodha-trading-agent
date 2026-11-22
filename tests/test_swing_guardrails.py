@@ -26,6 +26,8 @@ class MockSwingKite:
         self.ORDER_TYPE_SL = "SL"
         self.VARIETY_REGULAR = "regular"
         self.VALIDITY_DAY = "DAY"
+        self.GTT_TYPE_SINGLE = "single"
+        self.gtts_list: list[dict] = []
 
     def quote(self, symbols):
         if isinstance(symbols, str):
@@ -58,6 +60,28 @@ class MockSwingKite:
             {"order_id": order_id, "tag": kwargs.get("tag"), "status": "COMPLETE"}
         )
         return order_id
+
+    def place_gtt(self, trigger_type, tradingsymbol, exchange, trigger_values, last_price, orders):
+        gtt_id = len(self.gtts_list) + 1
+        record = {
+            "id": gtt_id,
+            "status": "active",
+            "condition": {"tradingsymbol": tradingsymbol, "trigger_values": trigger_values},
+            "orders": orders,
+        }
+        self.gtts_list.append(record)
+        return {"trigger_id": gtt_id}
+
+    def modify_gtt(
+        self, trigger_id, trigger_type, tradingsymbol, exchange, trigger_values, last_price, orders
+    ):
+        return {"trigger_id": trigger_id}
+
+    def delete_gtt(self, trigger_id):
+        return {"trigger_id": trigger_id}
+
+    def get_gtts(self):
+        return list(self.gtts_list)
 
 
 class TestSwingGuardrails(unittest.TestCase):

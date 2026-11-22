@@ -570,11 +570,23 @@ class OrderManager:
             if transaction_type.upper() == "BUY":
                 self.trades_today_count += 1
 
+            gtt_id = (
+                f"GTT_SIM_{int(time.time() * 1000)}"
+                if (
+                    product.upper() == "CNC"
+                    and transaction_type.upper() == "BUY"
+                    and stop_loss_price
+                )
+                else None
+            )
+
             return {
                 "status": "success",
                 "order_id": order_id,
+                "gtt_id": gtt_id,
                 "mode": self.mode,
                 "price": fill_price,
+                "quantity": quantity,
             }
 
         elif self.mode == "LIVE":
@@ -789,58 +801,120 @@ class OrderManager:
                 }
 
             # Place exchange-side Stop-Loss Limit (SL) order immediately using confirmed filled quantity
-            # Blocker #9 Fix: Uses ORDER_TYPE_SL with tick-snapped trigger and limit buffer
+            # For CNC delivery orders: places durable Kite GTT (single-leg sell)
+            # For MIS intraday orders: places VALIDITY_DAY exchange SL-Limit order
             sl_order_id = None
+            gtt_id = None
             if transaction_type.upper() == "BUY" and stop_loss_price:
-                try:
-                    trigger_price = snap_to_tick(stop_loss_price)
-                    # For SELL SL, limit price is 0.3% below trigger to guarantee fill without unconstrained market slippage
-                    sl_limit_price = snap_to_tick(trigger_price * 0.997)
-                    sl_order_id = self.kite.place_order(
-                        variety=self.kite.VARIETY_REGULAR,
-                        exchange=sdk_exchange,
-                        tradingsymbol=trading_symbol,
-                        transaction_type=self.kite.TRANSACTION_TYPE_SELL,
-                        quantity=filled_qty,
-                        product=sdk_product,
-                        order_type=self.kite.ORDER_TYPE_SL,
-                        price=sl_limit_price,
-                        trigger_price=trigger_price,
-                        validity=self.kite.VALIDITY_DAY,
-                    )
-                    print(
-                        f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
-                    )
-                except Exception as e:
-                    print(
-                        f"🚨 [CRITICAL: SL-Limit Failed] Could not place exchange SL-Limit order for {trading_symbol}: {e}"
-                    )
-                    print(
-                        f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order..."
-                    )
+                trigger_price = snap_to_tick(stop_loss_price)
+                sl_limit_price = snap_to_tick(trigger_price * 0.997)
+
+                if product.upper() == "CNC":
                     try:
-                        flatten_res = self.kite.place_order(
+                        gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
+                        order_item = {
+                            "exchange": sdk_exchange,
+                            "tradingsymbol": trading_symbol,
+                            "transaction_type": getattr(self.kite, "TRANSACTION_TYPE_SELL", "SELL"),
+                            "quantity": int(filled_qty),
+                            "order_type": getattr(self.kite, "ORDER_TYPE_LIMIT", "LIMIT"),
+                            "product": sdk_product,
+                            "price": float(sl_limit_price),
+                        }
+                        gtt_res = self.kite.place_gtt(
+                            trigger_type=gtt_type,
+                            tradingsymbol=trading_symbol,
+                            exchange=sdk_exchange,
+                            trigger_values=[trigger_price],
+                            last_price=avg_price,
+                            orders=[order_item],
+                        )
+                        raw_id = (
+                            gtt_res.get("trigger_id", gtt_res)
+                            if isinstance(gtt_res, dict)
+                            else gtt_res
+                        )
+                        gtt_id = str(raw_id)
+                        print(
+                            f"🛡️ [Exchange GTT Registered] GTT ID: {gtt_id} for {filled_qty}x {trading_symbol} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
+                        )
+                    except Exception as e:
+                        print(
+                            f"🚨 [CRITICAL: GTT Placement Failed] Could not place exchange GTT stop for {trading_symbol}: {e}"
+                        )
+                        print(
+                            f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order..."
+                        )
+                        try:
+                            flatten_res = self.kite.place_order(
+                                variety=self.kite.VARIETY_REGULAR,
+                                exchange=sdk_exchange,
+                                tradingsymbol=trading_symbol,
+                                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                                quantity=filled_qty,
+                                product=sdk_product,
+                                order_type=self.kite.ORDER_TYPE_MARKET,
+                                validity=self.kite.VALIDITY_DAY,
+                            )
+                            print(
+                                f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk."
+                            )
+                        except Exception as fe:
+                            print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
+
+                        return {
+                            "status": "rejected",
+                            "reason": f"GTT placement failed ({e}); position auto-flattened",
+                            "order_id": order_id,
+                            "mode": "LIVE",
+                        }
+                else:
+                    try:
+                        sl_order_id = self.kite.place_order(
                             variety=self.kite.VARIETY_REGULAR,
                             exchange=sdk_exchange,
                             tradingsymbol=trading_symbol,
                             transaction_type=self.kite.TRANSACTION_TYPE_SELL,
                             quantity=filled_qty,
                             product=sdk_product,
-                            order_type=self.kite.ORDER_TYPE_MARKET,
+                            order_type=self.kite.ORDER_TYPE_SL,
+                            price=sl_limit_price,
+                            trigger_price=trigger_price,
                             validity=self.kite.VALIDITY_DAY,
                         )
                         print(
-                            f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk."
+                            f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
                         )
-                    except Exception as fe:
-                        print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
+                    except Exception as e:
+                        print(
+                            f"🚨 [CRITICAL: SL-Limit Failed] Could not place exchange SL-Limit order for {trading_symbol}: {e}"
+                        )
+                        print(
+                            f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order..."
+                        )
+                        try:
+                            flatten_res = self.kite.place_order(
+                                variety=self.kite.VARIETY_REGULAR,
+                                exchange=sdk_exchange,
+                                tradingsymbol=trading_symbol,
+                                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                                quantity=filled_qty,
+                                product=sdk_product,
+                                order_type=self.kite.ORDER_TYPE_MARKET,
+                                validity=self.kite.VALIDITY_DAY,
+                            )
+                            print(
+                                f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk."
+                            )
+                        except Exception as fe:
+                            print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
 
-                    return {
-                        "status": "rejected",
-                        "reason": f"SL-Limit placement failed ({e}); position auto-flattened",
-                        "order_id": order_id,
-                        "mode": "LIVE",
-                    }
+                        return {
+                            "status": "rejected",
+                            "reason": f"SL-Limit placement failed ({e}); position auto-flattened",
+                            "order_id": order_id,
+                            "mode": "LIVE",
+                        }
 
             if transaction_type.upper() == "BUY":
                 self.trades_today_count += 1
@@ -849,6 +923,7 @@ class OrderManager:
                 "status": "success",
                 "order_id": order_id,
                 "sl_order_id": sl_order_id,
+                "gtt_id": gtt_id,
                 "price": avg_price,
                 "quantity": filled_qty,
                 "mode": "LIVE",
@@ -915,6 +990,157 @@ class OrderManager:
                 return False
         return True
 
+    def place_gtt_stop_loss(
+        self,
+        symbol: str,
+        quantity: int,
+        trigger_price: float,
+        last_price: float = 0.0,
+        exchange: str = "NSE",
+    ) -> str | None:
+        """Places a durable Kite GTT single-leg stop-loss order for CNC delivery positions."""
+        if not symbol or quantity <= 0 or trigger_price <= 0:
+            return None
+        self._record_order_call()
+        if self.mode == "LIVE":
+            if not self.kite:
+                return None
+            from src.common.data_loader import SYMBOL_ALIASES
+
+            clean_sym = symbol.upper().strip()
+            trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+            sdk_exchange = getattr(
+                self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE
+            )
+            sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
+            trig = snap_to_tick(trigger_price)
+            limit_p = snap_to_tick(trig * 0.997)
+            lp = last_price if last_price > 0 else trig
+            orders = [
+                {
+                    "exchange": sdk_exchange,
+                    "tradingsymbol": trading_symbol,
+                    "transaction_type": getattr(self.kite, "TRANSACTION_TYPE_SELL", "SELL"),
+                    "quantity": int(quantity),
+                    "order_type": getattr(self.kite, "ORDER_TYPE_LIMIT", "LIMIT"),
+                    "product": sdk_product,
+                    "price": float(limit_p),
+                }
+            ]
+            gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
+            try:
+                res = self.kite.place_gtt(
+                    trigger_type=gtt_type,
+                    tradingsymbol=trading_symbol,
+                    exchange=sdk_exchange,
+                    trigger_values=[trig],
+                    last_price=lp,
+                    orders=orders,
+                )
+                raw_id = res.get("trigger_id", res) if isinstance(res, dict) else res
+                gtt_id = str(raw_id)
+                print(
+                    f"🛡️ [Exchange GTT Registered] GTT ID: {gtt_id} for {quantity}x {trading_symbol} @ Trigger: ₹{trig:,.2f}, Limit: ₹{limit_p:,.2f}"
+                )
+                return gtt_id
+            except Exception as e:
+                print(f"🚨 [GTT Placement Failed] Failed to place GTT for {trading_symbol}: {e}")
+                raise
+        elif self.mode in ("PAPER", "TEST"):
+            sim_id = f"GTT_SIM_{int(time.time() * 1000)}"
+            return sim_id
+        return None
+
+    def modify_gtt_stop_loss(
+        self,
+        gtt_id: str,
+        symbol: str,
+        quantity: int,
+        new_trigger_price: float,
+        last_price: float = 0.0,
+        exchange: str = "NSE",
+    ) -> bool:
+        """Modifies trigger and limit price of an existing exchange GTT stop-loss order."""
+        if not gtt_id:
+            return False
+        self._record_order_call()
+        if self.mode == "LIVE":
+            if not self.kite:
+                return False
+            from src.common.data_loader import SYMBOL_ALIASES
+
+            clean_sym = symbol.upper().strip()
+            trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+            sdk_exchange = getattr(
+                self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE
+            )
+            sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
+            trig = snap_to_tick(new_trigger_price)
+            limit_p = snap_to_tick(trig * 0.997)
+            lp = last_price if last_price > 0 else trig
+            orders = [
+                {
+                    "exchange": sdk_exchange,
+                    "tradingsymbol": trading_symbol,
+                    "transaction_type": getattr(self.kite, "TRANSACTION_TYPE_SELL", "SELL"),
+                    "quantity": int(quantity),
+                    "order_type": getattr(self.kite, "ORDER_TYPE_LIMIT", "LIMIT"),
+                    "product": sdk_product,
+                    "price": float(limit_p),
+                }
+            ]
+            gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
+            trigger_id = int(gtt_id) if gtt_id.isdigit() else gtt_id
+            try:
+                self.kite.modify_gtt(
+                    trigger_id=trigger_id,
+                    trigger_type=gtt_type,
+                    tradingsymbol=trading_symbol,
+                    exchange=sdk_exchange,
+                    trigger_values=[trig],
+                    last_price=lp,
+                    orders=orders,
+                )
+                print(
+                    f"🛡️ [Exchange GTT Modified] GTT {gtt_id} for {trading_symbol} updated: Trigger ₹{trig:,.2f}, Limit ₹{limit_p:,.2f}"
+                )
+                return True
+            except Exception as e:
+                print(f"[Warning] Failed to modify GTT {gtt_id} for {symbol}: {e}")
+                return False
+        return True
+
+    def delete_gtt_order(self, gtt_id: str) -> bool:
+        """Cancels an exchange GTT stop order."""
+        if not gtt_id:
+            return False
+        self._record_order_call()
+        if self.mode == "LIVE":
+            if not self.kite:
+                return False
+            trigger_id = int(gtt_id) if gtt_id.isdigit() else gtt_id
+            try:
+                self.kite.delete_gtt(trigger_id=trigger_id)
+                print(f"🛡️ [Exchange GTT Cancelled] GTT ID: {gtt_id}")
+                return True
+            except Exception as e:
+                print(f"[Warning] Failed to cancel GTT {gtt_id}: {e}")
+                return False
+        return True
+
+    def get_active_gtts(self) -> list[dict[str, Any]]:
+        """Fetches list of active GTT orders from Zerodha Kite."""
+        if self.mode == "LIVE" and self.kite:
+            try:
+                self._record_order_call()
+                res = self.kite.get_gtts()
+                if isinstance(res, list):
+                    return [g for g in res if g.get("status") == "active"]
+            except Exception as e:
+                print(f"[Warning] Failed to fetch active GTT orders: {e}")
+                return []
+        return []
+
     def place_stop_loss_order(
         self,
         symbol: str,
@@ -923,7 +1149,14 @@ class OrderManager:
         product: str = "MIS",
         exchange: str = "NSE",
     ) -> str | None:
-        """Places or re-arms an exchange SL-Limit order for an open position."""
+        """Places or re-arms an exchange SL-Limit order (or GTT for CNC) for an open position."""
+        if product.upper() == "CNC":
+            return self.place_gtt_stop_loss(
+                symbol=symbol,
+                quantity=quantity,
+                trigger_price=trigger_price,
+                exchange=exchange,
+            )
         if self.mode != "LIVE" or not self.kite:
             return None
         self._record_order_call()

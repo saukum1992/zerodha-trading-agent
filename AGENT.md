@@ -209,11 +209,13 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
 * **Exact Statutory Fee & DP Modeling**: Delivery trades incorporate ₹0 Zerodha brokerage, 0.1% STT buy + sell, 0.00297% NSE exchange turnover fee, SEBI turnover fees ₹10/crore, GST 18% on (Exchange + SEBI charges), 0.015% stamp duty, and ₹13.50 + 18% GST (₹15.93) DP charges debited on sell.
 * **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
-* **Dynamic Multi-Tier Exits**:
+* **Dynamic Multi-Tier Exits & Durable GTT Protection**:
+  * **Durable Kite GTT Stop-Loss**: LIVE CNC delivery entries automatically register a durable single-trigger SELL GTT stop-loss on Kite with a 0.3% limit buffer. Valid across trading sessions.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA.
-  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
+  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and updates exchange GTT trigger.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+  * **GTT Lifecycle & Reconciliation**: GTTs are deleted on position exit; startup and per-cycle reconciliation automatically re-arms missing GTTs for open holdings and cancels orphan GTTs.
 
 ---
 
