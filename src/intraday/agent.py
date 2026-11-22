@@ -1354,10 +1354,12 @@ class TradingAgent:
 
             # Lever #4: Minimum Target vs Roundtrip Cost Ratio Check (Friction Gate)
             expected_profit = round((target - price) * qty, 2)
-            est_friction = calculate_indian_market_charges(price, target, qty)["total_charges"]
+            statutory_charges = calculate_indian_market_charges(price, target, qty)["total_charges"]
+            est_slippage = price * qty * 2.0 * config.PAPER_SLIPPAGE_PCT
+            est_friction = round(statutory_charges + est_slippage, 2)
             if expected_profit < (5.0 * est_friction):
                 print(
-                    f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f}."
+                    f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f} (Charges: ₹{statutory_charges:,.2f} + Slippage: ₹{est_slippage:,.2f})."
                 )
                 continue
 

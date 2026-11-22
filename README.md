@@ -133,7 +133,7 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Reduce-Only SELL Bypass**: In the event of a kill-switch trip or margin exhaustion, all SELL/exit orders remain approved to ensure positions can always be flattened.
   * Dynamic ATR sizing ($1.2\times\text{ATR}$ SL, $2.0\times\text{ATR}$ TP, expanding to **$2.6\times\text{ATR}$** on A+ conviction setups).
   * Trailing Stop-Loss activates at $+1.0\times\text{ATR}$ profit to lock in breakeven minimum and trail peak prices.
-* **Exact Indian Statutory Cost Engine**: Roundtrip trades automatically deduct Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees.
+* **Exact Indian Statutory Cost Engine & Realistic Slippage**: Roundtrip trades automatically deduct Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees. PAPER/TEST simulations incorporate realistic tick-snapped slippage (0.05% per leg = 0.0005) into executions and pre-trade friction gate evaluation.
 
 ---
 

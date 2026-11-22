@@ -215,7 +215,7 @@
                         Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
                         Kite-->>Agent: Exchange SL-Limit Order ID = 10002
                     else PAPER Mode
-                        Agent->>Agent: Record in data/active_positions_paper.json
+                        Agent->>Agent: Record in data/active_positions_paper.json (Tick-snapped slippage)
                     end
                     Agent->>Telegram: 🔔 Send "BUY Order Placed" Alert
                     loop Every 60s (With Broker Reconciliation)

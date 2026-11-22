@@ -466,6 +466,12 @@ class OrderManager:
 
         # 2. Execution Routing
         if self.mode in ("PAPER", "TEST"):
+            slip_pct = config.PAPER_SLIPPAGE_PCT
+            if transaction_type.upper() == "BUY":
+                fill_price = snap_to_tick(exec_price * (1.0 + slip_pct))
+            else:
+                fill_price = snap_to_tick(exec_price * (1.0 - slip_pct))
+
             order_id = f"{self.mode}_{uuid.uuid4().hex[:10].upper()}"
             simulated_order = {
                 "order_id": order_id,
@@ -478,7 +484,7 @@ class OrderManager:
                 "product": product.upper(),
                 "quantity": quantity,
                 "filled_quantity": quantity,
-                "average_price": exec_price,
+                "average_price": fill_price,
                 "status": "COMPLETE",
             }
             self.orders.append(simulated_order)
@@ -492,14 +498,14 @@ class OrderManager:
             print("\n" + "=" * 55)
             print(f"📝 [{self.mode} TRADE EXECUTED] Order ID: {order_id}")
             print(
-                f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{exec_price:,.2f} ({product})"
+                f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{fill_price:,.2f} ({product}) [Slipped {slip_pct * 100:.3f}%]"
             )
             print("=" * 55)
             return {
                 "status": "success",
                 "order_id": order_id,
                 "mode": self.mode,
-                "price": exec_price,
+                "price": fill_price,
             }
 
         elif self.mode == "LIVE":

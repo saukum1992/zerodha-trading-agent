@@ -36,6 +36,9 @@ poll_interval_sec = 60
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true
 
+# Realistic paper trading execution slippage (0.05% = 0.0005)
+paper_slippage_pct = 0.0005
+
 [risk]
 # Dynamic Portfolio Margin Allocation:
 # When true, the agent dynamically fetches your actual live available margin (net equity margin)

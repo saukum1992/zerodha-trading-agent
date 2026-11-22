@@ -91,7 +91,7 @@ flowchart TD
 
     subgraph Execution ["7. Order Execution Router"]
         Approved --> Mode{"Mode: PAPER or LIVE?"}
-        Mode -->|PAPER| Sim["Simulate Fill with Exact NSE Taxes (paper_trades.json)"]
+        Mode -->|PAPER| Sim["Simulate Fill with Tick-Snapped Slippage & Exact Taxes (paper_trades.json)"]
         Mode -->|LIVE| Kite["kite.place_order (NSE Regular MIS)"]
         Kite --> SL["Register Exchange Stop-Loss Limit (ORDER_TYPE_SL)"]
     end

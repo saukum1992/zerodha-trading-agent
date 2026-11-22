@@ -193,6 +193,7 @@ CANDLE_INTERVAL = trading_cfg.get("candle_interval", "15m")
 LOOKBACK_PERIOD = trading_cfg.get("lookback_period", "1mo")
 POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
 USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", True))
+PAPER_SLIPPAGE_PCT = float(trading_cfg.get("paper_slippage_pct", 0.0005))
 
 # Risk parameters from config.toml
 USE_LIVE_PORTFOLIO_MARGIN = bool(risk_cfg.get("use_live_portfolio_margin", True))
