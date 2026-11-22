@@ -420,12 +420,20 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
             print(f"{'=' * 85}\n")
             return
 
-        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        from src.common.data_loader import get_historical_candles
+
         prices = {}
         for sym in portfolio:
-            df = engine.fetch_daily_candles(sym)
-            if df is not None and not df.empty:
-                prices[sym] = float(df["Close"].iloc[-1])
+            try:
+                df = get_historical_candles(
+                    sym,
+                    period=config.SWING_LOOKBACK_PERIOD,
+                    interval=config.SWING_CANDLE_INTERVAL,
+                )
+                if df is not None and not df.empty:
+                    prices[sym] = float(df["Close"].iloc[-1])
+            except Exception:
+                pass
 
         summary = mgr.get_portfolio_summary(current_prices=prices)
 

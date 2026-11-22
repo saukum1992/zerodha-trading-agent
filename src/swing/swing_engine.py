@@ -75,7 +75,6 @@ class SwingTradingEngine:
         self._reg_feed_alert_timestamps: dict[str, float] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
-        self.reconcile_gtts()
 
     def check_swing_daily_loss(
         self, current_prices: dict[str, float] | None = None

@@ -219,7 +219,7 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.05` / +5.0%).
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and updates exchange GTT trigger.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
-  * **GTT Lifecycle & Reconciliation**: GTTs are deleted on position exit; startup and per-cycle reconciliation automatically re-arms missing GTTs for open holdings and cancels orphan GTTs.
+  * **GTT Lifecycle & Reconciliation**: GTTs are deleted on position exit; per-cycle reconciliation in `run_cycle` automatically re-arms missing GTTs for open holdings and cancels orphan GTTs (the `SwingTradingEngine` constructor has zero broker side effects).
 
 ---
 

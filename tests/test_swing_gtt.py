@@ -40,6 +40,20 @@ class TestSwingGTT(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_constructor_has_no_broker_gtt_side_effects(self):
+        """Constructing a LIVE SwingTradingEngine makes zero broker GTT calls."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            _ = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            self.mock_kite.get_gtts.assert_not_called()
+            self.mock_kite.place_gtt.assert_not_called()
+            self.mock_kite.modify_gtt.assert_not_called()
+            self.mock_kite.delete_gtt.assert_not_called()
+
     def test_cnc_buy_creates_gtt_with_trigger_limit_and_quantity(self):
         with patch("src.common.order_manager.DATA_DIR", self.temp_path):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
