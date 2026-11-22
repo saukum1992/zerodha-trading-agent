@@ -6,6 +6,7 @@ system on daily candles ('1d') using delivery equity (CNC) orders and a strictly
 segregated capital budget.
 """
 
+import time
 from datetime import datetime
 from typing import Any
 
@@ -13,7 +14,7 @@ import pandas as pd
 import pytz
 
 from src.common import config
-from src.common.alerts.telegram_notifier import send_telegram_alert
+from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
 from src.common.data_loader import get_historical_candles
 from src.common.events import is_market_open
 from src.common.indicators import calculate_adx, calculate_relative_strength
@@ -685,3 +686,102 @@ class SwingTradingEngine:
         )
         print(f"{'=' * 75}\n")
         return summary
+
+    def send_status_reply(self) -> None:
+        """Sends current swing portfolio summary to Telegram."""
+        portfolio = self.portfolio_mgr.load_portfolio()
+        deployed = self.portfolio_mgr.get_deployed_capital()
+        avail = self.portfolio_mgr.get_available_budget()
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+
+        lines = [
+            "💼 <b>[SWING PORTFOLIO STATUS]</b>",
+            f"• <b>Time</b>: <code>{now_str}</code>",
+            f"• <b>Mode</b>: <code>{self.mode}</code> (CNC Delivery)",
+            f"• <b>Budget</b>: <code>₹{self.portfolio_mgr.capital_budget:,.2f}</code>",
+            f"• <b>Deployed</b>: <code>₹{deployed:,.2f}</code>",
+            f"• <b>Available</b>: <code>₹{avail:,.2f}</code>",
+            f"• <b>Holdings ({len(portfolio)}/{self.portfolio_mgr.max_positions})</b>:",
+        ]
+        if not portfolio:
+            lines.append("  <i>No active swing holdings currently open.</i>")
+        else:
+            for sym, pos in portfolio.items():
+                qty = pos.get("quantity", 0)
+                ep = float(pos.get("entry_price", 0.0))
+                sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
+                lines.append(f"  • <b>{sym}</b>: {qty} qty @ ₹{ep:,.2f} (SL: ₹{sl:,.2f})")
+
+        send_telegram_alert("\n".join(lines))
+
+    def run_continuous_loop(
+        self,
+        poll_interval_seconds: int = 60,
+        ignore_hours: bool = False,
+        max_cycles: int | None = None,
+    ) -> None:
+        """
+        Runs the Swing Momentum Engine in a continuous automated loop:
+          - Continually evaluates active swing positions (Stop-Loss, Target 1, Target 2, 50-EMA trail)
+          - Periodically scans for Stage 2 breakout momentum setups when capital is free
+          - Supervises exceptions with automatic Telegram alerts & graceful recovery
+          - Listens for remote Telegram commands (/status, /portfolio, /kill, /stop)
+          - Automatically pauses outside market hours and resumes at 9:15 AM IST
+        """
+        notifier = get_telegram_notifier()
+        print("\n" + "=" * 80)
+        print("🚀 STARTING SWING MOMENTUM AGENT IN CONTINUOUS MODE")
+        print(f"   Mode: {self.mode} (CNC Delivery) | Poll Interval: {poll_interval_seconds}s")
+        print(
+            f"   Capital Budget: ₹{self.portfolio_mgr.capital_budget:,.2f} | Max Concurrent Slots: {self.portfolio_mgr.max_positions}"
+        )
+        print("   Telegram Remote Controls Active: Send /status for holdings, /kill to exit.")
+        print("   Press Ctrl+C to stop.")
+        print("=" * 80 + "\n")
+
+        consecutive_errors = 0
+        cycles_run = 0
+
+        try:
+            while True:
+                try:
+                    self.run_cycle(ignore_hours=ignore_hours)
+                    consecutive_errors = 0
+                except Exception as e:
+                    consecutive_errors += 1
+                    err_msg = (
+                        f"⚠️ [Swing Supervisor Alert] Exception in swing cycle ({consecutive_errors}/3):\n"
+                        f"{e}"
+                    )
+                    print(f"\n🚨 [SWING SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
+                    send_telegram_alert(err_msg)
+                    if consecutive_errors >= 3:
+                        print(
+                            "🔥 [SWING SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Halting swing loop."
+                        )
+                        return
+
+                cycles_run += 1
+                if max_cycles is not None and cycles_run >= max_cycles:
+                    break
+
+                # Sleep with inter-cycle Telegram command listener every 2 seconds
+                steps = max(1, poll_interval_seconds // 2)
+                for _ in range(steps):
+                    time.sleep(2)
+                    cmds = notifier.poll_commands()
+                    for cmd in cmds:
+                        clean_cmd = cmd.strip().lower()
+                        if clean_cmd in ("/kill", "kill", "/stop", "stop"):
+                            print(
+                                f"\n[Swing Agent] Received Telegram command '{cmd}'. Gracefully stopping loop."
+                            )
+                            send_telegram_alert(
+                                "🛑 [Swing Agent] Continuous loop stopped via Telegram command."
+                            )
+                            return
+                        elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+                            self.send_status_reply()
+
+        except KeyboardInterrupt:
+            print("\n[Swing Agent] Stopped by user (Ctrl+C).")

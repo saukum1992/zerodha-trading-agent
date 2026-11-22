@@ -78,7 +78,9 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | Command | Action |
 |---|---|
 | `python trade.py` or `python trade.py scan` | Parallel scan of watchlist for Stage 2 Swing Momentum breakouts on daily candles |
-| `python trade.py run` | Executes complete swing cycle (evaluates exits + allocates segregated CNC capital) |
+| `python trade.py live` or `python trade.py run` | Starts autonomous continuous swing loop (monitors open stops, enters new breakouts, auto-sleeps off-hours) |
+| `python trade.py cycle` | Executes a single complete swing cycle and exits (evaluates exits + allocates segregated CNC capital) |
+| `python trade.py test` | Instant test swing cycle: validates setup & records test entry regardless of market hours |
 | `python trade.py portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
 | `python trade.py history` | Displays closed swing trade history with holding periods and statutory delivery fee breakdowns |
 | `python trade.py backtest` | Runs shared-capital chronological walk-forward portfolio backtest across 33 stocks (1y daily candles) |

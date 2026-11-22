@@ -55,8 +55,11 @@ All settings are configured in: config.toml
 
 ⭐ PRIMARY COMMANDS (Swing Momentum Engine - CNC Delivery | 20% Flat STCG Tax):
   python trade.py                  Scan watchlist for Stage 2 breakouts (Default)
+  python trade.py live             Start continuous swing trading loop (Monitors exits & scans buys)
+  python trade.py run              Start continuous swing trading loop (Alias for live)
+  python trade.py cycle            Run single swing execution cycle and exit
   python trade.py scan             Scan watchlist for Stage 2 breakouts (1d daily candles)
-  python trade.py run              Run swing execution cycle (manage exits + enter new buys)
+  python trade.py test             Run instant swing test cycle (works off-market / weekends)
   python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
   python trade.py history          View closed swing trade ledger & realized PnL
   python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest
@@ -96,22 +99,33 @@ def cmd_scan():
 
 
 def cmd_live():
-    print(
-        f"\n[Config] Starting LIVE LOOP in {config.TRADING_MODE} mode with {config.STRATEGY.upper()} strategy."
-    )
-    print(
-        f"         Timeframe: {config.CANDLE_INTERVAL} | Poll: {config.POLL_INTERVAL_SEC}s | News Gate: {config.USE_NEWS_FILTER}"
-    )
-    stocks = config.load_watchlist_from_file()
-    agent = TradingAgent(
-        strategy_name=config.STRATEGY,
-        watchlist=stocks,
-        mode=config.TRADING_MODE,
-        interval=config.CANDLE_INTERVAL,
-        period=config.LOOKBACK_PERIOD,
-        use_news_filter=config.USE_NEWS_FILTER,
-    )
-    agent.run_continuous_loop(poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False)
+    primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
+    if primary == "swing":
+        from src.swing.swing_engine import SwingTradingEngine
+
+        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        engine.run_continuous_loop(
+            poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False
+        )
+    else:
+        print(
+            f"\n[Config] Starting LIVE LOOP in {config.TRADING_MODE} mode with {config.STRATEGY.upper()} strategy."
+        )
+        print(
+            f"         Timeframe: {config.CANDLE_INTERVAL} | Poll: {config.POLL_INTERVAL_SEC}s | News Gate: {config.USE_NEWS_FILTER}"
+        )
+        stocks = config.load_watchlist_from_file()
+        agent = TradingAgent(
+            strategy_name=config.STRATEGY,
+            watchlist=stocks,
+            mode=config.TRADING_MODE,
+            interval=config.CANDLE_INTERVAL,
+            period=config.LOOKBACK_PERIOD,
+            use_news_filter=config.USE_NEWS_FILTER,
+        )
+        agent.run_continuous_loop(
+            poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False
+        )
 
 
 def cmd_test():
@@ -366,9 +380,15 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
         engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
         engine.scan_watchlist()
 
-    elif sub in ("run", "cycle", "exec"):
+    elif sub in ("live", "start", "loop", "run"):
         engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
-        engine.run_cycle()
+        engine.run_continuous_loop(
+            poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False
+        )
+
+    elif sub in ("cycle", "once", "exec"):
+        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        engine.run_cycle(ignore_hours=False)
 
     elif sub in ("portfolio", "holdings", "status"):
         mgr = SwingPortfolioManager(mode=config.LONGTERM_MODE)
@@ -496,16 +516,16 @@ def main():
             cmd_swing(subcommand="scan")
         else:
             cmd_scan()
-    elif command in ("run", "cycle", "exec"):
+    elif command in ("run", "live", "start", "loop"):
         if primary == "swing":
-            cmd_swing(subcommand="run")
+            cmd_swing(subcommand="live")
         else:
             cmd_live()
-    elif command in ("live", "start"):
+    elif command in ("cycle", "once", "exec"):
         if primary == "swing":
-            cmd_swing(subcommand="run")
+            cmd_swing(subcommand="cycle")
         else:
-            cmd_live()
+            cmd_test()
     elif command in ("portfolio", "holdings", "status"):
         if primary == "swing":
             cmd_swing(subcommand="portfolio")

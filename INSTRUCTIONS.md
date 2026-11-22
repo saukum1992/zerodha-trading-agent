@@ -16,16 +16,23 @@ cd C:\Users\sauku\VSCode\zerodha-trading-agent
 python trade.py
 python trade.py scan
 
-# 2. Execute Swing Cycle (Manage dynamic exits + allocate segregated CNC capital)
-python trade.py run
+# 2. Start Autonomous Continuous Swing Loop (Monitors stops, enters new breakouts, auto-sleeps off-hours)
+python trade.py live
+python trade.py run  # Alias for live
 
-# 3. View Open Swing Holdings & 50-EMA Trailing Stops
+# 3. Execute Single Swing Cycle & Exit (Useful for cron jobs or scheduled tasks)
+python trade.py cycle
+
+# 4. Instant Off-Hours / Weekend Test Cycle
+python trade.py test
+
+# 5. View Open Swing Holdings & 50-EMA Trailing Stops
 python trade.py portfolio
 
-# 4. View Closed Swing Trade History & Net Realized PnL
+# 6. View Closed Swing Trade History & Net Realized PnL
 python trade.py history
 
-# 5. Run Shared-Capital Walk-Forward Swing Portfolio Backtest across 33 Stocks
+# 7. Run Shared-Capital Walk-Forward Swing Portfolio Backtest across 33 Stocks
 python trade.py backtest
 python trade.py backtest AXISBANK  # Single-stock isolated swing backtest
 
