@@ -192,8 +192,12 @@
                     participant Kite as Zerodha Kite API
                     participant Telegram as Telegram Alert
                     participant Supervisor as Loop Supervisor
+                    participant QuoteEngine as Throttled Quote Provider
 
                     User->>Agent: python trade.py live
+                    Agent->>QuoteEngine: get_quotes([symbols]) (>= 1.05s spacing)
+                    QuoteEngine->>Kite: Batched quote(batch)
+                    QuoteEngine-->>Agent: Live quotes & depth
                     Agent->>Strategy: Generate Multi-Strategy Consensus (33 Stocks)
                     Strategy-->>Agent: Signal = BUY (2/3 Majority Agreement)
                     Agent->>News: Check Sentiment for Symbol

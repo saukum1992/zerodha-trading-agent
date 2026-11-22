@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -38,6 +39,9 @@ except Exception:
     pass
 
 IST = pytz.timezone("Asia/Kolkata")
+
+_QUOTE_LOCK = threading.Lock()
+_LAST_QUOTE_TIME: float = 0.0
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -262,6 +266,40 @@ class OrderManager:
             print(f"[Warning] Failed to fetch live equity margins from Zerodha: {e}")
             return 0.0
 
+    def get_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+        """
+        Thread-safe, rate-throttled, batched quote provider from Zerodha Kite.
+        Enforces a minimum 1.05s elapsed time since the previous call to respect
+        Zerodha's quote API rate limits (1 req/sec).
+        Batching instruments into a single call avoids rate limit exhaustion.
+        """
+        global _LAST_QUOTE_TIME
+        if not symbols or self.kite is None:
+            return {}
+
+        with _QUOTE_LOCK:
+            now = time.time()
+            elapsed = now - _LAST_QUOTE_TIME
+            if elapsed < 1.05:
+                time.sleep(1.05 - elapsed)
+            _LAST_QUOTE_TIME = time.time()
+
+            try:
+                batch = [s if ":" in s else f"NSE:{s}" for s in symbols]
+                res = self.kite.quote(batch)
+                if isinstance(res, dict):
+                    augmented = dict(res)
+                    for k, v in list(res.items()):
+                        if ":" in k:
+                            stripped = k.split(":", 1)[1]
+                            if stripped not in augmented and isinstance(v, dict):
+                                augmented[stripped] = v
+                    return augmented
+                return {}
+            except Exception as e:
+                print(f"⚠️ [QUOTE ERROR] Failed to fetch quotes for {symbols}: {e}")
+                return {}
+
     def place_order(
         self,
         symbol: str,
@@ -302,7 +340,7 @@ class OrderManager:
         exec_price = price
         if not exec_price or exec_price <= 0:
             try:
-                quote = self.kite.quote(f"{exchange}:{trading_symbol}")
+                quote = self.get_quotes([f"{exchange}:{trading_symbol}"])
                 exec_price = float(
                     quote.get(f"{exchange}:{trading_symbol}", {}).get("last_price", 0.0)
                 )

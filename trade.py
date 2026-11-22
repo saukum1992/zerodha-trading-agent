@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
-Features deterministic idempotent order execution with sha1 client tags, timeout recovery, and pre-trade risk controls.
+Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes, timeout recovery, and pre-trade risk controls.
 
 Usage:
   python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
@@ -34,7 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Gateway: Idempotent tags, partial fills, loop supervisor & PreTradeValidator
+   Gateway: Idempotent tags, batched quotes, partial fills, loop supervisor & PreTradeValidator
 =============================================================================
 All settings are configured in: config.toml
 

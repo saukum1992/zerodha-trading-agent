@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import src.common.order_manager
+import src.intraday.risk_manager
 from src.common.order_manager import (
     IST,
     InputException,
@@ -33,13 +34,16 @@ class MockIdempotentKite:
         self.VARIETY_REGULAR = "regular"
         self.VALIDITY_DAY = "DAY"
 
-    def quote(self, symbol):
+    def quote(self, symbols):
+        if isinstance(symbols, str):
+            symbols = [symbols]
         return {
-            symbol: {
+            s: {
                 "last_price": 1000.0,
                 "lower_circuit_limit": 900.0,
                 "upper_circuit_limit": 1100.0,
             }
+            for s in symbols
         }
 
     def margins(self, segment="equity"):
@@ -71,16 +75,22 @@ class TestIdempotentOrders(unittest.TestCase):
         cls.test_dir = tempfile.TemporaryDirectory()
         cls.temp_path = Path(cls.test_dir.name)
         cls.orig_om_data = src.common.order_manager.DATA_DIR
+        cls.orig_rm_data = src.intraday.risk_manager.DATA_DIR
         src.common.order_manager.DATA_DIR = cls.temp_path
+        src.intraday.risk_manager.DATA_DIR = cls.temp_path
 
     @classmethod
     def tearDownClass(cls):
         src.common.order_manager.DATA_DIR = cls.orig_om_data
+        src.intraday.risk_manager.DATA_DIR = cls.orig_rm_data
         cls.test_dir.cleanup()
 
     def setUp(self):
         self.mock_kite = MockIdempotentKite()
         self.om = OrderManager(mode="LIVE", kite_client=self.mock_kite)
+        self.om.orders_today_count = 0
+        if self.om.risk_manager:
+            self.om.risk_manager.orders_today_count = 0
         # Mock pre-trade validator so test focuses purely on order idempotency
         self.om.pre_trade_validator.validate_intent = MagicMock(return_value=(True, "Approved"))
 

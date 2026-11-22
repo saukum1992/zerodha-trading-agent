@@ -220,6 +220,11 @@ class TradingAgent:
         self.order_manager.cancel_all_pending_orders(product="MIS")
 
         symbols_to_close = list(self.active_positions.keys())
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        tsym_map = {s: SYMBOL_ALIASES.get(s.upper(), s.upper()) for s in symbols_to_close}
+        quotes = self.order_manager.get_quotes(list(tsym_map.values())) if tsym_map else {}
+
         for symbol in symbols_to_close:
             pos = self.active_positions.get(symbol)
             if not pos:
@@ -236,11 +241,9 @@ class TradingAgent:
             # Get current market price
             exit_price = entry
             try:
-                from src.common.data_loader import SYMBOL_ALIASES
-
-                trading_symbol = SYMBOL_ALIASES.get(symbol.upper(), symbol.upper())
-                quote = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                exit_price = float(quote.get(f"NSE:{trading_symbol}", {}).get("last_price", entry))
+                trading_symbol = tsym_map.get(symbol, symbol.upper())
+                q = quotes.get(f"NSE:{trading_symbol}") or quotes.get(trading_symbol, {})
+                exit_price = float(q.get("last_price", entry))
             except Exception:
                 exit_price = entry
 
@@ -747,9 +750,12 @@ class TradingAgent:
                     from src.common.data_loader import SYMBOL_ALIASES
 
                     trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
-                    if self.order_manager.kite is not None:
-                        q = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                        price = float(q.get(f"NSE:{trading_symbol}", {}).get("last_price", 0.0))
+                    q = self.order_manager.get_quotes([trading_symbol])
+                    price = float(
+                        (q.get(f"NSE:{trading_symbol}") or q.get(trading_symbol, {})).get(
+                            "last_price", 0.0
+                        )
+                    )
                 except Exception as e:
                     print(
                         f"⚠️ [MONITOR WARNING] Failed to fetch live quote for active position {symbol}: {e}"
@@ -1235,8 +1241,12 @@ class TradingAgent:
                 from src.common.data_loader import SYMBOL_ALIASES
 
                 trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
-                quote_data = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                q_info = quote_data.get(f"NSE:{trading_symbol}", {})
+                quote_data = self.order_manager.get_quotes([trading_symbol])
+                q_info = quote_data.get(f"NSE:{trading_symbol}") or quote_data.get(
+                    trading_symbol, {}
+                )
+                if not q_info:
+                    raise RuntimeError(f"Unable to retrieve live quote data for {trading_symbol}")
 
                 lower_circuit = float(q_info.get("lower_circuit_limit", 0.0))
                 upper_circuit = float(q_info.get("upper_circuit_limit", 0.0))
@@ -1725,19 +1735,21 @@ class TradingAgent:
         # Blocker #4: Check persistent daily MTM loss before processing new cycles
         # Collect live quotes for MTM calculation so PAPER mode is not blind
         current_prices = {}
-        for sym, pos in self.active_positions.items():
-            entry_p = pos.get("entry_price", 0.0)
-            try:
-                from src.common.data_loader import SYMBOL_ALIASES
+        from src.common.data_loader import SYMBOL_ALIASES
 
-                tsym = SYMBOL_ALIASES.get(sym, sym)
-                if self.order_manager.kite is not None:
-                    q = self.order_manager.kite.quote(f"NSE:{tsym}")
-                    current_prices[sym] = float(q.get(f"NSE:{tsym}", {}).get("last_price", entry_p))
+        active_syms = list(self.active_positions.keys())
+        if active_syms:
+            tsym_map = {sym: SYMBOL_ALIASES.get(sym, sym) for sym in active_syms}
+            quotes = self.order_manager.get_quotes(list(tsym_map.values()))
+            for sym, pos in self.active_positions.items():
+                entry_p = pos.get("entry_price", 0.0)
+                tsym = tsym_map.get(sym, sym)
+                q = quotes.get(f"NSE:{tsym}") or quotes.get(tsym, {})
+                lp = float(q.get("last_price", 0.0)) if q else 0.0
+                if lp > 0.0:
+                    current_prices[sym] = lp
                 else:
                     current_prices[sym] = entry_p
-            except Exception:
-                current_prices[sym] = entry_p
 
         kite_client = self.order_manager.kite if self.mode == "LIVE" else None
         loss_ok, loss_msg = self.order_manager.risk_manager.check_daily_loss(

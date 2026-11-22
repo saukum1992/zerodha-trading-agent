@@ -123,8 +123,13 @@ sequenceDiagram
     participant Kite as Zerodha Kite API
     participant Telegram as Telegram Bot
     participant Supervisor as Loop Supervisor
+    participant QuoteEngine as Throttled Quote Provider
 
     User->>Agent: python trade.py live
+    Agent->>QuoteEngine: get_quotes([symbols]) (Thread-safe, >= 1.05s spacing)
+    QuoteEngine->>Kite: Batched quote(batch)
+    Kite-->>QuoteEngine: Quotes dict
+    QuoteEngine-->>Agent: Snapped quotes & depth
     Agent->>KiteData: Fetch 15m Candles for Watchlist (33 Stocks)
     KiteData-->>Agent: DataFrame (Closed Candles on iloc[-2])
     Agent->>Strategy: Evaluate Consensus, ADX(14) & RVol(20)
