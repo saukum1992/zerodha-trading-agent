@@ -36,9 +36,10 @@ python trade.py disclosures INFY
 # 8. Check Telegram Bot Connectivity & Send Test Message
 python trade.py alert
 
-# 9. Run Historical Backtest on Any Stock
-python trade.py backtest M&M
-python trade.py backtest TATAPOWER
+# 9. Run Historical Walk-Forward Portfolio Backtest (Shared Capital across 32 Stocks)
+python trade.py backtest
+python trade.py backtest ALL
+python trade.py backtest M&M           # Single-stock isolated backtest
 
 # 10. Long-Term / Swing Momentum Commands (Segregated Capital & CNC Delivery)
 python trade.py swing scan        # Scan watchlist for Stage 2 breakouts

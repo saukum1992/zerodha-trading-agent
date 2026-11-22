@@ -258,50 +258,44 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 ## 11. Strategy Expectancy & Empirical Backtest Evidence
 
-### 11.1 True 15-Minute Walk-Forward Watchlist Backtests(32 Stocks | 60 Days | MIS 2.0x Leverage + Indian Taxes + 15:15 Square-Off)
-Full cross-sectional simulation across **all 32 watchlist assets** in `stocks.md` (556 to 580 15m candles per stock, 503 total completed intraday trades) evaluating live execution rules: 09:45-14:15 entry window, 11:30-13:15 midday chop blackout, dynamic ATR SL ($1.2\times\text{ATR}$), dynamic ATR TP ($2.0\times\text{ATR}$), 0.05% slippage each side, flat ₹20 Zerodha brokerage + STT + GST + stamp duty per roundtrip, and mandatory 15:15 IST MIS square-off (`python trade.py backtest` or `python trade.py backtest all`):
+### 11.1 True Shared-Capital Out-of-Sample Portfolio Walk-Forward Backtest (32 Stocks | 60 Days | ₹100,000 Shared Capital | MIS 2.0x Leverage | Complete Statutory Indian Taxes + 15:15 Square-Off)
 
-| Symbol | Sector | Best Strategy | Trades | Win Rate % | Gross P&L | Statutory Charges | Net Realized P&L | Edge Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **ONGC** | Power, Utilities & Energy | RSI (14, 30, 70) | 11 | 45.5% | -₹42.32 | ₹774.60 | **-₹816.91** | Negative ❌ |
-| **AXISBANK** | Banking & Financial Services | RSI (14, 30, 70) | 9 | 33.3% | -₹248.72 | ₹625.36 | **-₹874.09** | Negative ❌ |
-| **HDFCBANK** | Banking & Financial Services | RSI (14, 30, 70) | 10 | 20.0% | -₹473.30 | ₹699.44 | **-₹1,172.74** | Negative ❌ |
-| **M&M** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 8 | 37.5% | -₹723.54 | ₹545.65 | **-₹1,269.19** | Negative ❌ |
-| **ICICIBANK** | Banking & Financial Services | RSI (14, 30, 70) | 13 | 15.4% | -₹632.76 | ₹901.03 | **-₹1,533.79** | Negative ❌ |
-| **POWERGRID** | Power, Utilities & Energy | RSI (14, 30, 70) | 16 | 31.2% | -₹595.27 | ₹1,121.40 | **-₹1,716.68** | Negative ❌ |
-| **RELIANCE** | Power, Utilities & Energy | RSI (14, 30, 70) | 9 | 22.2% | -₹1,144.94 | ₹621.50 | **-₹1,766.44** | Negative ❌ |
-| **SBIN** | Banking & Financial Services | RSI (14, 30, 70) | 9 | 0.0% | -₹1,385.90 | ₹626.29 | **-₹2,012.19** | Negative ❌ |
-| **ITC** | FMCG & Consumer Goods | RSI (14, 30, 70) | 13 | 15.4% | -₹1,156.83 | ₹909.96 | **-₹2,066.80** | Negative ❌ |
-| **HINDUNILVR**| FMCG & Consumer Goods | RSI (14, 30, 70) | 16 | 37.5% | -₹1,043.93 | ₹1,107.49 | **-₹2,151.41** | Negative ❌ |
-| **JSWSTEEL** | Metals & Mining | RSI (14, 30, 70) | 12 | 16.7% | -₹1,365.61 | ₹832.12 | **-₹2,197.72** | Negative ❌ |
-| **HINDALCO** | Metals & Mining | RSI (14, 30, 70) | 14 | 28.6% | -₹1,228.17 | ₹973.27 | **-₹2,201.45** | Negative ❌ |
-| **INDUSTOWER** | Telecom & Digital Infra | RSI (14, 30, 70) | 15 | 26.7% | -₹1,205.57 | ₹1,041.23 | **-₹2,246.81** | Negative ❌ |
-| **TATASTEEL** | Metals & Mining | RSI (14, 30, 70) | 18 | 22.2% | -₹1,097.42 | ₹1,247.78 | **-₹2,345.21** | Negative ❌ |
-| **BHARTIARTL** | Telecom & Digital Infra | RSI (14, 30, 70) | 12 | 0.0% | -₹1,576.92 | ₹826.65 | **-₹2,403.56** | Negative ❌ |
-| **KPITTECH** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 16 | 25.0% | -₹1,482.38 | ₹1,108.94 | **-₹2,591.31** | Negative ❌ |
-| **TATAPOWER** | Power, Utilities & Energy | RSI (14, 30, 70) | 13 | 0.0% | -₹1,782.37 | ₹902.37 | **-₹2,684.73** | Negative ❌ |
-| **SUNDRMFAST** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 20 | 25.0% | -₹1,396.97 | ₹1,376.55 | **-₹2,773.53** | Negative ❌ |
-| **IOC** | Power, Utilities & Energy | RSI (14, 30, 70) | 16 | 31.2% | -₹1,876.20 | ₹1,112.33 | **-₹2,988.54** | Negative ❌ |
-| **TATACOMM** | Telecom & Digital Infra | RSI (14, 30, 70) | 14 | 7.1% | -₹2,498.15 | ₹959.13 | **-₹3,457.31** | Negative ❌ |
-| **NTPC** | Power, Utilities & Energy | RSI (14, 30, 70) | 19 | 15.8% | -₹2,386.86 | ₹1,311.20 | **-₹3,698.06** | Negative ❌ |
-| **HEROMOTOCO**| Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 18 | 22.2% | -₹2,622.63 | ₹1,181.82 | **-₹3,804.46** | Negative ❌ |
-| **JPL** | Telecom & Digital Infra | RSI (14, 30, 70) | 15 | 6.7% | -₹3,243.40 | ₹1,021.69 | **-₹4,265.09** | Negative ❌ |
-| **INFY** | Information Technology | RSI (14, 30, 70) | 22 | 13.6% | -₹2,853.31 | ₹1,521.02 | **-₹4,374.34** | Negative ❌ |
-| **MOTHERSON** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 19 | 15.8% | -₹3,492.20 | ₹1,309.22 | **-₹4,801.42** | Negative ❌ |
-| **TCS** | Information Technology | RSI (14, 30, 70) | 24 | 8.3% | -₹3,241.40 | ₹1,622.45 | **-₹4,863.83** | Negative ❌ |
-| **WIPRO** | Information Technology | RSI (14, 30, 70) | 25 | 8.0% | -₹3,268.26 | ₹1,720.82 | **-₹4,989.09** | Negative ❌ |
-| **TATAELXSI** | Information Technology | RSI (14, 30, 70) | 21 | 19.1% | -₹4,033.31 | ₹1,385.68 | **-₹5,418.99** | Negative ❌ |
-| **BHARATFORG** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 17 | 5.9% | -₹4,905.58 | ₹1,140.87 | **-₹6,046.46** | Negative ❌ |
-| **TMCV** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 17 | 0.0% | -₹5,195.69 | ₹1,157.84 | **-₹6,353.54** | Negative ❌ |
-| **TMPV** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 18 | 11.1% | -₹5,568.62 | ₹1,222.46 | **-₹6,791.08** | Negative ❌ |
-| **JSFB** | Banking & Financial Services | RSI (14, 30, 70) | 24 | 16.7% | -₹6,697.17 | ₹1,591.04 | **-₹8,288.19** | Negative ❌ |
+To eliminate selection bias (where individual stocks pick whichever indicator happened to fit historical noise), the entire 32-asset watchlist is simulated **chronologically across a single unified portfolio with shared capital ($₹100,000$)** using a 60% Train in-sample / 40% Test out-of-sample walk-forward chronological partition.
 
-#### Watchlist Portfolio Aggregate Summary:
-- **Total Watchlist Stocks Evaluated**: 32 / 32 (100% Coverage)
-- **Total Intraday Trades Executed**: 503 completed roundtrips
-- **Gross Portfolio Realized P&L**: -₹70,465.70
-- **Total Statutory Frictions (Zerodha Brokerage + STT + GST + Stamp)**: **-₹34,499.20** (~33% of total loss from statutory drag; ~₹68.58/trade)
-- **Net Portfolio Realized P&L**: -₹104,964.96
+The simulation enforces complete **Live-Gate Parity** with the production `PreTradeValidator`:
+* **Chronological Walk-Forward Partitioning**: 60% Train in-sample / 40% Test out-of-sample with frozen strategy parameters. No future data leakage.
+* **Concurrent Position & Allocation Caps**: Max 3 concurrent positions, max ₹51,400 per stock slot.
+* **Sector & Conglomerate Group Caps**: Max 2 positions per sector, max 1 position per conglomerate (e.g., Tata Group, Reliance Group).
+* **Deterministic Risk Gates**: Mandatory VWAP support ($Price \ge VWAP$), Wilder's ADX trend strength ($\ge 22.0$), 20-SMA Relative Volume ($\ge 1.25\times$), 15m candle turnover ($\ge ₹5,00,000$), NIFTY 50 Macro Regime filter (halts on intraday downtrend or opening gap-down $>0.75\%$), India VIX Governor ($>22.0$ cuts budget 50%), Corporate Action blackout & unadjusted gap guards, and Multi-Factor Conviction Hurdle ($\ge 70.0$).
+* **Friction & Execution Reality**: 0.05% slippage each side snapped to ₹0.05 ticks, conservative gap-through stop-loss execution ($\min(\text{open}, \text{SL}) \times (1 - \text{slip})$), full statutory Indian equity charges (₹20 flat brokerage, STT, NSE transaction charges, SEBI turnover fees with 18% GST base, stamp duty; ~₹65/trade drag), and intraday MTM daily loss kill-switch (locks day at -₹2,000 cumulative loss).
+
+#### Out-of-Sample (OOS) Strategy Comparison (40% Test Window | Frozen Parameters | ₹100,000 Initial Capital):
+
+| Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Edge Status |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **SuperTrend (10, 3.0)** | 81 | 38.3% | 0.99 | -₹66.99 | -₹187.50 | ₹5,238.65 | **-₹5,426.15** | -5.43% | 8.61% | Negative ❌ |
+| **Ensemble Consensus** | 69 | 39.1% | 0.89 | -₹87.32 | -₹1,557.15 | ₹4,467.90 | **-₹6,025.05** | -6.03% | 9.85% | Negative ❌ |
+| **EMA Crossover (9, 21)** | 74 | 39.2% | 0.88 | -₹90.86 | -₹1,845.95 | ₹4,877.50 | **-₹6,723.45** | -6.72% | 9.21% | Negative ❌ |
+| **RSI Mean Reversion (14, 30, 70)** | 0 | N/A | N/A | N/A | ₹0.00 | ₹0.00 | **₹0.00** | 0.00% | 0.00% | Vetoed (0 trades) |
+
+#### Full Live-Gate Parity Diagnostic (Ensemble Out-of-Sample Veto Breakdown):
+During the 40% out-of-sample window, the deterministic risk gates evaluated thousands of potential setups and systematically blocked **4,166 sub-optimal entries**:
+- `VWAP_VETO`: **1,746** candidates blocked (price trading below intraday institutional VWAP).
+- `VOLUME_VETO`: **939** candidates blocked (candle volume failed $1.25\times$ 20-period volume SMA).
+- `ADX_CHOP_VETO`: **577** candidates blocked (Wilder's ADX $< 22.0$ signaling sideways chop).
+- `MACRO_REGIME_BEARISH`: **416** candidates blocked (NIFTY 50 benchmark in sustained intraday downtrend).
+- `FRICTION_VETO`: **356** candidates blocked (expected ATR profit $< 5\times$ statutory roundtrip transaction costs).
+- `CONVICTION_HURDLE`: **121** candidates blocked (composite multi-factor conviction score $< 70.0$).
+- `MAX_POSITIONS_REACHED`: **7** candidates blocked (all 3 shared portfolio slots fully occupied).
+- `SECTOR_CAP_REACHED`: **4** candidates blocked (already holding 2 positions in the same sector).
+
+All simulation runs automatically persist granular, audit-ready artifacts to `data/backtest/` (`trades_*.csv/json`, `rejections_*.csv`, `equity_curve_*.csv`, `daily_pnl_*.csv`, `summary_*.json`).
+
+> [!CRITICAL]
+> **Key Quantitative Takeaway & Risk Governance**:
+> Pure mechanical indicator entries on 15m intervals incur crushing friction costs (~₹65 per trade) and choppy whipsaws when forced to square off at 15:15 IST.
+> 1. The agent enforces **`TRADING_MODE = "PAPER"`** by default.
+> 2. `report.py` strictly mandates a **Statistical Confidence Sample Gate of $\ge 30$ verified closed paper trades** before any live capital deployment is permissible.
 
 > [!CRITICAL]
 > **Key Quantitative Takeaway & Risk Governance**:

@@ -1,0 +1,260 @@
+import unittest
+from datetime import time as dtime
+
+import pandas as pd
+import pytz
+
+from src.intraday.base_strategy import BaseStrategy
+from src.intraday.portfolio_backtester import (
+    PortfolioBacktester,
+    split_watchlist_dfs_by_time,
+)
+
+IST = pytz.timezone("Asia/Kolkata")
+
+
+class ConstantSignalStrategy(BaseStrategy):
+    """Deterministic strategy that generates specified signals."""
+
+    def __init__(self, signal: int = 1):
+        super().__init__(name="ConstantSignalStrategy")
+        self.signal_val = signal
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        data = df.copy()
+        data["signal"] = self.signal_val
+        data["buy_votes"] = 3 if self.signal_val == 1 else 0
+        data["sell_votes"] = 3 if self.signal_val == -1 else 0
+        return data
+
+
+def create_synthetic_intraday_df(
+    start_dt_str: str = "2026-11-20 09:15:00",
+    bars_count: int = 25,
+    base_price: float = 1000.0,
+    price_drift: float = 0.5,
+    vol: int = 50_000,
+) -> pd.DataFrame:
+    """Creates synthetic 15-minute bars in Asia/Kolkata."""
+    dates = pd.date_range(start=start_dt_str, periods=bars_count, freq="15min", tz="Asia/Kolkata")
+    opens = [base_price + (i * price_drift) for i in range(bars_count)]
+    highs = [p + 3.0 for p in opens]
+    lows = [p - 2.0 for p in opens]
+    closes = [p + 1.0 for p in opens]
+    volumes = [vol] * bars_count
+
+    df = pd.DataFrame(
+        {
+            "Open": opens,
+            "High": highs,
+            "Low": lows,
+            "Close": closes,
+            "Volume": volumes,
+        },
+        index=dates,
+    )
+    return df
+
+
+class TestPortfolioBacktester(unittest.TestCase):
+    def setUp(self):
+        self.strategy = ConstantSignalStrategy(signal=1)
+
+    def test_shared_capital_and_position_slots(self):
+        """
+        Verify that shared-capital portfolio enforces the max_open_positions constraint (3 slots)
+        even when 5 stocks simultaneously trigger buy signals.
+        """
+        symbols = ["STOCK_A", "STOCK_B", "STOCK_C", "STOCK_D", "STOCK_E"]
+        dfs = {
+            sym: create_synthetic_intraday_df(base_price=100.0 * (i + 1))
+            for i, sym in enumerate(symbols)
+        }
+
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=100_000.0,
+            max_open_positions=3,
+            max_sector_allocation=5,  # Relax sector cap to isolate slot cap
+            min_conviction_score=50.0,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),  # disable midday blackout for test
+            midday_end_time=dtime(15, 0),
+        )
+
+        res = backtester.run(dfs)
+
+        # Check max concurrent positions across the equity curve never exceeded 3
+        max_active = max(pt["active_positions_count"] for pt in res["equity_curve"])
+        self.assertLessEqual(max_active, 3)
+
+        # Check rejections contain PORTFOLIO_FULL_VETO
+        full_vetoes = [r for r in res["rejections"] if "PORTFOLIO_FULL_VETO" in r.reason]
+        self.assertGreater(len(full_vetoes), 0)
+
+    def test_daily_loss_kill_switch_halt(self):
+        """
+        Verify that hitting the daily loss limit (-₹2,000) triggers the kill-switch:
+        immediately squares off all open positions and halts all trading for the rest of that day.
+        """
+        # Create a stock that experiences a severe drop on Bar 4
+        dates = pd.date_range("2026-11-20 09:15:00", periods=10, freq="15min", tz="Asia/Kolkata")
+        opens = [1000.0, 1002.0, 1001.0, 950.0, 940.0, 930.0, 920.0, 910.0, 900.0, 890.0]
+        highs = [p + 2.0 for p in opens]
+        lows = [p - 2.0 for p in opens]
+        closes = [p - 1.0 for p in opens]
+        volumes = [50000] * 10
+
+        df = pd.DataFrame(
+            {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": volumes},
+            index=dates,
+        )
+        dfs = {"CRASH_STOCK": df}
+
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=100_000.0,
+            max_daily_loss=500.0,  # Tight kill-switch for test
+            max_risk_per_trade=2000.0,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+
+        res = backtester.run(dfs)
+        trades = res["trades"]
+
+        # Verify a trade was closed due to kill-switch or SL
+        kill_trades = [t for t in trades if "Kill-Switch" in t.reason or "Stop Loss" in t.reason]
+        self.assertGreater(len(kill_trades), 0)
+
+        # Check daily records reflect kill switch triggered
+        d_records = res["daily_records"]
+        self.assertTrue(any(d.get("kill_switch_triggered", False) for d in d_records))
+
+    def test_sector_and_conglomerate_caps(self):
+        """
+        Verify that sector allocation limit (max 2 per sector) and conglomerate limit (max 1 per group)
+        block subsequent setup candidates from exceeding the concentration caps.
+        """
+        # INFY and TCS are both in IT sector and TATA group
+        df_infy = create_synthetic_intraday_df(base_price=1000.0)
+        df_tcs = create_synthetic_intraday_df(base_price=3000.0)
+        df_wipro = create_synthetic_intraday_df(base_price=400.0)
+
+        dfs = {"INFY": df_infy, "TCS": df_tcs, "WIPRO": df_wipro}
+
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=200_000.0,
+            max_open_positions=5,
+            max_sector_allocation=2,  # Max 2 IT stocks
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+        backtester.stock_sectors = {
+            "INFY": "Information Technology IT",
+            "TCS": "Information Technology IT",
+            "WIPRO": "Information Technology IT",
+        }
+
+        res = backtester.run(dfs)
+
+        # Check that rejections contain SECTOR_CAP_REACHED or CONGLOMERATE_CAP_REACHED
+        rejs = [r.reason for r in res["rejections"]]
+        has_sector_or_conglom_cap = any(
+            "SECTOR_CAP_REACHED" in r or "CONGLOMERATE_CAP_REACHED" in r for r in rejs
+        )
+        self.assertTrue(has_sector_or_conglom_cap)
+
+    def test_conservative_gap_stop_pricing(self):
+        """
+        Verify conservative stop-loss gap-through pricing:
+        If an open position with SL=100.0 gaps down at Open to 90.0,
+        it must fill at min(Open, SL) * (1 - slippage) = 90.0 * (1 - slip),
+        NEVER assuming execution at the higher 100.0 level.
+        """
+        dates = pd.date_range("2026-11-20 09:15:00", periods=5, freq="15min", tz="Asia/Kolkata")
+        # Bar 0: BUY signal at 100.0.
+        # Bar 1: Entry fills at 100.0, SL=95.0. Bar range: 99.0 to 102.0.
+        # Bar 2: Gaps down at Open=85.0 (below 95.0 SL).
+        df = pd.DataFrame(
+            {
+                "Open": [100.0, 100.0, 85.0, 84.0, 83.0],
+                "High": [101.0, 102.0, 86.0, 85.0, 84.0],
+                "Low": [99.0, 99.0, 82.0, 83.0, 82.0],
+                "Close": [100.0, 101.0, 84.0, 83.0, 82.0],
+                "Volume": [50000] * 5,
+            },
+            index=dates,
+        )
+
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            slippage_pct=0.001,  # 0.1% slippage
+            max_daily_loss=50_000.0,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+
+        res = backtester.run({"GAP_STOCK": df})
+        trades = res["trades"]
+        self.assertGreaterEqual(len(trades), 1)
+
+        t = trades[0]
+        self.assertEqual(t.reason, "Stop Loss Hit")
+        # Exit price must be approximately 85.0 * (1 - 0.001) = 84.90 (snapped), strictly <= 85.0
+        self.assertLessEqual(t.exit_price, 85.0)
+
+    def test_out_of_sample_split_logic(self):
+        """
+        Verify that split_watchlist_dfs_by_time partitions chronologically without data leakage:
+        Test set begins strictly after Train set ends.
+        """
+        df1 = create_synthetic_intraday_df(start_dt_str="2026-11-01 09:15:00", bars_count=100)
+        df2 = create_synthetic_intraday_df(start_dt_str="2026-11-01 09:15:00", bars_count=100)
+
+        dfs = {"SYM1": df1, "SYM2": df2}
+        in_sample, out_sample = split_watchlist_dfs_by_time(dfs, train_ratio=0.60)
+
+        self.assertIn("SYM1", in_sample)
+        self.assertIn("SYM1", out_sample)
+
+        train_max_dt = in_sample["SYM1"].index.max()
+        test_min_dt = out_sample["SYM1"].index.min()
+
+        # Strict chronological ordering: test start must be strictly greater than train end
+        self.assertGreater(test_min_dt, train_max_dt)
+        self.assertEqual(len(in_sample["SYM1"]) + len(out_sample["SYM1"]), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
