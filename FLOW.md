@@ -291,7 +291,8 @@ flowchart TD
         Exits -->|Price <= Entry - 8%| ExitSL["Initial Hard Stop-Loss (-8%) -> SELL CNC"]
         Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven"]
         Exits -->|Price >= Entry + 25%| ExitTP["Target 2 Runner Profit (+25%) -> SELL CNC"]
-        Exits -->|Critical Regulatory Red Flag| EmergencyExit["Emergency Regulatory Exit -> SELL CNC"]
+        Exits -->|Critical Regulatory Red Flag (VALID feed only)| EmergencyExit["Emergency Regulatory Exit -> SELL CNC"]
+        Exits -.->|Feed Failure (status: FAILED)| HoldSafe["Protect Holding: Keep Position & Alert, Retry Next Cycle"]
         ExitTrail & ExitSL & ExitTP & EmergencyExit --> SettleFees["Deduct Statutory Taxes & DP Fees (₹15.93/sell)"]
         SettleFees --> Ledger["Record to data/swing_trades_{mode}.json & Release Budget"]
     end

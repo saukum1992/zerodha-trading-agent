@@ -166,7 +166,8 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
      * 🚨 **Critical Red Flags (Trade Veto)**: SEBI/ED/CBI investigations, raids, summons, penalties, statutory auditor resignations, CFO/CEO resignations, NCLT CIRP insolvency filings, debt servicing defaults.
      * ⚠️ **Caution Flags**: Demergers, restructurings, negative rating outlooks, promoter pledge invocations.
      * 🎯 **Positive Catalysts**: Major order/contract wins, bonus shares, stock splits, dividend declarations.
-   * Pre-trade check (`check_symbol_regulatory_flags(symbol, lookback_hours=48)`) blocks BUY orders if critical red flags exist.
+   * Pre-trade check (`check_symbol_regulatory_flags(symbol, lookback_hours=48)`) blocks BUY orders if critical red flags exist or if the feed fails (fail closed for entries).
+   * Exit safety contract: Emergency regulatory exits only trigger on `VALID` feeds with active critical flags. When the announcements feed fails or is rate-limited (`status: FAILED`), existing positions are strictly preserved and never liquidated; an hourly rate-limited Telegram alert is dispatched, and verification retries on the next cycle.
 
 ---
 

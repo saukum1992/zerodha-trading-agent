@@ -67,6 +67,7 @@ class SwingTradingEngine:
         self.max_daily_loss = float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0))
         self.kill_switch_triggered = False
         self.kill_reason = ""
+        self._reg_feed_alert_timestamps: dict[str, float] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
 
@@ -310,7 +311,21 @@ class SwingTradingEngine:
 
             # Check Governance / Regulatory announcements
             reg_risk = check_symbol_regulatory_flags(symbol)
-            critical_risk = reg_risk.get("has_critical_issue", False)
+            critical_risk = reg_risk.get("status") == "VALID" and reg_risk.get(
+                "has_critical_issue", False
+            )
+
+            if reg_risk.get("status") == "FAILED":
+                now_ts = time.time()
+                last_alert_time = self._reg_feed_alert_timestamps.get(symbol, 0.0)
+                if (now_ts - last_alert_time) >= 3600.0:
+                    self._reg_feed_alert_timestamps[symbol] = now_ts
+                    alert_msg = (
+                        f"⚠️ [Regulatory Feed Alert] NSE announcements feed failed for held position {symbol}: "
+                        f"{reg_risk.get('reason')}. Retrying next cycle."
+                    )
+                    print(alert_msg)
+                    send_telegram_alert(alert_msg)
 
             exit_reason = None
             if critical_risk:

@@ -112,7 +112,7 @@ class NSEDisclosureFetcher:
         self._last_session_time = 0.0
         self._lock = threading.Lock()
 
-    def _get_session(self) -> requests.Session:
+    def _get_session(self) -> requests.Session | None:
         with self._lock:
             now = time.time()
             # Refresh session every 10 minutes to maintain valid NSE session cookies
@@ -129,9 +129,15 @@ class NSEDisclosureFetcher:
                         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                     }
                 )
+                resp = None
                 try:
                     # Initial GET primes the required exchange cookies (e.g. nsit, nseappid)
-                    s.get(self.BASE_URL, timeout=8)
+                    resp = s.get(self.BASE_URL, timeout=8)
+                    if self._session is not None:
+                        try:
+                            self._session.close()
+                        except Exception:
+                            pass
                     self._session = s
                     self._last_session_time = now
                 except Exception as e:
@@ -141,7 +147,26 @@ class NSEDisclosureFetcher:
                     except Exception:
                         pass
                     self._session = None
+                finally:
+                    if resp is not None:
+                        try:
+                            resp.close()
+                        except Exception:
+                            pass
             return self._session
+
+    def close(self) -> None:
+        """Closes any active HTTP session and releases sockets."""
+        with self._lock:
+            if self._session is not None:
+                try:
+                    self._session.close()
+                except Exception:
+                    pass
+                self._session = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def fetch_disclosures(self, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """
@@ -160,6 +185,13 @@ class NSEDisclosureFetcher:
             status: "VALID" (successful response) or "FAILED" (network/HTTP failure)
         """
         s = self._get_session()
+        if s is None:
+            return (
+                [],
+                "FAILED",
+                "Unable to establish valid NSE HTTP session (cookie priming failed)",
+            )
+
         url = self.ANNOUNCEMENTS_URL
         if symbol:
             clean_sym = symbol.upper().strip().replace(".NS", "").replace(".BO", "")
@@ -170,22 +202,37 @@ class NSEDisclosureFetcher:
             "Referer": "https://www.nseindia.com/companies-listing/corporate-filings-announcements",
         }
 
+        resp = None
         try:
             resp = s.get(url, headers=headers, timeout=10)
             if resp.status_code == 200:
-                raw_items = resp.json()
+                try:
+                    raw_items = resp.json()
+                except Exception as json_err:
+                    return (
+                        [],
+                        "FAILED",
+                        f"Invalid JSON response from NSE announcements endpoint: {json_err}",
+                    )
+
                 if not isinstance(raw_items, list):
-                    return [], "VALID", None
+                    return (
+                        [],
+                        "FAILED",
+                        f"Unexpected response format from NSE: expected list, got {type(raw_items).__name__}",
+                    )
 
                 results = []
                 for item in raw_items[:limit]:
-                    sym = item.get("symbol", "").strip()
-                    dt_str = item.get("an_dt") or item.get("exchdisstime", "")
-                    desc = item.get("desc", "")
-                    text = item.get("attchmntText", "")
-                    summary = item.get("voiceSummary", "")
-                    pdf_url = item.get("attchmntFile", "")
-                    company = item.get("sm_name", sym)
+                    if not isinstance(item, dict):
+                        continue
+                    sym = str(item.get("symbol") or "").strip()
+                    dt_str = str(item.get("an_dt") or item.get("exchdisstime") or "")
+                    desc = str(item.get("desc") or "")
+                    text = str(item.get("attchmntText") or "")
+                    summary = str(item.get("voiceSummary") or "")
+                    pdf_url = str(item.get("attchmntFile") or "")
+                    company = str(item.get("sm_name") or sym)
 
                     results.append(
                         {
@@ -203,6 +250,12 @@ class NSEDisclosureFetcher:
                 return [], "FAILED", f"HTTP {resp.status_code} from NSE announcements endpoint"
         except Exception as e:
             return [], "FAILED", str(e)
+        finally:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
 
 
 class RegulatoryRiskAnalyzer:

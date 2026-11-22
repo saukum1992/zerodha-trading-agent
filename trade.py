@@ -5,7 +5,8 @@ PRIMARY ENGINE: Multi-Day Swing Momentum (CNC Delivery | Daily Timeframe | 20% F
 SECONDARY ENGINE: Intraday Scalper (MIS | 15-Minute Timeframe | Max 1 Trade / Day)
 
 Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes,
-timeout recovery, pre-trade risk controls, rate-limited order accounting, and swing portfolio guardrails
+timeout recovery, pre-trade risk controls, rate-limited order accounting, data-feed failure protection
+(fails closed on entries, protects holdings against liquidation on feed error), and swing portfolio guardrails
 with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:

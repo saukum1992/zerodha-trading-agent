@@ -337,7 +337,9 @@
                         DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
                         DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven"]
                         DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]
-                        ExitEMA & ExitSL & ExitTP --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
+                        DailyMonitor -->|Critical Filing (VALID Feed)| ExitReg["Emergency Regulatory Exit -> SELL CNC"]
+                        DailyMonitor -.->|Feed Failure (FAILED)| HoldFeed["Protect Holding (No Liquidation on Error)"]
+                        ExitEMA & ExitSL & ExitTP & ExitReg --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
                     end
             </div>
         </div>
