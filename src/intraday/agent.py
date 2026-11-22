@@ -951,7 +951,9 @@ class TradingAgent:
                 is_corporate_action_blackout,
             )
 
-            is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(symbol)
+            is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(
+                symbol, mode=self.mode
+            )
             if corp_status == "FAILED" or is_corp_blackout:
                 print(f"\n🚫 [EVENT BLACKOUT] Technical BUY for {symbol} BLOCKED: {corp_reason}.")
                 continue

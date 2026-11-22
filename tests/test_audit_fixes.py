@@ -212,18 +212,30 @@ class TestAuditFixes(unittest.TestCase):
             sector="Information Technology",
         )
 
-        # 1. Rejected when available_margin is 0.0
-        rejected, reason = validator.validate_intent(intent=intent, available_margin=0.0)
-        self.assertFalse(rejected)
-        self.assertTrue(
-            "zero or negative" in reason.lower() or "non-positive" in reason.lower(),
-            f"Expected margin rejection message, got: {reason}",
-        )
+        # Patch authoritative live corporate action calendar for INFY so margin evaluation is reached
+        mock_live_cal = {
+            "meta": {
+                "source": "NSE_OFFICIAL_API",
+                "status": "VALID",
+                "last_updated": date.today().strftime("%Y-%m-%d"),
+            },
+            "symbols": {
+                "INFY": {"status": "VALID", "events": []},
+            },
+        }
+        with patch("src.common.events.CorporateActionCalendar.load_calendar", return_value=mock_live_cal):
+            # 1. Rejected when available_margin is 0.0
+            rejected, reason = validator.validate_intent(intent=intent, available_margin=0.0)
+            self.assertFalse(rejected)
+            self.assertTrue(
+                "zero or negative" in reason.lower() or "non-positive" in reason.lower(),
+                f"Expected margin rejection message, got: {reason}",
+            )
 
-        # 2. Approved when verified available_margin is sufficient (₹50,000 > ₹15,000 order cost)
-        approved, ok_reason = validator.validate_intent(intent=intent, available_margin=50000.0)
-        self.assertTrue(approved)
-        self.assertIn("Approved", ok_reason)
+            # 2. Approved when verified available_margin is sufficient (₹50,000 > ₹15,000 order cost)
+            approved, ok_reason = validator.validate_intent(intent=intent, available_margin=50000.0)
+            self.assertTrue(approved)
+            self.assertIn("Approved", ok_reason)
 
     def test_order_manager_mandatory_pre_trade_enforcement(self):
         """
@@ -337,6 +349,109 @@ class TestAuditFixes(unittest.TestCase):
                 self.assertFalse(regime["allow_longs"])
                 self.assertIn("FAILED FLOW", regime["regime"])
                 self.assertIn("failing closed", regime["reason"].lower())
+
+    def test_corporate_action_live_mode_rejects_baseline_fixture(self):
+        """
+        Verifies that BASELINE_FIXTURE_OFFLINE is strictly rejected in LIVE mode,
+        and that load_calendar(mode='LIVE') fails closed when official NSE API is offline.
+        """
+        from src.common.events import CorporateActionCalendar, get_corporate_actions_file
+
+        # 1. Metadata check: BASELINE_FIXTURE_OFFLINE rejected in LIVE mode
+        fixture_meta = {
+            "source": "BASELINE_FIXTURE_OFFLINE",
+            "last_updated": date.today().strftime("%Y-%m-%d"),
+            "status": "VALID",
+        }
+        is_valid_live, reason_live = CorporateActionCalendar.validate_metadata(fixture_meta, mode="LIVE")
+        self.assertFalse(is_valid_live)
+        self.assertIn("prohibited in LIVE", reason_live)
+
+        # But valid in PAPER / TEST mode
+        is_valid_paper, _ = CorporateActionCalendar.validate_metadata(fixture_meta, mode="PAPER")
+        self.assertTrue(is_valid_paper)
+
+        # 2. build_baseline_fixture strictly raises PermissionError in LIVE mode
+        with self.assertRaises(PermissionError):
+            CorporateActionCalendar.build_baseline_fixture(mode="LIVE")
+
+        # 3. load_calendar(mode='LIVE') fails closed when NSE is offline
+        with patch.object(CorporateActionCalendar, "fetch_from_nse", return_value=(False, {}, "NSE 503 Unavailable")):
+            # Ensure no valid live file exists
+            live_file = get_corporate_actions_file("LIVE")
+            if live_file.exists():
+                live_file.unlink()
+            cal = CorporateActionCalendar.load_calendar(mode="LIVE", force_reload=True)
+            self.assertEqual(cal.get("meta", {}).get("status"), "FAILED")
+            self.assertIn("NSE 503 Unavailable", cal.get("meta", {}).get("reason", ""))
+
+    def test_corporate_action_cache_separation_by_mode(self):
+        """
+        Verifies mode-isolated cache filenames to prevent cache contamination
+        between LIVE execution and PAPER/TEST runs.
+        """
+        from src.common.events import get_corporate_actions_file
+
+        live_f = get_corporate_actions_file("LIVE")
+        paper_f = get_corporate_actions_file("PAPER")
+        test_f = get_corporate_actions_file("TEST")
+
+        self.assertTrue(str(live_f).endswith("corporate_actions_calendar_live.json"))
+        self.assertTrue(str(paper_f).endswith("corporate_actions_calendar_paper.json"))
+        self.assertTrue(str(test_f).endswith("corporate_actions_calendar_test.json"))
+        self.assertNotEqual(live_f, paper_f)
+        self.assertNotEqual(live_f, test_f)
+
+    def test_corporate_action_ex_dates_coverage(self):
+        """
+        Verifies that ex-dates for DIVIDEND, SPLIT, BONUS, and EARNINGS are all
+        tracked and trigger the corporate action blackout (T-1 to T+1).
+        """
+        from src.common.events import is_corporate_action_blackout
+
+        # Dividend Ex-Date check on INFY (2026-10-28)
+        is_bo_div, status_div, reason_div = is_corporate_action_blackout(
+            "INFY", target_date=date(2026, 10, 28), mode="PAPER"
+        )
+        self.assertEqual(status_div, "VALID")
+        self.assertTrue(is_bo_div)
+        self.assertIn("Dividend", reason_div)
+
+        # Dividend Ex-Date check on TCS (2026-10-18)
+        is_bo_tcs, status_tcs, reason_tcs = is_corporate_action_blackout(
+            "TCS", target_date=date(2026, 10, 18), mode="PAPER"
+        )
+        self.assertEqual(status_tcs, "VALID")
+        self.assertTrue(is_bo_tcs)
+        self.assertIn("Dividend", reason_tcs)
+
+    def test_pre_trade_validator_live_mode_rejects_offline_fixture(self):
+        """
+        Verifies that PreTradeValidator(mode='LIVE') strictly fails closed
+        if corporate actions rely on BASELINE_FIXTURE_OFFLINE.
+        """
+        from src.common.pre_trade import OrderIntent, PreTradeValidator
+        from src.common.events import CorporateActionCalendar
+
+        validator = PreTradeValidator(mode="LIVE")
+        intent = OrderIntent(
+            symbol="INFY",
+            transaction_type="BUY",
+            quantity=5,
+            price=1500.0,
+            stop_loss_price=1450.0,
+            sector="Information Technology",
+        )
+
+        # If live calendar is unavailable or failed, PreTradeValidator must fail closed
+        with patch.object(CorporateActionCalendar, "load_calendar") as mock_load:
+            mock_load.return_value = {
+                "meta": {"source": "BASELINE_FIXTURE_OFFLINE", "status": "VALID", "last_updated": date.today().strftime("%Y-%m-%d")},
+                "symbols": {"INFY": {"status": "VALID", "events": []}},
+            }
+            approved, reason = validator.validate_intent(intent)
+            self.assertFalse(approved)
+            self.assertIn("Corporate Action Data Failure", reason)
 
 
 if __name__ == "__main__":

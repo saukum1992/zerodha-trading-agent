@@ -97,7 +97,9 @@ class PreTradeValidator:
                 )
 
         # Rule 5: Corporate Action / Earnings Blackout (T-1 to T+1) — Fail Closed
-        is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(intent.symbol)
+        is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(
+            intent.symbol, mode=self.mode
+        )
         if corp_status == "FAILED":
             return (
                 False,
