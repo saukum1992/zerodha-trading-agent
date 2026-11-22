@@ -219,12 +219,13 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
         raise ValueError(f"Corrupt candle data containing NaN values detected for {symbol}")
 
     # 3. Candle Freshness Check:
-    # During live market hours (9:15 - 15:30 IST, Mon-Fri), ensure latest completed bar is fresh
+    # During live market hours (9:15 - 15:30 IST, Mon-Fri), ensure latest completed bar is fresh for intraday feeds
     now_ist = datetime.now(pytz.timezone("Asia/Kolkata"))
     is_weekday = now_ist.weekday() < 5
     market_start = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
     market_end = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
-    if is_weekday and (market_start <= now_ist <= market_end):
+    is_intraday = "d" not in interval.lower() and "w" not in interval.lower()
+    if is_intraday and is_weekday and (market_start <= now_ist <= market_end):
         last_candle_time = pd.Timestamp(df.index[-1]).to_pydatetime()
         elapsed_mins = (now_ist - last_candle_time).total_seconds() / 60.0
         max_allowed_delay = 35.0 if "15" in interval else 15.0

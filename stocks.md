@@ -1,6 +1,9 @@
 # 📈 Stock Watchlist by Industry Sector (Filtered: Price ≤ ₹2500 & Portfolio Holdings)
 
-This file defines the active watchlist monitored by the Trading Agent, Strategy Scanner, and News Engine.
+This file defines the active watchlist monitored by the Trading Agent, Strategy Scanner, News Engine, and Swing Momentum Screener.
+Evaluated across both:
+  1. **Intraday Engine**: 15m candles with Ensemble Consensus + ADX + RVol + News sentiment (MIS).
+  2. **Long-Term / Swing Engine**: 1d candles with Stage 2 Momentum Trend-Following + 20d High Breakouts (CNC).
 Includes all existing Zerodha portfolio holdings plus liquid market leaders priced up to ₹2500.
 
 ---

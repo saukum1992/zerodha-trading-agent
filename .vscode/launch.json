@@ -82,6 +82,46 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            "name": "Trade Agent: Swing Cycle (Manage & Execute)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["swing", "run"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Swing Watchlist Scan",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["swing", "scan"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Swing Portfolio Holdings",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["swing", "portfolio"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Swing Unit Tests",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "unittest",
+            "args": ["tests/test_swing_module.py"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "Python: Current File",
             "type": "debugpy",
             "request": "launch",

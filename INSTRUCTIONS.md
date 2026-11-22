@@ -39,6 +39,12 @@ python trade.py alert
 # 9. Run Historical Backtest on Any Stock
 python trade.py backtest M&M
 python trade.py backtest TATAPOWER
+
+# 10. Long-Term / Swing Momentum Commands (Segregated Capital & CNC Delivery)
+python trade.py swing scan        # Scan watchlist for Stage 2 breakouts
+python trade.py swing run         # Run full swing cycle (manage exits + new buys)
+python trade.py swing portfolio   # View open swing holdings & 50-EMA trailing stops
+python trade.py swing history     # View closed swing trade history & performance
 ```
 
 ---

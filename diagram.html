@@ -270,6 +270,48 @@
                     PostMarket --> Idle: 04:00 PM IST
             </div>
         </div>
+
+        <!-- Diagram 4: Swing Momentum Architecture -->
+        <div class="card">
+            <h2>4. Long-Term / Swing Momentum Trend-Following Architecture (CNC Delivery)</h2>
+            <p class="diagram-desc">Dedicated daily Stage 2 momentum trend-following system with strictly segregated capital budget and Zerodha CNC delivery orders.</p>
+            <div class="mermaid">
+                flowchart TD
+                    subgraph CapitalSegregation ["Dedicated Capital Isolation"]
+                        Budget["Dedicated Swing Budget: ₹100,000"] --> Deployed["Deployed: sum(Qty * BuyPrice)"]
+                        Deployed --> FreeCap["Available Capital = Budget - Deployed"]
+                        FreeCap --> Slot["Slot Sizing: Budget / 5 (~₹20,000 / stock)"]
+                    end
+
+                    subgraph Stage2Screener ["Daily Candle Stage 2 Screener"]
+                        KiteDaily["Zerodha Daily Candles (1d, 1y lookback)"] --> EMA["50-day EMA"]
+                        KiteDaily --> SMA["200-day SMA"]
+                        KiteDaily --> High20["20-day High Breakout"]
+                        KiteDaily --> RVol["Relative Volume (>= 1.3x 50-day Vol SMA)"]
+                        KiteDaily --> ADX["Wilder's ADX(14) (>= 20.0)"]
+                        KiteDaily --> RS["Relative Strength vs NIFTY 50 (> 0.0)"]
+                        EMA & SMA & High20 & RVol & ADX & RS --> GateCheck{"All Stage 2 Gates Pass?"}
+                    end
+
+                    subgraph GovernanceGate ["Direct NSE Disclosures Veto"]
+                        GateCheck -->|Yes| NSEGov{"Critical NSE Regulatory Filing?"}
+                        GateCheck -->|No| SkipSetup["Skip Setup"]
+                        NSEGov -->|Yes: Probe/Raid/CIRP| GovVeto["🚫 Exclude Stock (SEBI/Insolvency Veto)"]
+                        NSEGov -->|No: Clean| RankSetup["Conviction Scored & Ranked (0-100)"]
+                    end
+
+                    subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
+                        RankSetup --> BuyCNC["Execute BUY (product='CNC')"]
+                        BuyCNC --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
+                        ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
+                        DailyMonitor -->|Close < 50-day EMA| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
+                        DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
+                        DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven"]
+                        DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]
+                        ExitEMA & ExitSL & ExitTP --> Settle["Record to swing_trades_{mode}.json & Release Budget"]
+                    end
+            </div>
+        </div>
     </div>
 
     <script>

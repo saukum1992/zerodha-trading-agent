@@ -152,4 +152,31 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
    - All `.md` files (`README.md`, `INSTRUCTIONS.md`, `AGENT.md`, `FLOW.md`, `diagram.html`, `stocks.md`).
    - All in-code header docstrings and CLI help menus (e.g., `trade.py`, `main.py`, `report.py`) to accurately reflect all available commands, options, and behaviors.
 2. **No Stale Documentation**: All new CLI commands, architectural components, risk gates, and configuration options must be thoroughly reflected across both documentation files and script docstrings so they are 100% synchronized with the live codebase.
-3. **Verify Standards Before Commit**: Code must satisfy `python -m pyright .` (`0 errors, 0 warnings`), `python -m ruff check .` (PEP 8 clean), and unit tests (`python -m unittest tests/test_safety_guards.py`).
+3. **Verify Standards Before Commit**: Code must satisfy `python -m pyright .` (`0 errors, 0 warnings`), `python -m ruff check .` (PEP 8 clean), and unit tests (`python -m unittest discover tests`).
+
+---
+
+## 8. Long-Term / Swing Momentum Trend-Following Specification & Capital Segregation Contract
+
+### 8.1. Capital Segregation Contract
+* **Intraday Engine**: Operates exclusively with `product = "MIS"` using `[risk]` `daily_budget` (derived dynamically from Zerodha Net Equity Margin $\times 2.0\text{x}$ leverage).
+* **Swing / Long-Term Engine**: Operates exclusively with `product = "CNC"` using `[longterm]` `capital_budget` (default ₹1,00,000).
+* **Non-Interference Rule**: 
+  1. The Intraday RMS and Swing Portfolio Manager maintain completely separate JSON ledgers (`active_positions_{mode}.json` vs `swing_portfolio_{mode}.json`).
+  2. The 15:15 IST intraday emergency square-off routine strictly filters for `product == "MIS"` on the exchange; it **NEVER touches or modifies CNC positions**.
+  3. Deployed swing capital is deducted strictly from `[longterm]` `capital_budget` and does not diminish the intraday margin pool.
+
+### 8.2. Quantitative Stage 2 Swing Strategy
+* **Timeframe**: Daily candles (`1d`) with 1-year lookback (`1y`).
+* **Stage 2 Filter**: Price $> 50\text{-day EMA} > 200\text{-day SMA}$.
+* **Momentum Breakout**: Daily Close breaking out to fresh 20-day high ($\ge 0.99 \times \text{High}_{20\text{d}}$).
+* **Institutional Volume Surge**: Daily Volume $\ge 1.3\text{x}$ 50-day Volume SMA.
+* **Trend Hurdle**: Wilder's Daily $\text{ADX}(14) \ge 20.0$.
+* **Relative Strength vs NIFTY 50**: Outperforming the broader benchmark over a 60-trading-day window.
+* **Regulatory Cleanliness**: Zero active Critical Red Flags via direct NSE corporate announcement analysis.
+* **Dynamic Multi-Tier Exits**:
+  * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
+  * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA.
+  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
+  * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+

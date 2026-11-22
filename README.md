@@ -16,11 +16,11 @@ The system architecture, decision tree, order execution sequence, and position l
 
 ```text
 zerodha-trading-agent/
-├── config.toml                 # Master config (2X leverage, risk caps, intervals, time gates)
+├── config.toml                 # Master config (2X leverage, risk caps, intervals, longterm budget)
 ├── stocks.md                   # Single source of truth for 33 watchlist symbols (<= ₹2,500 + portfolio)
 ├── .env                        # Private Zerodha API credentials (git-ignored)
 ├── .env.example                # Template for credentials
-├── trade.py                    # Human-friendly CLI runner (scan, live, test, report, news, backtest)
+├── trade.py                    # Human-friendly CLI runner (intraday & swing execution)
 ├── report.py                   # 7-day paper trading performance analytics dashboard
 ├── FLOW.md                     # Native Mermaid.js architecture, sequence & state diagrams
 ├── diagram.html                # Interactive browser viewer for Mermaid diagrams
@@ -31,8 +31,12 @@ zerodha-trading-agent/
 │   ├── historical/             # CSV snapshots of Zerodha historical candles
 │   ├── paper_trades.json       # Roundtrip paper trade ledger with exact Indian statutory fees
 │   ├── live_trades.json        # Roundtrip live trade ledger with exact Indian statutory fees
-│   ├── active_positions_paper.json # Real-time state of active open paper positions
-│   ├── active_positions_live.json  # Real-time state of active open live positions
+│   ├── swing_portfolio_paper.json # Real-time state of active open paper swing CNC positions
+│   ├── swing_portfolio_live.json  # Real-time state of active open live swing CNC positions
+│   ├── swing_trades_paper.json    # Closed swing trade ledger with holding periods & delivery fees
+│   ├── swing_trades_live.json     # Closed live swing trade ledger
+│   ├── active_positions_paper.json # Real-time state of active open paper MIS positions
+│   ├── active_positions_live.json  # Real-time state of active open live MIS positions
 │   ├── orders_paper.json       # Audit trail of paper simulated orders
 │   ├── orders_live.json        # Audit trail of live exchange orders
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
@@ -41,7 +45,8 @@ zerodha-trading-agent/
     ├── auth.py                 # OAuth login, browser launch & automated token extraction
     ├── agent.py                # TradingAgent loop, parallel scanner & conviction engine
     ├── fetch_holdings.py       # Live account portfolio, margins & PnL reporting
-    ├── news/                   # Financial headline scraper & sentiment analyzer
+    ├── news/                   # Financial headline scraper & NSE regulatory filings
+    ├── longterm/               # Swing / Long-Term Momentum Engine & CNC Portfolio Manager
     ├── strategy/               # Ensemble (SuperTrend, EMA, RSI), ADX, VWAP, ATR, DataLoader
     └── execution/              # RMS (budget, loss caps) & dual Paper/Live order manager
 ```
@@ -63,7 +68,33 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
 | `python trade.py backtest M&M` | Backtests ensemble strategies head-to-head on historical candles |
-| `python -m unittest tests/test_safety_guards.py` | Runs the automated 8-point safety, RMS, and control-flow guardrail test suite |
+| `python trade.py swing scan` | Scans watchlist for Stage 2 Swing Momentum breakout setups on daily candles |
+| `python trade.py swing run` | Executes complete swing cycle (evaluates exits + allocates segregated CNC capital) |
+| `python trade.py swing portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
+| `python trade.py swing history` | Displays closed swing trade history with holding periods and delivery fee breakdowns |
+| `python -m unittest discover tests` | Runs the full automated test suite (safety guards, RMS, and swing momentum engine) |
+
+---
+
+## 📈 Long-Term / Swing Momentum Trend-Following Module (CNC Delivery)
+
+The agent includes a dedicated Swing / Long-Term Momentum Trend-Following engine (`src/longterm/`) operating strictly on **NSE Cash Equity Delivery (CNC)** orders:
+
+* **Strict Capital Segregation**: Uses `[longterm]` `capital_budget` (e.g. ₹1,00,000) completely isolated from the intraday (`[risk]` `daily_budget`). The two engines never share or cross-consume funds.
+* **Zero Square-Off Interference**: Intraday 15:15 square-off specifically filters for `product == "MIS"`. Swing trades are tagged `product = "CNC"` and are **never** closed or modified by intraday square-off routines.
+* **Quantitative Stage 2 Filters**:
+  * **Stage 2 Uptrend Alignment**: Daily Close $> 50\text{-day EMA} > 200\text{-day SMA}$.
+  * **20-Day Momentum Breakout**: Price breaking out to fresh 20-day high.
+  * **Institutional Volume Expansion**: $\text{RVol} \ge 1.3\text{x}$ 50-day Volume SMA.
+  * **Trend Strength**: Wilder's Daily $\text{ADX}(14) \ge 20.0$.
+  * **Relative Strength (RS)**: Outperforming NIFTY 50 over 3-month lookback.
+  * **Direct NSE Regulatory Clearance**: Zero Critical Red Flags (SEBI raids, CFO/auditor resignations, NCLT insolvency).
+* **Multi-Stage Dynamic Exits**:
+  * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
+  * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA.
+  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
+  * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+* **Zero Delivery Brokerage**: Calculates exact statutory delivery taxes with ₹0 Zerodha delivery brokerage (STT 0.1%, stamp duty 0.015%, exchange charges 0.00297%, GST 18%).
 
 ---
 

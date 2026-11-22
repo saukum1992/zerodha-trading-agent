@@ -240,3 +240,19 @@ class TelegramNotifier:
             pass
 
         return commands
+
+
+_global_notifier: TelegramNotifier | None = None
+
+
+def get_telegram_notifier() -> TelegramNotifier:
+    """Returns singleton TelegramNotifier instance."""
+    global _global_notifier
+    if _global_notifier is None:
+        _global_notifier = TelegramNotifier()
+    return _global_notifier
+
+
+def send_telegram_alert(message: str) -> bool:
+    """Convenience function to dispatch a Telegram message."""
+    return get_telegram_notifier().send_message(message)

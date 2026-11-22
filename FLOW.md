@@ -197,3 +197,63 @@ stateDiagram-v2
     IntradaySquareOff --> PostMarket: 03:30 PM Market Close (Ledger & Reports)
     PostMarket --> Idle: 04:00 PM IST
 ```
+
+---
+
+## 5. Long-Term / Swing Momentum Trend-Following Flowchart (CNC Delivery)
+
+```mermaid
+flowchart TD
+    subgraph SwingBudget ["0. Capital Segregation Engine"]
+        Budget["[longterm] capital_budget (₹100,000 CNC)"]
+        ActivePos["swing_portfolio_{mode}.json (Active Holdings)"]
+        Budget --> Deployed["Deployed Capital = Sum(Qty * BuyPrice)"]
+        Deployed --> FreeBudget["Available Swing Budget = Budget - Deployed"]
+        FreeBudget --> SlotSize["Slot Allocation: Budget / 5 (~₹20,000 / Stock)"]
+    end
+
+    subgraph SwingScanner ["1. Stage 2 Daily Candle Screener"]
+        Watchlist["stocks.md (Watchlist)"] --> DailyKite["Zerodha Kite Historical API (1d, 1y Lookback)"]
+        DailyKite --> EMA50["50-day EMA"]
+        DailyKite --> SMA200["200-day SMA"]
+        DailyKite --> High20["20-day High Breakout Level"]
+        DailyKite --> VolSMA["50-day Volume SMA & RVol"]
+        DailyKite --> ADX14["Wilder's ADX(14)"]
+        DailyKite --> RS["60-day Relative Strength vs NIFTY 50"]
+    end
+
+    subgraph SwingSetupGate ["2. Quantitative Stage 2 Setup Gates"]
+        EMA50 & SMA200 --> Stage2{"Price > 50 EMA > 200 SMA?"}
+        Stage2 -->|No| RejectS2["Skip: Not in Stage 2 Uptrend"]
+        Stage2 -->|Yes| Breakout{"Price >= 0.99 * 20d High?"}
+        Breakout -->|No| RejectBO["Skip: No 20d Breakout Proximity"]
+        Breakout -->|Yes| ADXGate{"Daily ADX(14) >= 20.0?"}
+        ADXGate -->|No| RejectADX["Skip: Weak Daily Trend"]
+        ADXGate -->|Yes| RVolGate{"Daily Volume >= 1.3x 50-SMA Vol?"}
+        RVolGate -->|No| RejectVol["Skip: Insufficient Institutional Volume"]
+        RVolGate -->|Yes| RegCheck{"Critical NSE Regulatory Filing?"}
+        RegCheck -->|Yes: SEBI/CFO/NCLT| VetoReg["🚫 REGULATORY VETO: Exclude Stock"]
+        RegCheck -->|No: Clean| Qualify["Qualified Candidate: Conviction Scored (0-100)"]
+    end
+
+    subgraph SwingExecution ["3. CNC Delivery Execution Router"]
+        Qualify --> Rank["Sort Candidates by Conviction Descending"]
+        Rank --> BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
+        BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
+        ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json"]
+        ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET'"]
+        BudgetCheck -->|No| SkipCap["Skip: Swing Capital Exhausted"]
+    end
+
+    subgraph SwingLifecycle ["4. Active Position Monitoring & Exits"]
+        SimCNC & LiveCNC --> ActiveHolding["Active Swing Holding (CNC Delivery)"]
+        ActiveHolding -.->|Daily Check| Exits{"Exit Evaluation"}
+        Exits -->|Daily Close < 50-day EMA| ExitTrail["Dynamic 50-EMA Breakdown -> SELL CNC"]
+        Exits -->|Price <= Entry - 8%| ExitSL["Initial Hard Stop-Loss (-8%) -> SELL CNC"]
+        Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven"]
+        Exits -->|Price >= Entry + 25%| ExitTP["Target 2 Runner Profit (+25%) -> SELL CNC"]
+        Exits -->|Critical Regulatory Red Flag| EmergencyExit["Emergency Regulatory Exit -> SELL CNC"]
+        ExitTrail & ExitSL & ExitTP & EmergencyExit --> Ledger["Record to data/swing_trades_{mode}.json & Release Budget"]
+    end
+```
+

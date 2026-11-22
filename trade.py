@@ -12,6 +12,10 @@ Usage:
   python trade.py disclosures   Scan live NSE regulatory filings & flag governance issues
   python trade.py alert         Check Telegram bot connection & send test alert
   python trade.py backtest      Run backtest on a stock (e.g. python trade.py backtest M&M)
+  python trade.py swing scan    Scan watchlist for Stage 2 Swing Momentum breakout setups
+  python trade.py swing run     Run swing cycle (manage exits + execute new CNC entries)
+  python trade.py swing portfolio View swing positions, trailing stops & unrealized PnL
+  python trade.py swing history View closed swing trade history & performance
 """
 
 import sys
@@ -32,7 +36,7 @@ def show_help():
 =============================================================================
 All settings are configured in: config.toml
 
-Available Commands:
+Available Commands (Intraday MIS Engine):
   python trade.py scan         Scan all watchlist stocks (Ensemble Strategy + News)
   python trade.py live         Start automated continuous trading loop
   python trade.py test         Instant test trade cycle (works anytime/weekends)
@@ -42,6 +46,12 @@ Available Commands:
   python trade.py disclosures  Scan live NSE regulatory filings & flag governance issues
   python trade.py alert        Check Telegram connection & send a test alert
   python trade.py backtest     Run backtest on a stock (e.g. python trade.py backtest M&M)
+
+Available Commands (Swing / Long-Term Momentum CNC Engine):
+  python trade.py swing scan       Scan watchlist for Stage 2 Swing Momentum setups
+  python trade.py swing run        Execute swing cycle (manage exits + new CNC entries)
+  python trade.py swing portfolio  View active swing positions, trailing stops & PnL
+  python trade.py swing history    View closed swing trade history & performance
 =============================================================================
 """)
 
@@ -284,6 +294,113 @@ def cmd_backtest(symbol: str = "M&M"):
     run_backtest_cli(symbol=symbol, period="2y", interval="1d")
 
 
+def cmd_swing(subcommand: str = "run", arg: str | None = None):
+    """
+    Swing / Long-Term Momentum Command Handler.
+    Operates with dedicated capital and CNC delivery orders.
+    """
+    from src.longterm.portfolio_manager import SwingPortfolioManager
+    from src.longterm.swing_engine import SwingTradingEngine
+
+    sub = subcommand.lower().strip()
+
+    if sub in ("scan", "screener"):
+        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        engine.scan_watchlist()
+
+    elif sub in ("run", "cycle", "exec"):
+        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        engine.run_cycle()
+
+    elif sub in ("portfolio", "holdings", "status"):
+        mgr = SwingPortfolioManager(mode=config.LONGTERM_MODE)
+        portfolio = mgr.load_portfolio()
+        print(f"\n{'=' * 85}")
+        print(f"💼 [SWING PORTFOLIO] Open Long-Term Holdings ({mgr.mode} Mode — CNC Delivery)")
+        print(f"{'=' * 85}")
+        print(
+            f"Dedicated Swing Capital Budget : ₹{mgr.capital_budget:,.2f}\n"
+            f"Capital Currently Deployed     : ₹{mgr.get_deployed_capital():,.2f}\n"
+            f"Available Swing Budget         : ₹{mgr.get_available_budget():,.2f}\n"
+            f"Open Positions                 : {len(portfolio)} / {mgr.max_positions}"
+        )
+        print("-" * 85)
+
+        if not portfolio:
+            print("No active swing positions currently held.")
+            print(
+                "Run 'python trade.py swing scan' or 'python trade.py swing run' to screen and enter."
+            )
+            print(f"{'=' * 85}\n")
+            return
+
+        engine = SwingTradingEngine(mode=config.LONGTERM_MODE)
+        prices = {}
+        for sym in portfolio:
+            df = engine.fetch_daily_candles(sym)
+            if df is not None and not df.empty:
+                prices[sym] = float(df["Close"].iloc[-1])
+
+        summary = mgr.get_portfolio_summary(current_prices=prices)
+
+        header = f"{'Symbol':<12} | {'Qty':<5} | {'Buy Price':<11} | {'CMP':<11} | {'50-EMA Trail':<12} | {'Unrealized PnL':<16} | {'Target 1'}"
+        print(header)
+        print("-" * 85)
+        for p in summary["positions"]:
+            pnl_val = p["unrealized_pnl"]
+            pnl_pct = p["unrealized_pnl_pct"]
+            pnl_sign = "+" if pnl_val >= 0 else ""
+            pnl_str = f"{pnl_sign}₹{pnl_val:,.2f} ({pnl_sign}{pnl_pct:.1f}%)"
+            print(
+                f"{p['symbol']:<12} | {p['quantity']:<5} | ₹{p['entry_price']:<9,.2f} | ₹{p['current_price']:<9,.2f} | ₹{p['trail_ema']:<10,.2f} | {pnl_str:<16} | ₹{p['target_1']:,.2f}"
+            )
+        print("-" * 85)
+        total_pnl = summary["total_unrealized_pnl"]
+        sign = "+" if total_pnl >= 0 else ""
+        print(
+            f"Total Market Value: ₹{summary['total_market_value']:,.2f} | Net Unrealized PnL: {sign}₹{total_pnl:,.2f}"
+        )
+        print(f"{'=' * 85}\n")
+
+    elif sub in ("history", "trades", "ledger"):
+        mgr = SwingPortfolioManager(mode=config.LONGTERM_MODE)
+        history = mgr.load_trade_history()
+        print(f"\n{'=' * 90}")
+        print(f"📜 [SWING TRADE HISTORY] Closed Trades Ledger ({mgr.mode} Mode — CNC Delivery)")
+        print(f"{'=' * 90}")
+        if not history:
+            print("No closed swing trades recorded yet.")
+            print(f"{'=' * 90}\n")
+            return
+
+        header = f"{'Date':<11} | {'Symbol':<10} | {'Qty':<4} | {'Buy':<9} | {'Sell':<9} | {'Days':<4} | {'Net PnL':<16} | {'Exit Reason'}"
+        print(header)
+        print("-" * 90)
+        total_net = 0.0
+        for t in history:
+            net = t["net_pnl"]
+            total_net += net
+            sign = "+" if net >= 0 else ""
+            pnl_str = f"{sign}₹{net:,.2f} ({sign}{t['roi_pct']:.1f}%)"
+            reason = (t.get("exit_reason") or "")[:24]
+            print(
+                f"{t['exit_date']:<11} | {t['symbol']:<10} | {t['quantity']:<4} | ₹{t['entry_price']:<7,.1f} | ₹{t['exit_price']:<7,.1f} | {t['holding_days']:<4} | {pnl_str:<16} | {reason}"
+            )
+        print("-" * 90)
+        total_sign = "+" if total_net >= 0 else ""
+        print(
+            f"Total Closed Trades: {len(history)} | Realized Net Swing PnL: {total_sign}₹{total_net:,.2f}"
+        )
+        print(f"{'=' * 90}\n")
+    else:
+        print(f"\nUnknown swing command: '{sub}'")
+        print("Available swing subcommands:")
+        print("  python trade.py swing scan       - Scan watchlist for Stage 2 breakouts")
+        print("  python trade.py swing run        - Run swing cycle (manage exits + new buys)")
+        print("  python trade.py swing portfolio  - View open swing holdings & trailing stops")
+        print("  python trade.py swing history    - View closed swing trades history")
+
+
 def main():
     if len(sys.argv) < 2:
         # Default action when run without arguments is scan
@@ -312,6 +429,10 @@ def main():
     elif command in ("backtest", "bt"):
         symbol = sys.argv[2] if len(sys.argv) > 2 else "M&M"
         cmd_backtest(symbol)
+    elif command in ("swing", "longterm", "cnc"):
+        subcommand = sys.argv[2] if len(sys.argv) > 2 else "run"
+        arg = sys.argv[3] if len(sys.argv) > 3 else None
+        cmd_swing(subcommand=subcommand, arg=arg)
     elif command in ("help", "-h", "--help"):
         show_help()
     else:
