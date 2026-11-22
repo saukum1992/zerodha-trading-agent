@@ -124,6 +124,15 @@ def get_instrument_token_map() -> dict[str, int]:
         return _token_map_memory
     except Exception as e:
         print(f"[Warning] Could not fetch Zerodha instruments list: {e}")
+        if INSTRUMENTS_CACHE_FILE.exists():
+            try:
+                with open(INSTRUMENTS_CACHE_FILE) as f:
+                    cached_data = json.load(f)
+                    if isinstance(cached_data, dict):
+                        _token_map_memory = cached_data
+                        return _token_map_memory
+            except Exception:
+                pass
         return {}
 
 
@@ -165,44 +174,71 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     to_dt = datetime.now()
     from_dt = to_dt - timedelta(days=period_days)
 
-    # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
-    _throttle_kite_request()
+    safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
+    cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
 
-    kite = _get_kite()
-    # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
-    raw_data = kite.historical_data(
-        instrument_token=token,
-        from_date=from_dt.strftime("%Y-%m-%d"),
-        to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
-        interval=kite_interval,
-    )
+    try:
+        # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
+        _throttle_kite_request()
 
-    if not raw_data:
-        raise ValueError(f"Zerodha returned empty candle array for {symbol} (token {token})")
+        kite = _get_kite()
+        # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
+        raw_data = kite.historical_data(
+            instrument_token=token,
+            from_date=from_dt.strftime("%Y-%m-%d"),
+            to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            interval=kite_interval,
+        )
 
-    df = pd.DataFrame(raw_data)
-    df.rename(
-        columns={
-            "date": "Datetime",
-            "open": "Open",
-            "high": "High",
-            "low": "Low",
-            "close": "Close",
-            "volume": "Volume",
-        },
-        inplace=True,
-    )
-    df.set_index("Datetime", inplace=True)
-    dt_index = pd.to_datetime(df.index)
-    if dt_index.tz is None:
-        df.index = dt_index.tz_localize("Asia/Kolkata")
-    else:
-        df.index = dt_index.tz_convert("Asia/Kolkata")
-    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
-    df.dropna(inplace=True)
+        if not raw_data:
+            raise ValueError(f"Zerodha returned empty candle array for {symbol} (token {token})")
 
-    if df.empty or len(df) < 5:
-        raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
+        df = pd.DataFrame(raw_data)
+        df.rename(
+            columns={
+                "date": "Datetime",
+                "open": "Open",
+                "high": "High",
+                "low": "Low",
+                "close": "Close",
+                "volume": "Volume",
+            },
+            inplace=True,
+        )
+        df.set_index("Datetime", inplace=True)
+        dt_index = pd.to_datetime(df.index)
+        if dt_index.tz is None:
+            df.index = dt_index.tz_localize("Asia/Kolkata")
+        else:
+            df.index = dt_index.tz_convert("Asia/Kolkata")
+        df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+        df.dropna(inplace=True)
+
+        if df.empty or len(df) < 5:
+            raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
+
+        df.to_csv(cache_file)
+    except Exception as fetch_err:
+        fallback_file = cache_file if cache_file.exists() else None
+        if not fallback_file:
+            candidates = list(CACHE_DIR.glob(f"{safe_symbol}_*_{interval}.csv"))
+            if candidates:
+                fallback_file = candidates[0]
+        if fallback_file and fallback_file.exists():
+            print(
+                f"[DataLoader] Using cached historical candles for {symbol} ({fallback_file.name})"
+            )
+            df = pd.read_csv(fallback_file, index_col=0)
+            dt_index = pd.to_datetime(df.index)
+            if dt_index.tz is None:
+                df.index = dt_index.tz_localize("Asia/Kolkata")
+            else:
+                df.index = dt_index.tz_convert("Asia/Kolkata")
+            df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+            if df.empty or len(df) < 5:
+                raise fetch_err
+        else:
+            raise fetch_err
 
     # Data Integrity Checks:
     # 1. Zero-volume check on latest completed bar (Equities only; indices report 0 volume)

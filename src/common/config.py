@@ -235,7 +235,7 @@ USE_VIX_GOVERNOR = bool(institutional_cfg.get("use_vix_governor", True))
 VIX_SYMBOL = str(institutional_cfg.get("vix_symbol", "INDIA VIX"))
 VIX_THRESHOLD = float(institutional_cfg.get("vix_threshold", 22.0))
 VIX_BUDGET_REDUCTION_PCT = float(institutional_cfg.get("vix_budget_reduction_pct", 0.50))
-USE_FII_DII_FLOW = bool(institutional_cfg.get("use_fii_dii_flow", False))
+USE_FII_DII_FLOW = bool(institutional_cfg.get("use_fii_dii_flow", True))
 
 # Alerts
 TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))

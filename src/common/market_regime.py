@@ -218,6 +218,23 @@ class MarketRegimeDetector:
                 "reason": f"🛑 {event_info['reason']}",
             }
 
+        # Authoritative FII/DII Institutional Flow Gatekeeper
+        flows = get_fii_dii_flows()
+        if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and mode.upper() == "LIVE":
+            return {
+                "regime": "FAILED FLOW REGIME (FAIL-CLOSED)",
+                "price": 0.0,
+                "change_pct": 0.0,
+                "gap_pct": 0.0,
+                "allow_longs": False,
+                "vix": vix_val,
+                "vix_high": vix_high,
+                "vix_unknown": vix_unknown,
+                "fii_dii_flows": flows,
+                "event_multiplier": 0.0,
+                "reason": "🛑 Authoritative FII/DII flow feed unavailable in LIVE mode. Failing closed to protect capital.",
+            }
+
         try:
             df = get_historical_candles(self.benchmark_symbol, period="5d", interval="15m")
             if df.empty or len(df) < 25:
@@ -280,22 +297,6 @@ class MarketRegimeDetector:
 
             if event_info["is_elevated_vol"]:
                 reason += f" | ⚡ {event_info['reason']}"
-
-            flows = get_fii_dii_flows()
-            if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and mode.upper() == "LIVE":
-                return {
-                    "regime": "FAILED FLOW REGIME (FAIL-CLOSED)",
-                    "price": round(latest_close, 2),
-                    "change_pct": change_pct,
-                    "gap_pct": gap_pct,
-                    "allow_longs": False,
-                    "vix": vix_val,
-                    "vix_high": vix_high,
-                    "vix_unknown": vix_unknown,
-                    "fii_dii_flows": flows,
-                    "event_multiplier": 0.0,
-                    "reason": "🛑 Authoritative FII/DII flow feed unavailable in LIVE mode. Failing closed to protect capital.",
-                }
 
             if flows.get("bias") == "BEARISH":
                 reason += f" | ⚠️ Institutional Selling Headwind (Net FII/DII: INR {flows.get('net_institutional_cr', 0):+,.0f} Cr)"

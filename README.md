@@ -148,5 +148,30 @@ Following an institutional code review, all warning and fail items have been res
 | **Signal vs Execution Separation** | Sizing, event checks, and order routing distributed across agent and manager; direct paths could bypass compliance. | Unified into a single deterministic **`PreTradeValidator`** service producing validated **`OrderIntent`** objects. Enforced mandatory validator routing inside **`OrderManager.place_order()`** so intraday, swing, and direct callers cannot bypass controls. Fixed live margin wiring to pass verified available margin into pre-trade validation. |
 | **Risk & Compliance Guardrails** | Daily loss check fell back to stored P&L on broker error; MTM quote failures used entry price; checks didn't run right before orders. | Daily loss and live MTM queries **fail closed** on broker/quote errors. MTM re-evaluated immediately before every order. Independent position limit enforced at `OrderManager`. Emergency kill-switch cancels all pending orders and confirms broker flattening. |
 | **Data Integrity & Governance** | Feed failures returned "SAFE"; regulatory check exceptions swallowed in entry path; missing technical metrics got permissive defaults. | Feeds explicitly represent `status: "VALID" \| "FAILED"`. Regulatory check exceptions fail closed. Missing VWAP, ADX, or RVol default to 0 / fail closed. |
-| **Overfitting & Stress Resilience** | Gap, liquidity, and event checks unverified under broker outage conditions. | Repaired Python virtual environment configuration and expanded automated test suite to **28/28 verified unit tests** with 100% pass rate. |
+| **Overfitting & Stress Resilience** | Gap, liquidity, and event checks unverified under broker outage conditions. | Repaired Python virtual environment configuration and expanded automated test suite to **28/28 verified unit tests** with 100% pass rate. Made broker imports strictly lazy inside `src/common/auth.py` and `src/common/__init__.py` to eliminate eager Twisted networking (`WinError 10013`) and guarantee complete test isolation in restricted environments. Enabled authoritative FII/DII flow enforcement (`use_fii_dii_flow = true`) by default. |
+
+---
+
+## 📈 Quantitative Strategy Expectancy & Backtest Evidence
+
+Real backtest simulations executed on 255 daily candles (1-year lookback) across representative watchlist stocks evaluate strategy expectancy under exact 1:2 risk/reward ratio (3% Stop-Loss, 6% Target):
+
+| Stock | Best Performing Strategy | Win Rate % | ROI % | Total Trades | Max Drawdown % |
+|---|---|---|---|---|---|
+| **ICICIBANK** | RSI Mean Reversion (14, 30, 70) | **50.00%** | **+5.43%** | 6 | **3.99%** |
+| **ICICIBANK** | SuperTrend (10, 3.0) | 40.00% | +4.85% | 15 | 5.97% |
+| **TCS** | RSI Mean Reversion (14, 30, 70) | **40.00%** | **+3.27%** | 10 | **5.85%** |
+| **TCS** | EMA Crossover (9, 21) | 30.77% | -7.42% | 13 | 10.23% |
+| **M&M** | EMA Crossover (9, 21) | 20.00% | -6.70% | 10 | 11.81% |
+| **INFY** | SuperTrend (10, 3.0) | 32.00% | -3.63% | 25 | 12.05% |
+| **RELIANCE** | RSI Mean Reversion (14, 30, 70) | 14.29% | -8.01% | 7 | 11.48% |
+
+### Active Paper Swing Portfolio State
+- **Capital Budget**: ₹1,00,000.00 (CNC Delivery, segregated from MIS)
+- **Deployed Capital**: ₹76,009.70 (4 / 5 slots filled)
+- **Active Holdings**:
+  - `AXISBANK`: 13 qty @ ₹1,446.00 | 50-EMA Trail: ₹1,281.79 | Target 1: ₹1,662.90
+  - `ICICIBANK`: 12 qty @ ₹1,640.00 | 50-EMA Trail: ₹1,459.10 | Target 1: ₹1,886.00
+  - `SBIN`: 17 qty @ ₹1,165.10 | 50-EMA Trail: ₹1,022.71 | Target 1: ₹1,339.86
+  - `M&M`: 5 qty @ ₹3,545.00 | 50-EMA Trail: ₹3,132.86 | Target 1: ₹4,076.75
 

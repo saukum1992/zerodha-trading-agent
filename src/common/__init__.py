@@ -14,7 +14,6 @@ Foundation modules imported by both Intraday (MIS) and Swing (CNC) engines:
 
 from src.common import config
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
-from src.common.auth import get_kite_client
 from src.common.data_loader import (
     SYMBOL_ALIASES,
     get_historical_candles,
@@ -53,3 +52,12 @@ __all__ = [
     "fetch_market_news",
     "check_symbol_regulatory_flags",
 ]
+
+
+def __getattr__(name: str):
+    if name == "get_kite_client":
+        from src.common.auth import get_kite_client
+
+        return get_kite_client
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+

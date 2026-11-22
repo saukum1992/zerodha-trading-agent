@@ -2,16 +2,19 @@ import os
 import re
 import webbrowser
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kiteconnect import KiteConnect
+else:
+    KiteConnect = Any
 
 import pytz
-from kiteconnect import KiteConnect
-from kiteconnect.exceptions import TokenException
 
 from src.common import config
 
 IST = pytz.timezone("Asia/Kolkata")
-_cached_kite_client: KiteConnect | None = None
+_cached_kite_client: Any = None
 
 
 def is_token_valid(token_file_path):
@@ -69,6 +72,9 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
 
     if not config.API_KEY or not config.API_SECRET:
         raise ValueError("API_KEY and API_SECRET are missing! Please fill them inside .env file.")
+
+    from kiteconnect import KiteConnect
+    from kiteconnect.exceptions import TokenException
 
     kite = KiteConnect(api_key=config.API_KEY)
 

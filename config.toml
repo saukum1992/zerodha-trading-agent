@@ -143,6 +143,11 @@ vix_symbol = "INDIA VIX"
 vix_threshold = 22.0
 vix_budget_reduction_pct = 0.50
 
+# Authoritative FII/DII Institutional Flow Gatekeeper:
+# When enabled, queries official NSE institutional flow data.
+# In LIVE mode, if FII/DII flow fails to fetch or validate, fails closed and blocks new entries.
+use_fii_dii_flow = true
+
 [alerts]
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
 telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env

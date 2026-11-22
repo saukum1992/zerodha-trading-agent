@@ -196,10 +196,14 @@ class TestSwingTradingEngine(unittest.TestCase):
         )
 
         with patch.object(self.engine, "fetch_daily_candles", return_value=df_loss):
-            exits = self.engine.manage_open_positions()
-            self.assertEqual(len(exits), 1)
-            self.assertEqual(exits[0]["symbol"], "INFY")
-            self.assertIn("Initial Stop-Loss", exits[0]["exit_reason"])
+            with patch(
+                "src.swing.swing_engine.check_symbol_regulatory_flags",
+                return_value={"is_safe": True, "has_critical_issue": False},
+            ):
+                exits = self.engine.manage_open_positions()
+                self.assertEqual(len(exits), 1)
+                self.assertEqual(exits[0]["symbol"], "INFY")
+                self.assertIn("Initial Stop-Loss", exits[0]["exit_reason"])
 
 
 if __name__ == "__main__":
