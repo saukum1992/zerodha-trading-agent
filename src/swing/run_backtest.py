@@ -23,11 +23,16 @@ def run_swing_backtest_cli(
     symbol: str = "AXISBANK",
     period: str = "1y",
     interval: str = "1d",
-    initial_capital: float = 100_000.0,
+    initial_capital: float | None = None,
 ) -> dict[str, Any] | None:
     """
     Runs single-asset deterministic Stage 2 Swing Momentum backtest on daily candles.
     """
+    init_cap = (
+        float(initial_capital)
+        if initial_capital is not None
+        else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
+    )
     clean_sym = symbol.upper().strip()
     print("\n" + "=" * 90)
     print(
@@ -60,7 +65,7 @@ def run_swing_backtest_cli(
 
     # 2. Run Backtest
     tester = SwingBacktester(
-        initial_capital=initial_capital,
+        initial_capital=init_cap,
         trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
         stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
         target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
@@ -126,11 +131,11 @@ def run_swing_portfolio_backtest_cli(
     period: str = "1y",
     interval: str = "1d",
     train_ratio: float = 0.60,
-    initial_capital: float = 100_000.0,
+    initial_capital: float | None = None,
 ) -> dict[str, Any]:
     """
     Runs the full-portfolio shared-capital chronological walk-forward backtest across stocks.md:
-      - Unified capital budget (₹1,00,000) shared across 33 stocks
+      - Unified capital budget shared across 33 stocks
       - Identical live pre-trade gate parity (Macro regime, Sector caps, Conglomerate caps, Portfolio risk cap)
       - Out-of-sample evaluation: Freezes parameters on Train (60%), strictly reports on Test (40%)
       - Exports structured reports to data/backtest/swing/
@@ -138,15 +143,21 @@ def run_swing_portfolio_backtest_cli(
     if stocks is None:
         stocks = config.load_watchlist_from_file()
 
+    init_cap = (
+        float(initial_capital)
+        if initial_capital is not None
+        else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
+    )
+
     print("\n" + "=" * 115)
     print(
         f"📊 SHARED-CAPITAL SWING PORTFOLIO WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Period: {period} | Interval: {interval})"
     )
     print(
-        f"   Dedicated Swing Budget: ₹{initial_capital:,.0f} | CNC Delivery (₹0 Brokerage) | Split: {int(train_ratio * 100)}% Train / {int((1 - train_ratio) * 100)}% Out-of-Sample Test"
+        f"   Dedicated Swing Budget: ₹{init_cap:,.0f} | CNC Delivery (₹0 Brokerage) | Split: {int(train_ratio * 100)}% Train / {int((1 - train_ratio) * 100)}% Out-of-Sample Test"
     )
     print(
-        "   Live Gates Replayed: Macro Regime (NIFTY > 200 SMA), Sector Caps (Max 2), Conglomerate Caps (Max 1), 3% Portfolio Risk Cap"
+        f"   Live Gates Replayed: Macro Regime (NIFTY > 200 SMA), Sector Caps (Max {config.SWING_MAX_SECTOR_POSITIONS}), Conglomerate Caps (Max {config.SWING_MAX_CONGLOMERATE_POSITIONS}), {config.SWING_MAX_PORTFOLIO_RISK_PCT * 100:.1f}% Portfolio Risk Cap"
     )
     print(
         "   Tax Arbitrage Modeled: Flat 20.0% STCG under Section 111A vs 31.2% Speculative Business Income"
@@ -193,13 +204,13 @@ def run_swing_portfolio_backtest_cli(
 
     # 4. Run Shared-Capital Simulation on Out-of-Sample Test Data
     tester = SwingPortfolioBacktester(
-        initial_capital=initial_capital,
+        initial_capital=init_cap,
         max_open_positions=int(config.SWING_MAX_POSITIONS),
         max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
         max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
         max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
-        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.03)),
-        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
+        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 1000.0)),
         trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
         stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
         target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
