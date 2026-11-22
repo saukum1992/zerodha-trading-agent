@@ -10,7 +10,7 @@ from typing import Any
 import pytz
 
 from src.common import config
-from src.common.auth import get_kite_client
+from src.common.auth import get_kite_client, is_token_valid
 from src.common.pre_trade import OrderIntent, PreTradeValidator
 
 
@@ -72,6 +72,11 @@ class OrderManager:
             self.kite = kite_client
         elif self.mode == "LIVE":
             self.kite = get_kite_client()
+        elif is_token_valid(config.TOKEN_FILE_PATH):
+            try:
+                self.kite = get_kite_client()
+            except Exception:
+                self.kite = None
         else:
             self.kite = None
         if risk_manager is not None:
