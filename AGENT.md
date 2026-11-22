@@ -141,6 +141,15 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
    * Trailing Stop-Loss: Activates once position reaches $+1.5\%$ profit, locking in gains.
 8. **Exact Indian Frictions Accounting**:
    * All PnL calculations deduct exact Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees.
+9. **Idempotent Order Management & Broker Reconciliation**:
+   * **Deterministic Client Tags**: Every order tag is constructed as `"AGY" + sha1(f"{IST date}|{symbol}|{side}|{product}|{idempotency_key}").hexdigest()[:14].upper()`, adhering strictly to Zerodha's max 20-character alphanumeric limit.
+   * **Pre-Dispatch Duplicate Prevention**: `OrderManager.place_order()` checks `self.kite.orders()` before dispatch; if an existing order shares the deterministic tag, it is adopted immediately without duplicate order placement.
+   * **Explicit Exception Triaging & Recovery**: Definite broker rejections (`InputException`, `OrderException`, `PermissionException`) return `rejected`. Network disruptions/timeouts wait ~1.0s and re-poll `self.kite.orders()` by tag to recover fills that reached exchange. If unverified, the order status returns `unknown`, locking the symbol via `pending_reconcile` until `reconcile_with_broker()` confirms actual net exchange position state.
+   * **Side-Aware Partial-Fill Execution**: For unfilled orders after cancellation, BUY partials auto-flatten immediately; SELL partials return `status="partial"` with filled and remaining quantities, retaining the position in state, recording partial PnL and statutory charges, and re-arming the exchange SL order without creating accidental short positions.
+10. **Supervised Autonomous Continuous Loop**:
+    * **Exception Triaging & Counter**: `run_continuous_loop()` wraps each `run_cycle()` invocation in an active supervisor `try/except`. Every failure increments `consecutive_errors` and broadcasts a Telegram notification.
+    * **Automated Kill Escalation**: If 3 consecutive cycle exceptions occur, the supervisor invokes `emergency_kill_and_square_off(reason="Supervisor: 3 consecutive loop exceptions")`, cancelling open orders, flattening positions, and terminating execution.
+    * **Self-Healing Reset**: A clean cycle immediately resets the error counter to zero. `KeyboardInterrupt` remains preserved for graceful human operator shutdowns.
 
 ---
 
@@ -180,14 +189,23 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   2. The 15:15 IST intraday emergency square-off routine strictly filters for `product == "MIS"` on the exchange; it **NEVER touches or modifies CNC positions**.
   3. Deployed swing capital is deducted strictly from `[swing]` `capital_budget` and does not diminish the intraday margin pool.
 
-### 8.2. Quantitative Stage 2 Swing Strategy
+### 8.2. Quantitative Stage 2 Swing Strategy & Risk Guardrails
 * **Timeframe**: Daily candles (`1d`) with 1-year lookback (`1y`).
 * **Stage 2 Filter**: Price $> 50\text{-day EMA} > 200\text{-day SMA}$.
 * **Momentum Breakout**: Daily Close breaking out to fresh 20-day high ($\ge 0.99 \times \text{High}_{20\text{d}}$).
 * **Institutional Volume Surge**: Daily Volume $\ge 1.3\text{x}$ 50-day Volume SMA.
 * **Trend Hurdle**: Wilder's Daily $\text{ADX}(14) \ge 20.0$.
-* **Relative Strength vs NIFTY 50**: Outperforming the broader benchmark over a 60-trading-day window.
+* **Relative Strength vs NIFTY 50**: Outperforming the broader benchmark with strict $\text{RS} > 0.0\%$ floor.
 * **Regulatory Cleanliness**: Zero active Critical Red Flags via direct NSE corporate announcement analysis.
+* **Pre-Trade & Risk Guardrails**:
+  * **Shared Market Hours Gate**: Swing entries and exits call `is_market_open()` and fail closed on weekends / holidays.
+  * **Market Regime Validation**: Long entries permitted only when NIFTY 50 macro regime confirms `allow_longs = True`.
+  * **Unified PreTradeValidator**: PAPER and LIVE entries enforce sector limits (max 2 per sector) based on active swing portfolio.
+  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (3% default).
+  * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
+  * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
+* **Exact Statutory Fee & DP Modeling**: Delivery trades incorporate ₹0 Zerodha brokerage, 0.1% STT buy + sell, 0.00297% NSE exchange turnover fee, SEBI turnover fees ₹10/crore, GST 18% on (Exchange + SEBI charges), 0.015% stamp duty, and ₹13.50 + 18% GST (₹15.93) DP charges debited on sell.
+* **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
 * **Dynamic Multi-Tier Exits**:
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA.
@@ -231,10 +249,10 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 | :--- | :--- | :--- | :--- |
 | **Indian Market Mechanics** | ⚠️ Warn | Static holiday list ending 2027; expiry lacked holiday preponing; small static earnings sample without staleness validation. | Added unified NSE/BSE holidays (2024-2028), dynamic Thursday holiday shifting to Wednesday, fail-closed calendar expiration guard, and **`CorporateActionCalendar`** with dual-endpoint NSE integration (`/api/corporate-board-meetings` and `/api/corporates-corporateActions`) tracking earnings board meetings and ex-dates for dividends, splits, bonuses, and rights. Isolates cache files strictly by mode (`corporate_actions_calendar_live.json`), **strictly rejects `BASELINE_FIXTURE_OFFLINE` whenever `TRADING_MODE == "LIVE"`**, and fails closed on exchange feed disruption. |
 | **Macro & Flow Awareness** | ⚠️ Warn | Unknown VIX cut budget by 50% instead of blocking; unmapped symbols fell into shared "General" bucket; synthetic FII/DII fallback data. | Enforced strict fail-closed policy (`allow_longs = False`) on missing VIX in `LIVE`; strict sector mapping rejecting unmapped symbols; eliminated all hardcoded fallback values and query official NSE participant API (`https://www.nseindia.com/api/fiidiiTradeReact`), failing closed on feed errors. |
-| **Signal vs. Execution Separation** | ⚠️ Warn | Sizing and checks distributed; direct broker paths could bypass validator; live entry blocked by available_margin wiring bug. | Implemented `PreTradeValidator` and `OrderIntent`. Enforced mandatory pre-trade validation inside `OrderManager.place_order()` so no caller can bypass controls. Fixed live margin wiring to pass verified available margin into pre-trade validation. |
-| **Risk & Compliance Guardrails** | ❌ Fail | Loss checks fell back to stored PnL; MTM quote failures used entry price; order manager lacked position cap; kill path didn't cancel all pending orders. | Fail-closed MTM and broker position query; atomic pre-order MTM check; independent 3-position gateway cap; persistent order count/cooldowns; broker-confirmed cancel + square-off. |
+| **Signal vs. Execution Separation** | ⚠️ Warn | Sizing and checks distributed; direct broker paths could bypass validator; live entry blocked by available_margin wiring bug. | Implemented `PreTradeValidator` and `OrderIntent`. Enforced mandatory pre-trade validation inside `OrderManager.place_order()` so no caller can bypass controls. Added deterministic sha1 client order tags (`AGY<hash>`), pre-dispatch idempotency check in `kite.orders()`, timeout recovery polling, and `pending_reconcile` locks to prevent duplicate order placement on network disruptions. Fixed live margin wiring to pass verified available margin into pre-trade validation. |
+| **Risk & Compliance Guardrails** | ❌ Fail | Loss checks fell back to stored PnL; MTM quote failures used entry price; order manager lacked position cap; kill path didn't cancel all pending orders. | Fail-conservative MTM (marking unquoted positions at `stop_loss` rather than `entry_price`); fail-closed MTM and broker position query; atomic pre-order MTM check; independent 3-position gateway cap; persistent order count/cooldowns; broker-confirmed cancel + square-off; thread-safe throttled batched quotes (`OrderManager.get_quotes`) with >= 1.05s spacing. |
 | **Hallucination & Data Integrity** | ❌ Fail | News/disclosure failures became empty/SAFE; exceptions swallowed in entry path; missing technical metrics had permissive defaults. | Feeds return explicit `VALID` / `FAILED` / `UNKNOWN` states; regulatory check fails closed; missing metrics default strictly to 0 points / hard veto. Leaked socket `ResourceWarning` messages eliminated via strict `finally: session.close()` handling across all network modules. |
-| **Overfitting & Stress Modes** | ⚠️ Warn | Stress checks unverified in automated tests due to Python venv path. | Repaired virtual environment configuration and verified full test suite with **34/34 tests passing (100% pass rate)**. Made broker SDK imports strictly lazy in `src.common.auth` and `src.common.__init__` to decouple Twisted socket dependencies (`WinError 10013`), guaranteeing complete test isolation in sandboxed environments. Defaulted `use_fii_dii_flow = true` so authoritative flow failure blocks live entries out of the box. Implemented true 15m walk-forward fees-and-slippage backtester and enforced statistical sample size gate ($\ge 30$ paper trades) before live trading authorization. |
+| **Overfitting & Stress Modes** | ⚠️ Warn | Stress checks unverified in automated tests due to Python venv path. | Repaired virtual environment configuration and expanded test suite. Enforced realistic paper execution slippage (0.05% = 0.0005) snapped to tick in paper executions and included 2-way slippage in pre-trade friction gate evaluation. Aligned 15-minute intraday backtester with live execution rules: eliminated intra-bar look-ahead bias by entering and strategy-exiting at `open[i]` based on bar `i-1` signal/ATR, calculating trailing stops strictly from bar `i-1` peak, and prioritizing stop-loss checks over targets. Made broker SDK imports strictly lazy in `src.common.auth` and `src.common.__init__` to decouple Twisted socket dependencies (`WinError 10013`), guaranteeing complete test isolation in sandboxed environments. Defaulted `use_fii_dii_flow = true` so authoritative flow failure blocks live entries out of the box. Enforced statistical sample size gate ($\ge 30$ paper trades) before live trading authorization. |
 
 ---
 

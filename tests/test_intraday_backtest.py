@@ -1,5 +1,7 @@
 import unittest
-from datetime import datetime, time as dtime
+from datetime import datetime
+from datetime import time as dtime
+
 import pandas as pd
 import pytz
 
@@ -23,13 +25,32 @@ class TestIntradayBacktester(unittest.TestCase):
         ist = pytz.timezone("Asia/Kolkata")
         date_str = "2026-11-20"
         times = [
-            dtime(9, 15), dtime(9, 30), dtime(9, 45), dtime(10, 0),
-            dtime(10, 15), dtime(10, 30), dtime(10, 45), dtime(11, 0),
-            dtime(11, 15), dtime(11, 30), dtime(11, 45), dtime(12, 0),
-            dtime(12, 15), dtime(12, 30), dtime(12, 45), dtime(13, 0),
-            dtime(13, 15), dtime(13, 30), dtime(13, 45), dtime(14, 0),
-            dtime(14, 15), dtime(14, 30), dtime(14, 45), dtime(15, 0),
-            dtime(15, 15), dtime(15, 30)
+            dtime(9, 15),
+            dtime(9, 30),
+            dtime(9, 45),
+            dtime(10, 0),
+            dtime(10, 15),
+            dtime(10, 30),
+            dtime(10, 45),
+            dtime(11, 0),
+            dtime(11, 15),
+            dtime(11, 30),
+            dtime(11, 45),
+            dtime(12, 0),
+            dtime(12, 15),
+            dtime(12, 30),
+            dtime(12, 45),
+            dtime(13, 0),
+            dtime(13, 15),
+            dtime(13, 30),
+            dtime(13, 45),
+            dtime(14, 0),
+            dtime(14, 15),
+            dtime(14, 30),
+            dtime(14, 45),
+            dtime(15, 0),
+            dtime(15, 15),
+            dtime(15, 30),
         ]
         timestamps = [
             ist.localize(datetime.combine(datetime.strptime(date_str, "%Y-%m-%d").date(), t))

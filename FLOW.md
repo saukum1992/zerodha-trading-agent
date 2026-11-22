@@ -36,7 +36,7 @@ flowchart TD
     end
 
     subgraph Consensus ["3. Multi-Strategy Consensus Engine"]
-        KiteHist --> ClosedCheck["Closed-Candle Integrity (iloc[-2])"]
+        KiteHist --> ClosedCheck["Closed-Candle Integrity (iloc[-2] & Backtest Open Execution)"]
         ClosedCheck --> ST["SuperTrend (10, 3.0)"]
         ClosedCheck --> EMA["EMA Cross (9 / 21)"]
         ClosedCheck --> RSI["RSI Mean Rev (14, 30/70)"]
@@ -91,7 +91,7 @@ flowchart TD
 
     subgraph Execution ["7. Order Execution Router"]
         Approved --> Mode{"Mode: PAPER or LIVE?"}
-        Mode -->|PAPER| Sim["Simulate Fill with Exact NSE Taxes (paper_trades.json)"]
+        Mode -->|PAPER| Sim["Simulate Fill with Tick-Snapped Slippage & Exact Taxes (paper_trades.json)"]
         Mode -->|LIVE| Kite["kite.place_order (NSE Regular MIS)"]
         Kite --> SL["Register Exchange Stop-Loss Limit (ORDER_TYPE_SL)"]
     end
@@ -122,8 +122,14 @@ sequenceDiagram
     participant RMS as Risk Manager
     participant Kite as Zerodha Kite API
     participant Telegram as Telegram Bot
+    participant Supervisor as Loop Supervisor
+    participant QuoteEngine as Throttled Quote Provider
 
     User->>Agent: python trade.py live
+    Agent->>QuoteEngine: get_quotes([symbols]) (Thread-safe, >= 1.05s spacing)
+    QuoteEngine->>Kite: Batched quote(batch)
+    Kite-->>QuoteEngine: Quotes dict
+    QuoteEngine-->>Agent: Snapped quotes & depth (Fail-conservative SL fallback on quote failure)
     Agent->>KiteData: Fetch 15m Candles for Watchlist (33 Stocks)
     KiteData-->>Agent: DataFrame (Closed Candles on iloc[-2])
     Agent->>Strategy: Evaluate Consensus, ADX(14) & RVol(20)
@@ -133,8 +139,13 @@ sequenceDiagram
     Agent->>RMS: Verify Capital (₹51.4k Slot, Max Risk ₹600, Kill-Switch ₹2,000)
     RMS-->>Agent: RMS Checks PASSED
     alt LIVE Mode
-        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGYXXXXX")
-        Kite-->>Agent: Entry Order ID = 10001
+        Agent->>Kite: Check orders() for deterministic tag AGY<hash> (Idempotency)
+        alt Tag Found
+            Kite-->>Agent: Adopt existing order ID without duplicate placement
+        else Tag Not Found
+            Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGY<hash>")
+            Kite-->>Agent: Entry Order ID = 10001
+        end
         Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
         Kite-->>Agent: Exchange SL-Limit Order ID = 10002
     else PAPER Mode
@@ -151,9 +162,23 @@ sequenceDiagram
         alt Target (2.0x ATR or 2.6x ATR) or SL Hit / Watchdog Triggered
             Agent->>Kite: cancel_order(10002) (Cancel open SL order FIRST)
             Agent->>Kite: place_order(SELL, MARKET, MIS)
-            Agent->>Agent: Deduct Brokerage, STT, GST, Stamp Duty, SEBI Fees
-            Agent->>Agent: set_cooldown(symbol, 30 mins)
+            alt Complete Fill
+                Agent->>Agent: Deduct Statutory Fees & Log Full Trade
+                Agent->>Agent: set_cooldown(symbol, 30 mins)
+            else Partial Fill
+                Agent->>Agent: Deduct Fees for Filled Qty & Retain Remainder in State
+                Agent->>Kite: Re-arm SL-Limit order for remaining quantity
+            end
             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
+        end
+        alt Cycle Exception Occurs
+            Supervisor->>Supervisor: consecutive_errors += 1
+            Supervisor->>Telegram: ⚠️ Broadcast Cycle Exception Alert
+            alt 3 Consecutive Errors
+                Supervisor->>Agent: emergency_kill_and_square_off()
+            end
+        else Clean Cycle
+            Supervisor->>Supervisor: consecutive_errors = 0
         end
     end
 ```
@@ -235,14 +260,24 @@ flowchart TD
         ADXGate -->|No| RejectADX["Skip: Weak Daily Trend"]
         ADXGate -->|Yes| RVolGate{"Daily Volume >= 1.3x 50-SMA Vol?"}
         RVolGate -->|No| RejectVol["Skip: Insufficient Institutional Volume"]
-        RVolGate -->|Yes| RegCheck{"Critical NSE Regulatory Filing?"}
+        RVolGate -->|Yes| RSFloor{"Relative Strength Alpha > 0.0%?"}
+        RSFloor -->|No| RejectRS["Skip: Negative Benchmark Alpha"]
+        RSFloor -->|Yes| RegCheck{"Critical NSE Regulatory Filing?"}
         RegCheck -->|Yes: SEBI/CFO/NCLT| VetoReg["🚫 REGULATORY VETO: Exclude Stock"]
         RegCheck -->|No: Clean| Qualify["Qualified Candidate: Conviction Scored (0-100)"]
     end
 
-    subgraph SwingExecution ["3. CNC Delivery Execution Router"]
+    subgraph SwingExecution ["3. CNC Delivery Execution Router & Pre-Trade Gates"]
         Qualify --> Rank["Sort Candidates by Conviction Descending"]
-        Rank --> BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
+        Rank --> MarketOpenGate{"is_market_open() True?"}
+        MarketOpenGate -->|No| BlockClock["🚫 BLOCK: Market Closed / Weekend"]
+        MarketOpenGate -->|Yes| RegimeGate{"Market Regime allow_longs True?"}
+        RegimeGate -->|No| BlockRegime["🚫 BLOCK: Macro Bearish Regime"]
+        RegimeGate -->|Yes| RiskCapGate{"Aggregate Risk <= 3% Budget?"}
+        RiskCapGate -->|No| BlockRisk["🚫 BLOCK: Portfolio Risk Cap Reached"]
+        RiskCapGate -->|Yes| PreTradeGate{"PreTradeValidator (Sector Cap <= 2)?"}
+        PreTradeGate -->|No| BlockPTV["🚫 BLOCK: Sector / RMS Veto"]
+        PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
         ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json"]
         ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET'"]
@@ -257,7 +292,8 @@ flowchart TD
         Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven"]
         Exits -->|Price >= Entry + 25%| ExitTP["Target 2 Runner Profit (+25%) -> SELL CNC"]
         Exits -->|Critical Regulatory Red Flag| EmergencyExit["Emergency Regulatory Exit -> SELL CNC"]
-        ExitTrail & ExitSL & ExitTP & EmergencyExit --> Ledger["Record to data/swing_trades_{mode}.json & Release Budget"]
+        ExitTrail & ExitSL & ExitTP & EmergencyExit --> SettleFees["Deduct Statutory Taxes & DP Fees (₹15.93/sell)"]
+        SettleFees --> Ledger["Record to data/swing_trades_{mode}.json & Release Budget"]
     end
 ```
 

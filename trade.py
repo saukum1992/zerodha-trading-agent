@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
+Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes, timeout recovery, pre-trade risk controls, rate-limited order accounting, and swing portfolio guardrails with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:
   python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
@@ -13,7 +14,7 @@ Usage:
   python trade.py alert         Check Telegram bot connection & send test alert
   python trade.py backtest      Run backtest on a stock (e.g. python trade.py backtest M&M)
   python trade.py swing scan    Scan watchlist for Stage 2 Swing Momentum breakout setups
-  python trade.py swing run     Run swing cycle (manage exits + execute new CNC entries)
+  python trade.py swing run     Run swing cycle (gated by market hours, regime, risk caps & PreTradeValidator)
   python trade.py swing portfolio View swing positions, trailing stops & unrealized PnL
   python trade.py swing history View closed swing trade history & performance
 """
@@ -33,6 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
+   Gateway: Idempotent tags, batched quotes, aligned backtesting, paper slippage, fail-conservative MTM, supervisor, PreTradeValidator, swing guardrails & statutory DP/GST fee modeling
 =============================================================================
 All settings are configured in: config.toml
 
@@ -49,7 +51,7 @@ Available Commands (Intraday MIS Engine):
 
 Available Commands (Swing / Long-Term Momentum CNC Engine):
   python trade.py swing scan       Scan watchlist for Stage 2 Swing Momentum setups
-  python trade.py swing run        Execute swing cycle (manage exits + new CNC entries)
+  python trade.py swing run        Execute swing cycle (gated: market hours, regime, risk caps, PreTradeValidator)
   python trade.py swing portfolio  View active swing positions, trailing stops & PnL
   python trade.py swing history    View closed swing trade history & performance
 =============================================================================
@@ -291,7 +293,9 @@ def cmd_backtest(symbol: str = "ALL", period: str = "60d", interval: str = "15m"
     from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
 
     if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-        print(f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})...")
+        print(
+            f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})..."
+        )
         run_batch_backtest_cli(period=period, interval=interval)
     else:
         print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")

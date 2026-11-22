@@ -191,21 +191,31 @@
                     participant RMS as Risk Manager
                     participant Kite as Zerodha Kite API
                     participant Telegram as Telegram Alert
+                    participant Supervisor as Loop Supervisor
+                    participant QuoteEngine as Throttled Quote Provider
 
                     User->>Agent: python trade.py live
-                    Agent->>Strategy: Generate Multi-Strategy Consensus (33 Stocks)
+                    Agent->>QuoteEngine: get_quotes([symbols]) (>= 1.05s spacing)
+                    QuoteEngine->>Kite: Batched quote(batch)
+                    QuoteEngine-->>Agent: Live quotes & depth (Fail-conservative SL fallback)
+                    Agent->>Strategy: Generate Multi-Strategy Consensus (33 Stocks, Closed-Candle iloc[-2])
                     Strategy-->>Agent: Signal = BUY (2/3 Majority Agreement)
                     Agent->>News: Check Sentiment for Symbol
                     News-->>Agent: Sentiment = BULLISH (Confirmed)
                     Agent->>RMS: Validate (Budget, Risk ₹600, Daily Loss ₹2,000)
                     RMS-->>Agent: RMS Checks PASSED
                     alt LIVE Mode
-                        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGYXXXXX")
-                        Kite-->>Agent: Entry Order ID = 10001
+                        Agent->>Kite: Check orders() for tag AGY<hash> (Idempotency)
+                        alt Tag Found
+                            Kite-->>Agent: Adopt existing order without duplicate
+                        else Tag Not Found
+                            Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGY<hash>")
+                            Kite-->>Agent: Entry Order ID = 10001
+                        end
                         Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
                         Kite-->>Agent: Exchange SL-Limit Order ID = 10002
                     else PAPER Mode
-                        Agent->>Agent: Record in data/active_positions_paper.json
+                        Agent->>Agent: Record in data/active_positions_paper.json (Tick-snapped slippage)
                     end
                     Agent->>Telegram: 🔔 Send "BUY Order Placed" Alert
                     loop Every 60s (With Broker Reconciliation)
@@ -218,9 +228,23 @@
                         alt Target (2.0x ATR or 2.6x ATR) or SL Hit / Watchdog Triggered
                             Agent->>Kite: cancel_order(10002) (Cancel open SL order FIRST)
                             Agent->>Kite: place_order(SELL, MARKET, MIS)
-                            Agent->>Agent: Deduct Brokerage, STT, GST, Stamp Duty, SEBI Fees
-                            Agent->>Agent: set_cooldown(symbol, 30 mins)
+                            alt Complete Fill
+                                Agent->>Agent: Deduct Statutory Fees & Log Full Trade
+                                Agent->>Agent: set_cooldown(symbol, 30 mins)
+                            else Partial Fill
+                                Agent->>Agent: Deduct Fees for Filled Qty & Retain Remainder in State
+                                Agent->>Kite: Re-arm SL-Limit order for remaining quantity
+                            end
                             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
+                        end
+                        alt Cycle Exception Occurs
+                            Supervisor->>Supervisor: consecutive_errors += 1
+                            Supervisor->>Telegram: ⚠️ Broadcast Cycle Exception Alert
+                            alt 3 Consecutive Errors
+                                Supervisor->>Agent: emergency_kill_and_square_off()
+                            end
+                        else Clean Cycle
+                            Supervisor->>Supervisor: consecutive_errors = 0
                         end
                     end
             </div>
@@ -304,14 +328,16 @@
                     end
 
                     subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
-                        RankSetup --> BuyCNC["Execute BUY (product='CNC')"]
+                        RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
+                        PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC')"]
+                        PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
                         DailyMonitor -->|Close < 50-day EMA| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
                         DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
                         DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven"]
                         DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]
-                        ExitEMA & ExitSL & ExitTP --> Settle["Record to swing_trades_{mode}.json & Release Budget"]
+                        ExitEMA & ExitSL & ExitTP --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
                     end
             </div>
         </div>

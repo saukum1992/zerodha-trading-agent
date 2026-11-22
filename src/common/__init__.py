@@ -12,6 +12,11 @@ Foundation modules imported by both Intraday (MIS) and Swing (CNC) engines:
 - alerts: Telegram notification service and remote control handler
 """
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.common.auth import get_kite_client
+
 from src.common import config
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
 from src.common.data_loader import (
@@ -60,4 +65,3 @@ def __getattr__(name: str):
 
         return get_kite_client
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
-

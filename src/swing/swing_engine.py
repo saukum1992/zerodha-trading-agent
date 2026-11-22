@@ -15,9 +15,12 @@ import pytz
 from src.common import config
 from src.common.alerts.telegram_notifier import send_telegram_alert
 from src.common.data_loader import get_historical_candles
+from src.common.events import is_market_open
 from src.common.indicators import calculate_adx, calculate_relative_strength
+from src.common.market_regime import MarketRegimeDetector
 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 from src.common.order_manager import OrderManager
+from src.common.pre_trade import OrderIntent
 from src.swing.portfolio_manager import SwingPortfolioManager
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -59,8 +62,41 @@ class SwingTradingEngine:
         self.min_rvol = float(config.SWING_MIN_RVOL)
         self.lookback_period = str(config.SWING_LOOKBACK_PERIOD)
         self.candle_interval = str(config.SWING_CANDLE_INTERVAL)
+        self.max_portfolio_risk_pct = float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.03))
+        self.max_daily_loss = float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0))
+        self.kill_switch_triggered = False
+        self.kill_reason = ""
 
         self._benchmark_df: pd.DataFrame | None = None
+
+    def check_swing_daily_loss(
+        self, current_prices: dict[str, float] | None = None
+    ) -> tuple[bool, str]:
+        """
+        Calculates cumulative daily loss for swing trades (realized today + unrealized MTM).
+        Triggers swing kill-switch if threshold breached.
+        """
+        today_str = datetime.now(IST).strftime("%Y-%m-%d")
+        history = self.portfolio_mgr.load_trade_history()
+        realized_today = sum(
+            float(t.get("net_pnl", 0.0)) for t in history if t.get("exit_date") == today_str
+        )
+        portfolio = self.portfolio_mgr.load_portfolio()
+        unrealized = 0.0
+        prices = current_prices or {}
+        for sym, pos in portfolio.items():
+            qty = int(pos.get("quantity", 0))
+            entry = float(pos.get("entry_price", 0.0))
+            cmp_p = prices.get(sym, entry)
+            unrealized += (cmp_p - entry) * qty
+
+        total_day_pnl = round(realized_today + unrealized, 2)
+        if total_day_pnl <= -self.max_daily_loss:
+            self.kill_switch_triggered = True
+            self.kill_reason = f"Swing daily loss limit breached ({total_day_pnl:+,.2f} <= -{self.max_daily_loss:,.2f})"
+            print(f"\n🚨 [SWING KILL-SWITCH ACTIVATED] {self.kill_reason}!")
+            return False, self.kill_reason
+        return True, f"Swing daily PnL OK ({total_day_pnl:+,.2f})"
 
     def _get_benchmark_candles(self) -> pd.DataFrame | None:
         """Fetches daily candles for NIFTY 50 benchmark."""
@@ -138,13 +174,15 @@ class SwingTradingEngine:
             rs_alpha = calculate_relative_strength(
                 stock_df=df, benchmark_df=benchmark_df, window=min(60, len(df) - 2)
             )
+            rs_pass = rs_alpha > 0.0
+        else:
+            rs_pass = True
 
         # Condition evaluations
         is_stage_2 = (curr_close > curr_ema_50) and (curr_ema_50 >= sma_200 * 0.98)
         is_breakout = curr_close >= (high_20d * 0.99)
         adx_pass = curr_adx >= self.min_adx
         rvol_pass = rvol >= self.min_rvol
-        rs_pass = rs_alpha >= 0.0
 
         # Composite Conviction Scoring (0 to 100)
         score = 0.0
@@ -170,7 +208,7 @@ class SwingTradingEngine:
             "rvol_pass": rvol_pass,
             "rs_pass": rs_pass,
             "conviction_score": round(min(100.0, score), 1),
-            "qualifies": is_stage_2 and is_breakout and adx_pass and rvol_pass,
+            "qualifies": is_stage_2 and is_breakout and adx_pass and rvol_pass and rs_pass,
         }
 
     def scan_watchlist(self) -> list[dict[str, Any]]:
@@ -240,6 +278,13 @@ class SwingTradingEngine:
           5. +25% Target 2 Runner Exit
         Returns list of executed exit actions.
         """
+        is_open, open_reason = is_market_open()
+        if not is_open:
+            print(
+                f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing exit management."
+            )
+            return []
+
         portfolio = self.portfolio_mgr.load_portfolio()
         if not portfolio:
             print("[Swing Engine] No open swing positions to manage.")
@@ -284,17 +329,32 @@ class SwingTradingEngine:
                     f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
                 )
                 # Execute SELL order
+                part_qty = None
+                exit_price_used = curr_price
                 if self.mode == "LIVE":
-                    self.order_mgr.place_order(
+                    exit_res = self.order_mgr.place_order(
                         symbol=symbol,
                         transaction_type="SELL",
                         quantity=pos["quantity"],
                         order_type="MARKET",
                         product="CNC",
                     )
+                    if exit_res.get("status") == "partial":
+                        part_qty = int(exit_res.get("quantity", 0))
+                        exit_price_used = float(exit_res.get("price", curr_price))
+                    elif exit_res.get("status") != "success":
+                        print(
+                            f"[Swing Exit Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining in state."
+                        )
+                        continue
+                    else:
+                        exit_price_used = float(exit_res.get("price", curr_price))
 
                 trade = self.portfolio_mgr.close_position(
-                    symbol=symbol, exit_price=curr_price, reason=exit_reason
+                    symbol=symbol,
+                    exit_price=exit_price_used,
+                    reason=f"Partial: {exit_reason}" if part_qty else exit_reason,
+                    quantity_to_close=part_qty,
                 )
                 if trade:
                     exit_actions.append(trade)
@@ -302,10 +362,10 @@ class SwingTradingEngine:
                     alert_msg = (
                         f"🚪 *[SWING POSITION CLOSED — {self.mode}]*\n"
                         f"• Symbol: `{symbol}` (CNC Delivery)\n"
-                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{curr_price:,.2f}\n"
-                        f"• Qty: {pos['quantity']} | Held: {trade['holding_days']} days\n"
+                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{exit_price_used:,.2f}\n"
+                        f"• Qty: {trade['quantity']} | Held: {trade['holding_days']} days\n"
                         f"• Net PnL: *{pnl_sign}₹{trade['net_pnl']:,.2f} ({pnl_sign}{trade['roi_pct']:.2f}%)*\n"
-                        f"• Reason: _{exit_reason}_"
+                        f"• Reason: _{trade['exit_reason']}_"
                     )
                     send_telegram_alert(alert_msg)
             else:
@@ -335,8 +395,36 @@ class SwingTradingEngine:
     def execute_new_entries(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Allocates segregated capital to top-ranked qualified swing candidates.
-        Enforces position limits, per-stock allocation caps, and CNC delivery execution.
+        Enforces market hours, regime validation, position limits, aggregate portfolio risk cap,
+        sector caps, and unified PreTradeValidator execution for both PAPER and LIVE modes.
         """
+        # 1. Market Hours Gate
+        is_open, open_reason = is_market_open()
+        if not is_open:
+            print(
+                f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing entries."
+            )
+            return []
+
+        # 2. Daily Loss / Kill-Switch Gate
+        loss_ok, loss_msg = self.check_swing_daily_loss()
+        if not loss_ok or self.kill_switch_triggered:
+            print(f"[Swing Kill-Switch] Entry blocked: {loss_msg or self.kill_reason}")
+            return []
+
+        # 3. Market Regime Gate (Longs must be permitted; fails closed on error)
+        try:
+            regime_detector = MarketRegimeDetector(mode=self.mode)
+            regime = regime_detector.detect_regime()
+            if not regime.get("allow_longs", False):
+                print(
+                    f"[Swing Regime Block] Regime '{regime.get('regime')}' does not allow longs: {regime.get('description')}. Skipping swing entries."
+                )
+                return []
+        except Exception as e:
+            print(f"[Swing Regime Error] Failed to determine market regime: {e}. Failing closed.")
+            return []
+
         portfolio = self.portfolio_mgr.load_portfolio()
         available_slots = self.portfolio_mgr.max_positions - len(portfolio)
         available_budget = self.portfolio_mgr.get_available_budget()
@@ -353,6 +441,27 @@ class SwingTradingEngine:
             )
             return []
 
+        # Build sector counts and compute existing aggregate open portfolio risk
+        sector_counts: dict[str, int] = {}
+        open_risk = 0.0
+        for p_sym, pos in portfolio.items():
+            sec = config.KNOWN_SECTOR_MAP.get(p_sym, "")
+            if sec:
+                sector_counts[sec] = sector_counts.get(sec, 0) + 1
+            p_qty = int(pos.get("quantity", 0))
+            p_entry = float(pos.get("entry_price", 0.0))
+            p_sl = float(
+                pos.get(
+                    "current_stop_loss",
+                    pos.get("initial_stop_loss", p_entry * (1.0 - self.stop_loss_pct)),
+                )
+            )
+            open_risk += max(0.0, (p_entry - p_sl) * p_qty)
+
+        max_allowed_portfolio_risk = round(
+            self.max_portfolio_risk_pct * self.portfolio_mgr.capital_budget, 2
+        )
+
         new_entries = []
         slot_budget = round(
             min(
@@ -367,6 +476,19 @@ class SwingTradingEngine:
                 break
 
             symbol = cand["symbol"]
+            if self.order_mgr.is_pending_reconcile(symbol):
+                print(
+                    f"[Swing Reconcile Lock] Order for {symbol} is unknown pending broker reconciliation. Skipping."
+                )
+                continue
+
+            # 4. Relative Strength Floor (RS > 0)
+            if cand.get("rs_alpha", 0.0) <= 0.0:
+                print(
+                    f"[Swing RS Gate] {symbol} RS alpha {cand.get('rs_alpha', 0.0):+.1f}% <= 0.0 (RS floor breached). Skipping."
+                )
+                continue
+
             curr_price = cand["current_price"]
             quantity = int(slot_budget // curr_price)
 
@@ -390,6 +512,43 @@ class SwingTradingEngine:
             target_1 = round(curr_price * (1.0 + self.target_1_pct), 2)
             target_2 = round(curr_price * (1.0 + self.target_2_pct), 2)
 
+            # 4. Aggregate Portfolio Risk Cap Gate
+            cand_risk = round((curr_price - stop_loss) * quantity, 2)
+            if (open_risk + cand_risk) > max_allowed_portfolio_risk:
+                print(
+                    f"[Swing Portfolio Risk Cap] Entry for {symbol} risk INR {cand_risk:,.2f} + open risk INR {open_risk:,.2f} "
+                    f"exceeds aggregate cap INR {max_allowed_portfolio_risk:,.2f} ({self.max_portfolio_risk_pct * 100:.1f}% of budget). Skipping."
+                )
+                continue
+
+            # 5. Mandatory Unified PreTradeValidator (Identical for PAPER and LIVE)
+            cand_sector = config.KNOWN_SECTOR_MAP.get(symbol, "")
+            intent = OrderIntent(
+                symbol=symbol,
+                transaction_type="BUY",
+                quantity=quantity,
+                price=curr_price,
+                order_type="MARKET",
+                product="CNC",
+                stop_loss_price=stop_loss,
+                target_price=target_1,
+                sector=cand_sector,
+                conviction_score=cand.get("conviction_score", 75.0),
+                reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
+                idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
+            )
+
+            val_ok, val_reason = self.order_mgr.pre_trade_validator.validate_intent(
+                intent=intent,
+                active_positions=portfolio,
+                sector_counts=sector_counts,
+                available_margin=available_budget,
+                deployed_capital=self.portfolio_mgr.get_deployed_capital(),
+            )
+            if not val_ok:
+                print(f"[Swing Pre-Trade Blocked] {symbol}: {val_reason}")
+                continue
+
             print(f"\n🚀 [SWING BUY EXECUTION — {self.mode}]")
             print(
                 f"   Symbol: {symbol} | Qty: {quantity} @ ₹{curr_price:,.2f} (Cost: ₹{trade_cost:,.2f})"
@@ -412,11 +571,18 @@ class SwingTradingEngine:
                     product="CNC",
                     stop_loss_price=stop_loss,
                     target_price=target_1,
-                    sector=config.KNOWN_SECTOR_MAP.get(symbol, ""),
+                    sector=cand_sector,
                     conviction_score=cand.get("conviction_score", 75.0),
                     reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
+                    idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
                 )
-                if order_res.get("status") != "success":
+                if order_res.get("status") == "unknown":
+                    print(
+                        f"[Swing Engine] Order for {symbol} returned UNKNOWN status. Blocked pending broker reconciliation."
+                    )
+                    self.order_mgr.pending_reconcile_symbols.add(symbol)
+                    continue
+                elif order_res.get("status") != "success":
                     print(
                         f"[Swing Engine] Order rejected by OrderManager: {order_res.get('reason')}. Skipping position recording."
                     )
@@ -437,6 +603,9 @@ class SwingTradingEngine:
 
             available_slots -= 1
             available_budget = self.portfolio_mgr.get_available_budget()
+            if cand_sector:
+                sector_counts[cand_sector] = sector_counts.get(cand_sector, 0) + 1
+            open_risk += cand_risk
 
             alert_msg = (
                 f"🎯 *[NEW SWING TRADE EXECUTED — {self.mode}]*\n"
@@ -468,6 +637,23 @@ class SwingTradingEngine:
             f"   Capital Budget: ₹{self.portfolio_mgr.capital_budget:,.2f} | Deployed: ₹{self.portfolio_mgr.get_deployed_capital():,.2f} | Available: ₹{self.portfolio_mgr.get_available_budget():,.2f}"
         )
         print(f"{'#' * 75}")
+
+        is_open, open_reason = is_market_open()
+        if not is_open:
+            print(
+                f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing cycle."
+            )
+            return {
+                "timestamp": now_str,
+                "mode": self.mode,
+                "status": "blocked",
+                "reason": f"Market closed: {open_reason}",
+                "closed_trades": [],
+                "candidates_found": 0,
+                "new_entries": [],
+                "deployed_capital": self.portfolio_mgr.get_deployed_capital(),
+                "available_budget": self.portfolio_mgr.get_available_budget(),
+            }
 
         # 1. Manage Active Positions
         closed_trades = self.manage_open_positions()

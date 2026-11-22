@@ -1,7 +1,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime
+from datetime import datetime
 from datetime import time as dtime
 from pathlib import Path
 from typing import Any
@@ -9,7 +9,7 @@ from typing import Any
 import pytz
 
 from src.common import config
-from src.common.alerts.telegram_notifier import TelegramNotifier
+from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
 from src.common.auth import get_kite_client
 from src.common.data_loader import get_historical_candles
 from src.common.events import (
@@ -17,7 +17,7 @@ from src.common.events import (
     NSE_HOLIDAYS_2024_2027,
     get_conglomerate_group,
     is_corporate_action_blackout,
-    is_exchange_holiday,
+    is_market_open,
 )
 from src.common.indicators import (
     calculate_adx,
@@ -182,22 +182,7 @@ class TradingAgent:
 
     def is_market_open(self) -> tuple[bool, str]:
         """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE/BSE holiday."""
-        now = datetime.now(IST)
-        today = now.date()
-
-        # Check exchange holiday / calendar expiration
-        is_hol, hol_reason = is_exchange_holiday(today)
-        if is_hol:
-            return False, hol_reason
-
-        current_time = now.time()
-        if not (MARKET_OPEN <= current_time <= MARKET_CLOSE):
-            return (
-                False,
-                f"Outside operating hours ({current_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)",
-            )
-
-        return True, "Market is Open"
+        return is_market_open()
 
     def square_off_all_positions(self, reason: str = "3:15 PM Intraday Cutoff"):
         """
@@ -220,6 +205,11 @@ class TradingAgent:
         self.order_manager.cancel_all_pending_orders(product="MIS")
 
         symbols_to_close = list(self.active_positions.keys())
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        tsym_map = {s: SYMBOL_ALIASES.get(s.upper(), s.upper()) for s in symbols_to_close}
+        quotes = self.order_manager.get_quotes(list(tsym_map.values())) if tsym_map else {}
+
         for symbol in symbols_to_close:
             pos = self.active_positions.get(symbol)
             if not pos:
@@ -236,11 +226,9 @@ class TradingAgent:
             # Get current market price
             exit_price = entry
             try:
-                from src.common.data_loader import SYMBOL_ALIASES
-
-                trading_symbol = SYMBOL_ALIASES.get(symbol.upper(), symbol.upper())
-                quote = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                exit_price = float(quote.get(f"NSE:{trading_symbol}", {}).get("last_price", entry))
+                trading_symbol = tsym_map.get(symbol, symbol.upper())
+                q = quotes.get(f"NSE:{trading_symbol}") or quotes.get(trading_symbol, {})
+                exit_price = float(q.get("last_price", entry))
             except Exception:
                 exit_price = entry
 
@@ -254,7 +242,47 @@ class TradingAgent:
             )
 
             # Phantom Exit Guard: Only record trade and delete position IF exit confirmed by order manager
-            if exit_result.get("status") != "success":
+            if exit_result.get("status") == "partial":
+                part_qty = int(exit_result.get("quantity", 0))
+                rem_qty = int(exit_result.get("remaining_quantity", qty - part_qty))
+                actual_exit_price = float(exit_result.get("price", exit_price))
+                gross_pnl = round((actual_exit_price - entry) * part_qty, 2)
+                ret_pct = (
+                    round(((actual_exit_price - entry) / entry) * 100, 2) if entry > 0 else 0.0
+                )
+                charges_info = calculate_indian_market_charges(entry, actual_exit_price, part_qty)
+                total_charges = charges_info["total_charges"]
+                net_pnl = round(gross_pnl - total_charges, 2)
+
+                partial_trade = {
+                    "symbol": symbol,
+                    "entry_time": pos.get("entry_time", now_str),
+                    "exit_time": now_str,
+                    "quantity": part_qty,
+                    "entry_price": entry,
+                    "exit_price": actual_exit_price,
+                    "gross_pnl": gross_pnl,
+                    "charges": total_charges,
+                    "charges_breakdown": charges_info,
+                    "pnl": net_pnl,
+                    "net_pnl": net_pnl,
+                    "return_pct": ret_pct,
+                    "exit_reason": f"Partial Square-Off: {reason}",
+                    "mode": self.mode,
+                }
+                self._record_closed_trade(partial_trade)
+                self.order_manager.risk_manager.record_trade_result(net_pnl)
+                pos["quantity"] = rem_qty
+                if self.mode == "LIVE" and rem_qty > 0 and pos.get("stop_loss"):
+                    new_sl_id = self.order_manager.place_stop_loss_order(
+                        symbol=symbol,
+                        quantity=rem_qty,
+                        trigger_price=float(pos["stop_loss"]),
+                        product="MIS",
+                    )
+                    pos["sl_order_id"] = new_sl_id
+                continue
+            elif exit_result.get("status") != "success":
                 print(
                     f"❌ [{self.mode} Square-Off Failed] Exit order for {symbol} failed: {exit_result.get('reason')}. Retaining position in state."
                 )
@@ -483,6 +511,11 @@ class TradingAgent:
                 "price": round(latest_close, 2),
                 "signal": latest_signal,
                 "action": action,
+                "candle_timestamp": str(
+                    signal_candle.name
+                    if hasattr(signal_candle, "name")
+                    else signal_candle.get("date", "")
+                ),
                 "news_sentiment": news_sentiment,
                 "news_headline": news_headline,
                 "news_score": news_score,
@@ -702,9 +735,12 @@ class TradingAgent:
                     from src.common.data_loader import SYMBOL_ALIASES
 
                     trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
-                    if self.order_manager.kite is not None:
-                        q = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                        price = float(q.get(f"NSE:{trading_symbol}", {}).get("last_price", 0.0))
+                    q = self.order_manager.get_quotes([trading_symbol])
+                    price = float(
+                        (q.get(f"NSE:{trading_symbol}") or q.get(trading_symbol, {})).get(
+                            "last_price", 0.0
+                        )
+                    )
                 except Exception as e:
                     print(
                         f"⚠️ [MONITOR WARNING] Failed to fetch live quote for active position {symbol}: {e}"
@@ -720,7 +756,7 @@ class TradingAgent:
                     if df_sym is not None and len(df_sym) >= 5:
                         df_sym = self.strategy.generate_signals(df_sym)
                         last_c = df_sym.iloc[-2] if len(df_sym) >= 2 else df_sym.iloc[-1]
-                        signal = int(last_c.get("Signal", 0))
+                        signal = int(last_c.get("signal", last_c.get("Signal", 0)))
                 except Exception:
                     signal = 0
 
@@ -838,7 +874,55 @@ class TradingAgent:
                         price=price,
                         product="MIS",
                     )
-                    if exit_result.get("status") != "success":
+                    if exit_result.get("status") == "partial":
+                        part_qty = int(exit_result.get("quantity", 0))
+                        rem_qty = int(exit_result.get("remaining_quantity", qty - part_qty))
+                        part_price = float(exit_result.get("price", price))
+                        print(
+                            f"⚠️ [Partial Exit] {symbol}: Filled {part_qty}/{qty} shares @ ₹{part_price:,.2f}. Retaining {rem_qty} shares."
+                        )
+                        entry_date = pos.get(
+                            "entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+                        )
+                        gross_pnl = round((part_price - entry) * part_qty, 2)
+                        ret_pct = (
+                            round(((part_price - entry) / entry) * 100, 2) if entry > 0 else 0.0
+                        )
+                        charges_info = calculate_indian_market_charges(entry, part_price, part_qty)
+                        total_charges = charges_info["total_charges"]
+                        net_pnl = round(gross_pnl - total_charges, 2)
+
+                        partial_record = {
+                            "symbol": symbol,
+                            "entry_time": entry_date,
+                            "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                            "quantity": part_qty,
+                            "entry_price": entry,
+                            "exit_price": part_price,
+                            "gross_pnl": gross_pnl,
+                            "charges": total_charges,
+                            "charges_breakdown": charges_info,
+                            "pnl": net_pnl,
+                            "net_pnl": net_pnl,
+                            "return_pct": ret_pct,
+                            "exit_reason": f"Partial Exit: {exit_reason}",
+                            "mode": self.mode,
+                        }
+                        self._record_closed_trade(partial_record)
+                        self.order_manager.risk_manager.record_trade_result(net_pnl)
+
+                        pos["quantity"] = rem_qty
+                        if self.mode == "LIVE" and rem_qty > 0 and pos.get("stop_loss"):
+                            new_sl_id = self.order_manager.place_stop_loss_order(
+                                symbol=symbol,
+                                quantity=rem_qty,
+                                trigger_price=float(pos["stop_loss"]),
+                                product="MIS",
+                            )
+                            pos["sl_order_id"] = new_sl_id
+                        self._save_active_positions()
+                        continue
+                    elif exit_result.get("status") != "success":
                         print(
                             f"❌ [Exit Order Failed] Could not exit {symbol}: {exit_result.get('reason')}. Retaining in state."
                         )
@@ -946,10 +1030,6 @@ class TradingAgent:
                 continue
 
             # Corporate Actions & Earnings Blackout Check (T-1 to T+1) — Fail Closed
-            from src.common.events import (
-                get_conglomerate_group,
-                is_corporate_action_blackout,
-            )
 
             is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(
                 symbol, mode=self.mode
@@ -1103,6 +1183,12 @@ class TradingAgent:
                 break
 
             symbol = cand["symbol"]
+            if self.order_manager.is_pending_reconcile(symbol):
+                print(
+                    f"\n🚫 [RECONCILE LOCK] Skipping #{symbol}: Order status is unknown pending broker reconciliation."
+                )
+                continue
+
             price = cand["price"]
             sector = cand.get("sector")
             if not sector or sector == "General":
@@ -1140,8 +1226,12 @@ class TradingAgent:
                 from src.common.data_loader import SYMBOL_ALIASES
 
                 trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
-                quote_data = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
-                q_info = quote_data.get(f"NSE:{trading_symbol}", {})
+                quote_data = self.order_manager.get_quotes([trading_symbol])
+                q_info = quote_data.get(f"NSE:{trading_symbol}") or quote_data.get(
+                    trading_symbol, {}
+                )
+                if not q_info:
+                    raise RuntimeError(f"Unable to retrieve live quote data for {trading_symbol}")
 
                 lower_circuit = float(q_info.get("lower_circuit_limit", 0.0))
                 upper_circuit = float(q_info.get("upper_circuit_limit", 0.0))
@@ -1249,10 +1339,12 @@ class TradingAgent:
 
             # Lever #4: Minimum Target vs Roundtrip Cost Ratio Check (Friction Gate)
             expected_profit = round((target - price) * qty, 2)
-            est_friction = calculate_indian_market_charges(price, target, qty)["total_charges"]
+            statutory_charges = calculate_indian_market_charges(price, target, qty)["total_charges"]
+            est_slippage = price * qty * 2.0 * config.PAPER_SLIPPAGE_PCT
+            est_friction = round(statutory_charges + est_slippage, 2)
             if expected_profit < (5.0 * est_friction):
                 print(
-                    f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f}."
+                    f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f} (Charges: ₹{statutory_charges:,.2f} + Slippage: ₹{est_slippage:,.2f})."
                 )
                 continue
 
@@ -1315,6 +1407,7 @@ class TradingAgent:
                 sector=sector,
                 conviction_score=score,
                 reason=intent.reason,
+                idempotency_key=str(cand.get("candle_timestamp", "")),
             )
 
             if order_result.get("status") == "success":
@@ -1372,6 +1465,11 @@ class TradingAgent:
 
                 current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
                 available_slots -= 1
+            elif order_result.get("status") == "unknown":
+                print(
+                    f"⚠️ [EXECUTION UNCERTAIN] Order for {symbol} returned UNKNOWN status. Blocked pending broker reconciliation."
+                )
+                self.order_manager.pending_reconcile_symbols.add(symbol)
 
     def evaluate_and_trade(
         self,
@@ -1444,6 +1542,13 @@ class TradingAgent:
                 closed_count += 1
                 if symbol in self.active_positions:
                     del self.active_positions[symbol]
+            elif exit_res.get("status") == "partial":
+                part_qty = int(exit_res.get("quantity", 0))
+                rem_qty = int(exit_res.get("remaining_quantity", qty - part_qty))
+                pos["quantity"] = rem_qty
+                print(
+                    f"⚠️ [Emergency Kill Partial] {symbol}: Exited {part_qty}/{qty}. Retaining remaining {rem_qty} shares."
+                )
             else:
                 print(
                     f"❌ [Emergency Kill Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining position in state."
@@ -1617,19 +1722,25 @@ class TradingAgent:
         # Blocker #4: Check persistent daily MTM loss before processing new cycles
         # Collect live quotes for MTM calculation so PAPER mode is not blind
         current_prices = {}
-        for sym, pos in self.active_positions.items():
-            entry_p = pos.get("entry_price", 0.0)
-            try:
-                from src.common.data_loader import SYMBOL_ALIASES
+        from src.common.data_loader import SYMBOL_ALIASES
 
-                tsym = SYMBOL_ALIASES.get(sym, sym)
-                if self.order_manager.kite is not None:
-                    q = self.order_manager.kite.quote(f"NSE:{tsym}")
-                    current_prices[sym] = float(q.get(f"NSE:{tsym}", {}).get("last_price", entry_p))
+        active_syms = list(self.active_positions.keys())
+        if active_syms:
+            tsym_map = {sym: SYMBOL_ALIASES.get(sym, sym) for sym in active_syms}
+            quotes = self.order_manager.get_quotes(list(tsym_map.values()))
+            for sym, pos in self.active_positions.items():
+                tsym = tsym_map.get(sym, sym)
+                q = quotes.get(f"NSE:{tsym}") or quotes.get(tsym, {})
+                lp = float(q.get("last_price", 0.0)) if q else 0.0
+                if lp > 0.0:
+                    current_prices[sym] = lp
                 else:
-                    current_prices[sym] = entry_p
-            except Exception:
-                current_prices[sym] = entry_p
+                    fallback_sl = float(pos.get("stop_loss", 0.0))
+                    print(
+                        f"⚠️ [FAIL-CONSERVATIVE MTM] Live quote unavailable for active position {sym}. "
+                        f"Falling back to worst-case stop-loss mark price: ₹{fallback_sl:,.2f} (NEVER entry price)."
+                    )
+                    current_prices[sym] = fallback_sl
 
         kite_client = self.order_manager.kite if self.mode == "LIVE" else None
         loss_ok, loss_msg = self.order_manager.risk_manager.check_daily_loss(
@@ -1679,9 +1790,13 @@ class TradingAgent:
             if self.use_vix_governor and vix_unknown:
                 if self.mode == "LIVE":
                     allow_longs = False
-                    vix_note = "🛑 UNKNOWN (VIX = 0 / Feed Error) ➔ FAIL-CLOSED: New BUY entries BLOCKED"
+                    vix_note = (
+                        "🛑 UNKNOWN (VIX = 0 / Feed Error) ➔ FAIL-CLOSED: New BUY entries BLOCKED"
+                    )
                 else:
-                    self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
+                    self.daily_budget = self.base_daily_budget * (
+                        1.0 - self.vix_budget_reduction_pct
+                    )
                     self.order_manager.risk_manager.daily_budget = self.daily_budget
                     vix_note = f"⚡ UNKNOWN (VIX = 0 / Simulation) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}%"
             elif self.use_vix_governor and vix_high:
@@ -1711,8 +1826,13 @@ class TradingAgent:
         signals = self.scan_watchlist(with_news=self.use_news_filter)
         self.evaluate_and_trade(signals, allow_longs=allow_longs, ignore_hours=ignore_hours)
 
-    def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
-        """Runs the agent in a continuous automated loop with real-time Telegram command listener."""
+    def run_continuous_loop(
+        self,
+        poll_interval_seconds: int = 60,
+        ignore_hours: bool = False,
+        max_cycles: int | None = None,
+    ):
+        """Runs the agent in a continuous automated loop with real-time Telegram command listener and loop supervision."""
         print("\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
         print(
             f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}"
@@ -1720,9 +1840,33 @@ class TradingAgent:
         print("Telegram Remote Controls Active: Send /kill to exit or /status to check.")
         print("Press Ctrl+C to stop.\n")
 
+        consecutive_errors = 0
+        cycles_run = 0
         try:
             while True:
-                self.run_cycle(ignore_hours=ignore_hours)
+                try:
+                    self.run_cycle(ignore_hours=ignore_hours)
+                    consecutive_errors = 0
+                except Exception as e:
+                    consecutive_errors += 1
+                    err_msg = (
+                        f"⚠️ [Supervisor Alert] Exception in agent cycle ({consecutive_errors}/3):\n"
+                        f"{e}"
+                    )
+                    print(f"\n🚨 [LOOP SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
+                    send_telegram_alert(err_msg)
+                    if consecutive_errors >= 3:
+                        print(
+                            "🔥 [LOOP SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Initiating emergency kill-switch..."
+                        )
+                        self.emergency_kill_and_square_off(
+                            reason="Supervisor: 3 consecutive loop exceptions"
+                        )
+                        return
+
+                cycles_run += 1
+                if max_cycles is not None and cycles_run >= max_cycles:
+                    break
 
                 # Check for Telegram remote commands every 2 seconds during the interval
                 steps = max(1, poll_interval_seconds // 2)

@@ -36,6 +36,9 @@ poll_interval_sec = 60
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true
 
+# Realistic paper trading execution slippage (0.05% = 0.0005)
+paper_slippage_pct = 0.0005
+
 [risk]
 # Dynamic Portfolio Margin Allocation:
 # When true, the agent dynamically fetches your actual live available margin (net equity margin)
@@ -161,6 +164,8 @@ mode = "PAPER"                     # "PAPER" (virtual simulation) or "LIVE" (rea
 capital_budget = 100000.0          # Dedicated swing capital in INR (strictly segregated from intraday budget)
 max_positions = 5                  # Maximum concurrent swing positions (~₹20,000 allocation per slot)
 max_allocation_per_stock = 0.20    # Maximum 20% capital allocated to any single stock
+max_portfolio_risk_pct = 0.03       # Aggregate portfolio open risk cap (3% of dedicated swing capital)
+max_daily_loss = 3000.0             # Daily loss kill-switch threshold for swing trading in INR
 stop_loss_pct = 0.08               # Initial stop-loss: 8.0% below buy price
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out / lock gains)

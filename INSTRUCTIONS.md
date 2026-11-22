@@ -125,7 +125,31 @@ midday_blackout_end = "13:15"
 
 [watchlist]
 source_file = "stocks.md"
+
+[swing]
+mode = "PAPER"                     # "PAPER" or "LIVE"
+capital_budget = 100000.0          # Dedicated swing capital in INR
+max_positions = 5                  # Maximum concurrent swing positions (~₹20,000 / slot)
+max_allocation_per_stock = 0.20    # Max 20% capital to any single stock
+max_portfolio_risk_pct = 0.03       # Aggregate portfolio open risk cap (3% of budget)
+max_daily_loss = 3000.0             # Daily loss kill-switch threshold for swing trading
+stop_loss_pct = 0.08               # Initial stop-loss: 8% below buy price
+trail_ema_period = 50              # Dynamic trailing stop: daily close < 50-EMA
+take_profit_target_1 = 0.15        # +15% First profit target (breakeven lock)
+take_profit_target_2 = 0.25        # +25% Runner target
 ```
+
+---
+
+## 🛡️ Idempotent Execution & Pre-Trade Safety Gateway
+
+All order calls in LIVE mode strictly enforce institutional safety:
+* **Deterministic sha1 Client Tags**: Every order tag is generated as `"AGY" + sha1(f"{IST date}|{symbol}|{side}|{product}|{idempotency_key}").hexdigest()[:14].upper()` (fits Zerodha's 20-character alphanumeric limit).
+* **Pre-Dispatch Duplicate Check**: Queries `kite.orders()` before dispatch; adopts existing orders without placing duplicates.
+* **Timeout Recovery**: Catches network disruptions, waits 1s, and re-queries orders by tag to adopt exchange-accepted orders.
+* **Pending Reconcile Locks**: If an order status is unconfirmed (`unknown`), the symbol is locked against re-entry until `reconcile_with_broker()` synchronizes ground-truth exchange positions.
+* **Order Accounting & Rate Limiting**: `orders_today_count` tracks all order operations (places, cancels, modifies), strictly conforming to Kite's 10 requests/second and 200 requests/minute rate limits.
+* **Statutory Delivery Fees & DP Charges**: Accurately computes delivery equity costs with ₹13.50 + 18% GST (₹15.93) DP charges on sale, and 18% GST on (brokerage + exchange charges + SEBI turnover fees).
 
 ---
 
