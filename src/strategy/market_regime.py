@@ -1,10 +1,13 @@
-import pandas as pd
-from typing import Dict, Any, Optional
 from datetime import date
+from typing import Any
+
+import pandas as pd
+
+from src import config
+from src.auth import get_kite_client
 from src.strategy.data_loader import get_historical_candles
 from src.strategy.events import check_macro_event_regime
-from src.auth import get_kite_client
-from src import config
+
 
 class MarketRegimeDetector:
     """
@@ -17,6 +20,7 @@ class MarketRegimeDetector:
       2. India VIX (Token: 264969):
          - Volatility governor scaling budget when VIX > 22.0
     """
+
     def __init__(self, benchmark_symbol: str = "NIFTY 50", vix_symbol: str = "INDIA VIX"):
         self.benchmark_symbol = benchmark_symbol
         self.vix_symbol = vix_symbol
@@ -37,10 +41,11 @@ class MarketRegimeDetector:
         kite = self._get_kite()
         if kite:
             try:
-                q = kite.quote(["NSE:INDIA VIX"])
-                vix_quote = q.get("NSE:INDIA VIX", {}).get("last_price", 0.0)
-                if vix_quote > 0:
-                    return round(float(vix_quote), 2)
+                q: Any = kite.quote(["NSE:INDIA VIX"])
+                if isinstance(q, dict) and "NSE:INDIA VIX" in q:
+                    vix_quote = q["NSE:INDIA VIX"].get("last_price", 0.0)
+                    if vix_quote > 0:
+                        return round(float(vix_quote), 2)
             except Exception:
                 pass
 
@@ -52,7 +57,7 @@ class MarketRegimeDetector:
             pass
         return 0.0
 
-    def detect_regime(self) -> Dict[str, Any]:
+    def detect_regime(self) -> dict[str, Any]:
         """
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
         """
@@ -73,7 +78,7 @@ class MarketRegimeDetector:
                 "vix_high": vix_high,
                 "vix_unknown": vix_unknown,
                 "event_multiplier": 0.0,
-                "reason": f"🛑 {event_info['reason']}"
+                "reason": f"🛑 {event_info['reason']}",
             }
 
         try:
@@ -89,7 +94,7 @@ class MarketRegimeDetector:
                     "vix_high": vix_high,
                     "vix_unknown": vix_unknown,
                     "event_multiplier": 0.0,
-                    "reason": "Insufficient index data for regime calculation (Failing Closed)"
+                    "reason": "Insufficient index data for regime calculation (Failing Closed)",
                 }
 
             latest_close = float(df["Close"].iloc[-1])
@@ -104,7 +109,7 @@ class MarketRegimeDetector:
 
             # Opening Gap Calculation: Compare today's open vs yesterday's last bar close
             gap_pct = 0.0
-            dates = df.index.date
+            dates = pd.Series([d.date() for d in pd.DatetimeIndex(df.index)], index=df.index)
             today = date.today()
             today_bars = df[dates == today] if today in dates else pd.DataFrame()
             if not today_bars.empty:
@@ -123,11 +128,11 @@ class MarketRegimeDetector:
                 regime = "BEARISH (Gap Down)"
                 allow_longs = False
                 reason = f"Severe NIFTY opening gap-down ({gap_pct:+.2f}%) below EMA 9. Long entries vetoed."
-            elif latest_close >= ema9 and ema9 >= ema21:
+            elif latest_close >= ema9 >= ema21:
                 regime = "BULLISH"
                 allow_longs = True
                 reason = "NIFTY 50 in sustained uptrend (Close > EMA 9 > EMA 21)"
-            elif latest_close <= ema9 and ema9 <= ema21:
+            elif latest_close <= ema9 <= ema21:
                 regime = "BEARISH"
                 allow_longs = False
                 reason = "NIFTY 50 in intraday downtrend (Close < EMA 9 < EMA 21)"
@@ -151,7 +156,7 @@ class MarketRegimeDetector:
                 "vix_high": vix_high,
                 "vix_unknown": vix_unknown,
                 "event_multiplier": event_info["event_multiplier"],
-                "reason": reason
+                "reason": reason,
             }
         except Exception as e:
             # Strictly FAIL CLOSED if index regime cannot be verified
@@ -165,5 +170,5 @@ class MarketRegimeDetector:
                 "vix_high": vix_high,
                 "vix_unknown": True,
                 "event_multiplier": 0.0,
-                "reason": f"Regime detection failed: {e}. Failing closed to protect capital."
+                "reason": f"Regime detection failed: {e}. Failing closed to protect capital.",
             }

@@ -14,11 +14,14 @@ Usage:
 
 import sys
 from datetime import datetime
+
 import pytz
+
 from src import config
 from src.agent import TradingAgent
 
 IST = pytz.timezone("Asia/Kolkata")
+
 
 def show_help():
     print("""
@@ -39,8 +42,11 @@ Available Commands:
 =============================================================================
 """)
 
+
 def cmd_scan():
-    print(f"\n[Config] Mode: {config.TRADING_MODE} | Strategy: {config.STRATEGY.upper()} | Timeframe: {config.CANDLE_INTERVAL} | News Gate: {config.USE_NEWS_FILTER}")
+    print(
+        f"\n[Config] Mode: {config.TRADING_MODE} | Strategy: {config.STRATEGY.upper()} | Timeframe: {config.CANDLE_INTERVAL} | News Gate: {config.USE_NEWS_FILTER}"
+    )
     stocks = config.load_watchlist_from_file()
     agent = TradingAgent(
         strategy_name=config.STRATEGY,
@@ -48,13 +54,18 @@ def cmd_scan():
         mode=config.TRADING_MODE,
         interval=config.CANDLE_INTERVAL,
         period=config.LOOKBACK_PERIOD,
-        use_news_filter=config.USE_NEWS_FILTER
+        use_news_filter=config.USE_NEWS_FILTER,
     )
     agent.scan_watchlist(with_news=config.USE_NEWS_FILTER)
 
+
 def cmd_live():
-    print(f"\n[Config] Starting LIVE LOOP in {config.TRADING_MODE} mode with {config.STRATEGY.upper()} strategy.")
-    print(f"         Timeframe: {config.CANDLE_INTERVAL} | Poll: {config.POLL_INTERVAL_SEC}s | News Gate: {config.USE_NEWS_FILTER}")
+    print(
+        f"\n[Config] Starting LIVE LOOP in {config.TRADING_MODE} mode with {config.STRATEGY.upper()} strategy."
+    )
+    print(
+        f"         Timeframe: {config.CANDLE_INTERVAL} | Poll: {config.POLL_INTERVAL_SEC}s | News Gate: {config.USE_NEWS_FILTER}"
+    )
     stocks = config.load_watchlist_from_file()
     agent = TradingAgent(
         strategy_name=config.STRATEGY,
@@ -62,12 +73,15 @@ def cmd_live():
         mode=config.TRADING_MODE,
         interval=config.CANDLE_INTERVAL,
         period=config.LOOKBACK_PERIOD,
-        use_news_filter=config.USE_NEWS_FILTER
+        use_news_filter=config.USE_NEWS_FILTER,
     )
     agent.run_continuous_loop(poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False)
 
+
 def cmd_test():
-    print(f"\n[Config] Running instant evaluation cycle in TEST mode (bypasses market hours, writes to isolated test ledger)...")
+    print(
+        "\n[Config] Running instant evaluation cycle in TEST mode (bypasses market hours, writes to isolated test ledger)..."
+    )
     stocks = config.load_watchlist_from_file()
     agent = TradingAgent(
         strategy_name=config.STRATEGY,
@@ -75,30 +89,39 @@ def cmd_test():
         mode="TEST",
         interval=config.CANDLE_INTERVAL,
         period=config.LOOKBACK_PERIOD,
-        use_news_filter=config.USE_NEWS_FILTER
+        use_news_filter=config.USE_NEWS_FILTER,
     )
     agent.run_cycle(ignore_hours=True)
 
+
 def cmd_report():
     from report import generate_report
+
     generate_report()
+
 
 def cmd_portfolio():
     from src.fetch_holdings import fetch_account_and_holdings
+
     fetch_account_and_holdings()
+
 
 def cmd_news():
     from src.news.run_news import display_market_news, display_watchlist_news
+
     display_market_news()
     stocks = config.load_watchlist_from_file()
     display_watchlist_news(stocks)
+
 
 def cmd_alert():
     """
     Validates Telegram bot setup and sends a test alert.
     """
     import os
+
     from src.alerts.telegram_notifier import TelegramNotifier
+
     notifier = TelegramNotifier()
     diag = notifier.check_diagnostics()
 
@@ -116,8 +139,8 @@ def cmd_alert():
 
     current_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     is_invalid_format = (
-        not current_chat 
-        or current_chat == "ZeroTradeStockBot" 
+        not current_chat
+        or current_chat == "ZeroTradeStockBot"
         or (current_chat.startswith("@") and not diag["chat_valid"])
     )
 
@@ -125,26 +148,35 @@ def cmd_alert():
         if current_chat.startswith("@"):
             print(f"\n⚠️  TELEGRAM_CHAT_ID is set to '{current_chat}'.")
             print("   In Telegram Bot API, '@username' only works for public channels.")
-            print("   For your personal Telegram account, Telegram strictly requires your numeric user ID (e.g. 518294012).")
+            print(
+                "   For your personal Telegram account, Telegram strictly requires your numeric user ID (e.g. 518294012)."
+            )
         else:
             print(f"\n⚠️  TELEGRAM_CHAT_ID in .env is currently '{current_chat}'.")
-            print("   In Telegram, chat_id must be your numeric personal user ID, NOT the bot's username.")
+            print(
+                "   In Telegram, chat_id must be your numeric personal user ID, NOT the bot's username."
+            )
 
         detected = diag.get("detected_chats", [])
         if detected:
             first_chat_id = str(detected[0][0])
             first_chat_name = detected[0][1]
-            print(f"\n🎉 Auto-detected incoming message from your Telegram account!")
+            print("\n🎉 Auto-detected incoming message from your Telegram account!")
             print(f"   👉 User: {first_chat_name} | Your Numeric Chat ID: {first_chat_id}")
 
             # Automatically update .env
             env_path = os.path.join(os.path.dirname(__file__), ".env")
             if os.path.exists(env_path):
-                with open(env_path, "r", encoding="utf-8") as f:
+                with open(env_path, encoding="utf-8") as f:
                     env_content = f.read()
 
                 import re
-                new_env = re.sub(r"TELEGRAM_CHAT_ID=.*", f"TELEGRAM_CHAT_ID={first_chat_id}", env_content)
+
+                new_env = re.sub(
+                    r"TELEGRAM_CHAT_ID=.*",
+                    f"TELEGRAM_CHAT_ID={first_chat_id}",
+                    env_content,
+                )
                 with open(env_path, "w", encoding="utf-8") as f:
                     f.write(new_env)
 
@@ -155,10 +187,12 @@ def cmd_alert():
                 current_chat = first_chat_id
         else:
             print("\n👉 How to link your account in 10 seconds:")
-            print(f"   Method 1 (Instant auto-detection):")
+            print("   Method 1 (Instant auto-detection):")
             print(f"   1. Open: https://t.me/{diag['bot_username']}")
             print("   2. Press the blue 'START' button (or send any text like 'hi').")
-            print("   3. Re-run 'python trade.py alert' — it will grab your numeric ID and auto-save it to .env!")
+            print(
+                "   3. Re-run 'python trade.py alert' — it will grab your numeric ID and auto-save it to .env!"
+            )
             print("\n   Method 2 (Manual):")
             print("   1. Open @userinfobot on Telegram — it replies with your numeric Id.")
             print("   2. Put TELEGRAM_CHAT_ID=<numeric_id> in .env")
@@ -183,10 +217,13 @@ def cmd_alert():
     else:
         print("❌ Failed to deliver message. Please verify your TELEGRAM_CHAT_ID in .env.")
 
+
 def cmd_backtest(symbol: str = "M&M"):
     from src.strategy.run_backtest import run_backtest_cli
+
     print(f"\nRunning backtest on {symbol} across 2 years...")
     run_backtest_cli(symbol=symbol, period="2y", interval="1d")
+
 
 def main():
     if len(sys.argv) < 2:
@@ -218,6 +255,7 @@ def main():
     else:
         print(f"\nUnknown command: '{command}'")
         show_help()
+
 
 if __name__ == "__main__":
     main()

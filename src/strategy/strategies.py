@@ -1,12 +1,14 @@
-import numpy as np
 import pandas as pd
+
 from src.strategy.base_strategy import BaseStrategy
+
 
 class EMACrossoverStrategy(BaseStrategy):
     """
     Exponential Moving Average Crossover Strategy.
     Buys when fast EMA crosses above slow EMA, sells when it crosses below.
     """
+
     def __init__(self, fast_period: int = 9, slow_period: int = 21):
         super().__init__(name=f"EMA_Crossover_{fast_period}_{slow_period}")
         self.fast_period = fast_period
@@ -27,11 +29,13 @@ class EMACrossoverStrategy(BaseStrategy):
         data["position"] = data["signal"].diff()
         return data
 
+
 class SuperTrendStrategy(BaseStrategy):
     """
     SuperTrend Trend-Following Strategy (ATR + Multiplier).
     Extremely popular and effective in Indian equity markets.
     """
+
     def __init__(self, period: int = 10, multiplier: float = 3.0):
         super().__init__(name=f"SuperTrend_{period}_{multiplier}")
         self.period = period
@@ -39,7 +43,7 @@ class SuperTrendStrategy(BaseStrategy):
 
     def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
         data = df.copy()
-        
+
         # Calculate ATR
         hl = data["High"] - data["Low"]
         hc = (data["High"] - data["Close"].shift(1)).abs()
@@ -59,13 +63,19 @@ class SuperTrendStrategy(BaseStrategy):
 
         for i in range(1, len(data)):
             # Final Upper Band
-            if basic_ub.iloc[i] < final_ub.iloc[i - 1] or data["Close"].iloc[i - 1] > final_ub.iloc[i - 1]:
+            if (
+                basic_ub.iloc[i] < final_ub.iloc[i - 1]
+                or data["Close"].iloc[i - 1] > final_ub.iloc[i - 1]
+            ):
                 final_ub.iloc[i] = basic_ub.iloc[i]
             else:
                 final_ub.iloc[i] = final_ub.iloc[i - 1]
 
             # Final Lower Band
-            if basic_lb.iloc[i] > final_lb.iloc[i - 1] or data["Close"].iloc[i - 1] < final_lb.iloc[i - 1]:
+            if (
+                basic_lb.iloc[i] > final_lb.iloc[i - 1]
+                or data["Close"].iloc[i - 1] < final_lb.iloc[i - 1]
+            ):
                 final_lb.iloc[i] = basic_lb.iloc[i]
             else:
                 final_lb.iloc[i] = final_lb.iloc[i - 1]
@@ -91,11 +101,13 @@ class SuperTrendStrategy(BaseStrategy):
         data["position"] = data["signal"].diff()
         return data
 
+
 class RSIMeanReversionStrategy(BaseStrategy):
     """
     RSI Mean Reversion Strategy.
     Buys when RSI is oversold (< 30), exits when RSI reaches mid/neutral (> 50 or 70).
     """
+
     def __init__(self, period: int = 14, oversold: float = 30.0, overbought: float = 70.0):
         super().__init__(name=f"RSI_{period}_{oversold}_{overbought}")
         self.period = period
@@ -127,13 +139,14 @@ class EnsembleMultiStrategy(BaseStrategy):
     Combines SuperTrend, EMA Crossover, and RSI Mean Reversion concurrently.
     A trade signal requires a majority consensus (at least 2 out of 3 strategies in agreement).
     """
+
     def __init__(
         self,
         st_period: int = 10,
         st_multiplier: float = 3.0,
         ema_fast: int = 9,
         ema_slow: int = 21,
-        rsi_period: int = 14
+        rsi_period: int = 14,
     ):
         super().__init__(name="Ensemble_Consensus_Engine")
         self.supertrend = SuperTrendStrategy(period=st_period, multiplier=st_multiplier)
@@ -153,14 +166,14 @@ class EnsembleMultiStrategy(BaseStrategy):
 
         # Calculate votes for BUY and SELL
         data["buy_votes"] = (
-            (data["sig_supertrend"] == 1).astype(int) +
-            (data["sig_ema"] == 1).astype(int) +
-            (data["sig_rsi"] == 1).astype(int)
+            (data["sig_supertrend"] == 1).astype(int)
+            + (data["sig_ema"] == 1).astype(int)
+            + (data["sig_rsi"] == 1).astype(int)
         )
         data["sell_votes"] = (
-            (data["sig_supertrend"] == -1).astype(int) +
-            (data["sig_ema"] == -1).astype(int) +
-            (data["sig_rsi"] == -1).astype(int)
+            (data["sig_supertrend"] == -1).astype(int)
+            + (data["sig_ema"] == -1).astype(int)
+            + (data["sig_rsi"] == -1).astype(int)
         )
 
         # Consensus: Majority vote (>= 2 out of 3)

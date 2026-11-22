@@ -1,23 +1,29 @@
+import html
 import os
 import re
-import html
-import requests
 from datetime import datetime
+
 import pytz
+import requests
+
 from src import config
 
 IST = pytz.timezone("Asia/Kolkata")
+
 
 class TelegramNotifier:
     """
     Lightweight Telegram notification service for trade alerts and RMS notifications.
     Uses Telegram Bot API with HTML formatting for guaranteed parsing stability.
     """
+
     def __init__(self):
         self.enabled = config.TELEGRAM_ENABLED
         self.bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-        self.is_configured = bool(self.enabled and self.bot_token and self.chat_id and self.chat_id != "ZeroTradeStockBot")
+        self.is_configured = bool(
+            self.enabled and self.bot_token and self.chat_id and self.chat_id != "ZeroTradeStockBot"
+        )
         self.last_update_id = 0
 
     def send_message(self, message: str) -> bool:
@@ -29,11 +35,7 @@ class TelegramNotifier:
             return False
 
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
-        payload = {
-            "chat_id": self.chat_id,
-            "text": message,
-            "parse_mode": "HTML"
-        }
+        payload = {"chat_id": self.chat_id, "text": message, "parse_mode": "HTML"}
         try:
             resp = requests.post(url, json=payload, timeout=8)
             if resp.status_code == 200:
@@ -42,11 +44,11 @@ class TelegramNotifier:
                 err_desc = resp.json().get("description", "Unknown error")
                 # Auto-fallback: If HTML entity parsing fails, strip tags and send as plain text
                 if "can't parse entities" in err_desc.lower():
-                    plain_text = re.sub(r'<[^>]*>', '', message)
+                    plain_text = re.sub(r"<[^>]*>", "", message)
                     fallback_resp = requests.post(
                         url,
                         json={"chat_id": self.chat_id, "text": plain_text},
-                        timeout=8
+                        timeout=8,
                     )
                     if fallback_resp.status_code == 200:
                         return True
@@ -58,16 +60,16 @@ class TelegramNotifier:
             return False
 
     def alert_order_placed(
-        self, 
-        mode: str, 
-        symbol: str, 
-        side: str, 
-        qty: int, 
-        price: float, 
-        sl: float, 
+        self,
+        mode: str,
+        symbol: str,
+        side: str,
+        qty: int,
+        price: float,
+        sl: float,
         target: float,
-        remaining_budget: float = None,
-        available_balance: float = None
+        remaining_budget: float | None = None,
+        available_balance: float | None = None,
     ):
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         order_cost = round(price * qty, 2)
@@ -85,22 +87,24 @@ class TelegramNotifier:
         if remaining_budget is not None:
             lines.append(f"• <b>Pending Daily Budget</b>: <code>₹{remaining_budget:,.2f}</code>")
         if available_balance is not None and mode.upper() == "LIVE":
-            lines.append(f"• <b>Zerodha Account Balance</b>: <code>₹{available_balance:,.2f}</code>")
+            lines.append(
+                f"• <b>Zerodha Account Balance</b>: <code>₹{available_balance:,.2f}</code>"
+            )
 
         msg = "\n".join(lines)
         self.send_message(msg)
 
     def alert_trade_closed(
-        self, 
-        mode: str, 
-        symbol: str, 
-        exit_reason: str, 
-        pnl: float, 
-        return_pct: float, 
+        self,
+        mode: str,
+        symbol: str,
+        exit_reason: str,
+        pnl: float,
+        return_pct: float,
         exit_price: float,
-        net_pnl: float = None,
-        charges: float = None,
-        remaining_budget: float = None
+        net_pnl: float | None = None,
+        charges: float | None = None,
+        remaining_budget: float | None = None,
     ):
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         display_pnl = net_pnl if net_pnl is not None else pnl
@@ -156,7 +160,7 @@ class TelegramNotifier:
             "bot_username": None,
             "chat_valid": False,
             "detected_chats": [],
-            "error": None
+            "error": None,
         }
         if not self.bot_token:
             results["error"] = "TELEGRAM_BOT_TOKEN is not set in .env"
@@ -164,7 +168,9 @@ class TelegramNotifier:
 
         try:
             # Check bot token
-            me_resp = requests.get(f"https://api.telegram.org/bot{self.bot_token}/getMe", timeout=8).json()
+            me_resp = requests.get(
+                f"https://api.telegram.org/bot{self.bot_token}/getMe", timeout=8
+            ).json()
             if not me_resp.get("ok"):
                 results["error"] = f"Invalid Bot Token: {me_resp.get('description')}"
                 return results
@@ -173,7 +179,9 @@ class TelegramNotifier:
             results["bot_username"] = me_resp.get("result", {}).get("username")
 
             # Check recent updates to find user chat IDs
-            upd_resp = requests.get(f"https://api.telegram.org/bot{self.bot_token}/getUpdates", timeout=8).json()
+            upd_resp = requests.get(
+                f"https://api.telegram.org/bot{self.bot_token}/getUpdates", timeout=8
+            ).json()
             if upd_resp.get("ok"):
                 chats = []
                 for upd in upd_resp.get("result", []):
@@ -191,7 +199,7 @@ class TelegramNotifier:
                 probe_resp = requests.get(
                     f"https://api.telegram.org/bot{self.bot_token}/sendChatAction",
                     params={"chat_id": self.chat_id, "action": "typing"},
-                    timeout=5
+                    timeout=5,
                 ).json()
                 results["chat_valid"] = probe_resp.get("ok", False)
 
@@ -232,4 +240,3 @@ class TelegramNotifier:
             pass
 
         return commands
-

@@ -1,29 +1,87 @@
 import re
-from typing import Dict, Any, List
+from typing import Any
 
 # Core financial keywords for sentiment detection
 BULLISH_KEYWORDS = {
-    "surge", "rally", "gain", "gains", "jump", "jumps", "beat", "beats", "growth",
-    "profit", "profits", "upgraded", "upgrade", "buy", "bullish", "record",
-    "high", "dividend", "acquisition", "expansion", "partnership", "soar", "soars",
-    "positive", "outperform", "strong", "recovery", "winner", "multibagger"
+    "surge",
+    "rally",
+    "gain",
+    "gains",
+    "jump",
+    "jumps",
+    "beat",
+    "beats",
+    "growth",
+    "profit",
+    "profits",
+    "upgraded",
+    "upgrade",
+    "buy",
+    "bullish",
+    "record",
+    "high",
+    "dividend",
+    "acquisition",
+    "expansion",
+    "partnership",
+    "soar",
+    "soars",
+    "positive",
+    "outperform",
+    "strong",
+    "recovery",
+    "winner",
+    "multibagger",
 }
 
 BEARISH_KEYWORDS = {
-    "fall", "falls", "drop", "drops", "plunge", "plunges", "slump", "loss", "losses",
-    "miss", "misses", "downgrade", "downgraded", "sell", "bearish", "crash",
-    "probe", "fraud", "penalty", "weak", "decline", "declines", "deficit",
-    "warning", "risk", "tumble", "tumbles", "negative", "investigation", "cut"
+    "fall",
+    "falls",
+    "drop",
+    "drops",
+    "plunge",
+    "plunges",
+    "slump",
+    "loss",
+    "losses",
+    "miss",
+    "misses",
+    "downgrade",
+    "downgraded",
+    "sell",
+    "bearish",
+    "crash",
+    "probe",
+    "fraud",
+    "penalty",
+    "weak",
+    "decline",
+    "declines",
+    "deficit",
+    "warning",
+    "risk",
+    "tumble",
+    "tumbles",
+    "negative",
+    "investigation",
+    "cut",
 }
+
 
 class FinancialSentimentAnalyzer:
     """
     Lightweight rule-based financial sentiment analyzer tailored for stock market headlines.
     Scores headlines between -1.0 (very bearish) and +1.0 (very bullish).
     """
-    def analyze_headline(self, headline: str) -> Dict[str, Any]:
+
+    def analyze_headline(self, headline: str) -> dict[str, Any]:
         if not headline:
-            return {"score": 0.0, "label": "NEUTRAL", "bullish_words": [], "bearish_words": []}
+            return {
+                "score": 0.0,
+                "label": "NEUTRAL",
+                "bullish_words": [],
+                "bearish_words": [],
+            }
 
         # Tokenize and sanitize
         words = set(re.findall(r"\b[a-z]+\b", headline.lower()))
@@ -51,17 +109,25 @@ class FinancialSentimentAnalyzer:
             "score": score,
             "label": label,
             "bullish_words": list(matched_bullish),
-            "bearish_words": list(matched_bearish)
+            "bearish_words": list(matched_bearish),
         }
 
-    def aggregate_sentiment(self, news_items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def aggregate_sentiment(self, news_items: list[dict[str, Any]]) -> dict[str, Any]:
         """Calculates aggregated sentiment across multiple news articles."""
         if not news_items:
-            return {"overall_label": "NEUTRAL", "average_score": 0.0, "article_count": 0}
+            return {
+                "overall_label": "NEUTRAL",
+                "average_score": 0.0,
+                "article_count": 0,
+            }
 
         scores = [item["sentiment"]["score"] for item in news_items if "sentiment" in item]
         if not scores:
-            return {"overall_label": "NEUTRAL", "average_score": 0.0, "article_count": 0}
+            return {
+                "overall_label": "NEUTRAL",
+                "average_score": 0.0,
+                "article_count": 0,
+            }
 
         avg_score = round(sum(scores) / len(scores), 2)
         if avg_score >= 0.15:
@@ -74,5 +140,5 @@ class FinancialSentimentAnalyzer:
         return {
             "overall_label": overall_label,
             "average_score": avg_score,
-            "article_count": len(news_items)
+            "article_count": len(news_items),
         }

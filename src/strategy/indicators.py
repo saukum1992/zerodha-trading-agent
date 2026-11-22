@@ -1,6 +1,6 @@
-import pandas as pd
 import numpy as np
-from typing import Dict, Any
+import pandas as pd
+
 
 def calculate_vwap(df: pd.DataFrame) -> pd.Series:
     """
@@ -10,14 +10,15 @@ def calculate_vwap(df: pd.DataFrame) -> pd.Series:
     """
     data = df.copy()
     typical_price = (data["High"] + data["Low"] + data["Close"]) / 3.0
-    vol = data["Volume"].replace(0, 1) # Prevent division by zero
+    vol = data["Volume"].replace(0, 1)  # Prevent division by zero
 
     # Ensure index is timezone-converted to Asia/Kolkata for exact midnight IST reset
-    if data.index.tz is not None:
-        ist_index = data.index.tz_convert("Asia/Kolkata")
+    dt_index = pd.DatetimeIndex(data.index)
+    if dt_index.tz is not None:
+        ist_index = dt_index.tz_convert("Asia/Kolkata")
     else:
-        ist_index = data.index.tz_localize("Asia/Kolkata")
-    date_group = ist_index.date
+        ist_index = dt_index.tz_localize("Asia/Kolkata")
+    date_group = ist_index.normalize()
 
     vp = typical_price * vol
     cum_vp = vp.groupby(date_group).cumsum()
@@ -25,6 +26,7 @@ def calculate_vwap(df: pd.DataFrame) -> pd.Series:
 
     vwap = cum_vp / cum_vol
     return vwap
+
 
 def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """
@@ -44,6 +46,7 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
     atr = tr.rolling(window=period, min_periods=1).mean()
     return atr
+
 
 def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """
@@ -74,8 +77,16 @@ def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
     # Wilder's exponential smoothing (alpha = 1 / period)
     alpha = 1.0 / period
     tr_smooth = tr.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
-    pos_dm_smooth = pd.Series(pos_dm, index=data.index).ewm(alpha=alpha, min_periods=period, adjust=False).mean()
-    neg_dm_smooth = pd.Series(neg_dm, index=data.index).ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+    pos_dm_smooth = (
+        pd.Series(pos_dm, index=data.index)
+        .ewm(alpha=alpha, min_periods=period, adjust=False)
+        .mean()
+    )
+    neg_dm_smooth = (
+        pd.Series(neg_dm, index=data.index)
+        .ewm(alpha=alpha, min_periods=period, adjust=False)
+        .mean()
+    )
 
     pos_di = 100.0 * (pos_dm_smooth / tr_smooth.replace(0, np.nan))
     neg_di = 100.0 * (neg_dm_smooth / tr_smooth.replace(0, np.nan))
@@ -85,6 +96,7 @@ def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
     adx = dx.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
 
     return adx.fillna(0.0)
+
 
 def calculate_relative_volume(df: pd.DataFrame, window: int = 20) -> float:
     """
@@ -109,15 +121,14 @@ def calculate_relative_volume(df: pd.DataFrame, window: int = 20) -> float:
     except Exception:
         return 1.0
 
+
 def calculate_relative_strength(
-    stock_df: pd.DataFrame,
-    benchmark_df: pd.DataFrame,
-    window: int = 10
+    stock_df: pd.DataFrame, benchmark_df: pd.DataFrame, window: int = 10
 ) -> float:
     """
     Calculates Relative Strength (RS) of a stock against the Benchmark (NIFTY 50)
     over the last `window` candles by timestamp-aligning historical bars.
-    
+
     Formula: Stock Return (%) - Benchmark Return (%)
     Positive RS indicates the stock is exhibiting alpha / outperforming the market.
     """
@@ -126,14 +137,18 @@ def calculate_relative_strength(
 
     try:
         # Align timestamps via inner join to guarantee matching historical candles
-        s_close = stock_df["Close"].rename("stock")
-        b_close = benchmark_df["Close"].rename("bench")
+        s_close = stock_df["Close"].copy()
+        s_close.name = "stock"
+        b_close = benchmark_df["Close"].copy()
+        b_close.name = "bench"
 
         # Normalize timezones to ensure matching keys
-        if s_close.index.tz is not None and b_close.index.tz is None:
-            b_close.index = b_close.index.tz_localize(s_close.index.tz)
-        elif s_close.index.tz is None and b_close.index.tz is not None:
-            s_close.index = s_close.index.tz_localize(b_close.index.tz)
+        s_dt = pd.DatetimeIndex(s_close.index)
+        b_dt = pd.DatetimeIndex(b_close.index)
+        if s_dt.tz is not None and b_dt.tz is None:
+            b_close.index = b_dt.tz_localize(s_dt.tz)
+        elif s_dt.tz is None and b_dt.tz is not None:
+            s_close.index = s_dt.tz_localize(b_dt.tz)
 
         aligned = pd.concat([s_close, b_close], axis=1, join="inner").dropna()
         if len(aligned) < window + 1:
@@ -152,7 +167,10 @@ def calculate_relative_strength(
     except Exception:
         return 0.0
 
-def calculate_indian_market_charges(buy_price: float, sell_price: float, quantity: int) -> Dict[str, float]:
+
+def calculate_indian_market_charges(
+    buy_price: float, sell_price: float, quantity: int
+) -> dict[str, float]:
     """
     Calculates exact statutory taxes and Zerodha brokerage for NSE Intraday Equity (MIS):
       - Brokerage: 0.03% or ₹20/executed order, whichever is lower (Buy + Sell)
@@ -176,7 +194,9 @@ def calculate_indian_market_charges(buy_price: float, sell_price: float, quantit
     sebi_charges = round(total_turnover * 0.000001, 2)
     stamp_duty = round(buy_turnover * 0.00003, 2)
 
-    total_charges = round(total_brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty, 2)
+    total_charges = round(
+        total_brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty, 2
+    )
 
     return {
         "brokerage": total_brokerage,
@@ -185,5 +205,5 @@ def calculate_indian_market_charges(buy_price: float, sell_price: float, quantit
         "gst": gst,
         "sebi_charges": sebi_charges,
         "stamp_duty": stamp_duty,
-        "total_charges": total_charges
+        "total_charges": total_charges,
     }

@@ -1,11 +1,10 @@
 import json
 from pathlib import Path
-import pandas as pd
-from datetime import datetime
 
 TRADES_FILE = Path(__file__).resolve().parent / "data" / "paper_trades.json"
 POSITIONS_FILE = Path(__file__).resolve().parent / "data" / "active_positions_paper.json"
 LEGACY_POSITIONS_FILE = Path(__file__).resolve().parent / "data" / "active_positions.json"
+
 
 def generate_report():
     print("\n" + "=" * 80)
@@ -17,7 +16,7 @@ def generate_report():
     target_pos_file = POSITIONS_FILE if POSITIONS_FILE.exists() else LEGACY_POSITIONS_FILE
     if target_pos_file.exists():
         try:
-            with open(target_pos_file, "r") as f:
+            with open(target_pos_file) as f:
                 active_positions = json.load(f)
         except Exception:
             active_positions = {}
@@ -26,7 +25,7 @@ def generate_report():
     trades = []
     if TRADES_FILE.exists():
         try:
-            with open(TRADES_FILE, "r") as f:
+            with open(TRADES_FILE) as f:
                 trades = json.load(f)
         except Exception:
             trades = []
@@ -52,11 +51,23 @@ def generate_report():
 
     gross_profit = sum(t.get("gross_pnl", t["pnl"]) for t in winning_trades)
     gross_loss = abs(sum(t.get("gross_pnl", t["pnl"]) for t in losing_trades))
-    profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
+    profit_factor = (
+        (gross_profit / gross_loss)
+        if gross_loss > 0
+        else (gross_profit if gross_profit > 0 else 0.0)
+    )
 
     # Expectancy in Rupees
-    avg_win_inr = (sum(t.get("net_pnl", t["pnl"]) for t in winning_trades) / len(winning_trades)) if winning_trades else 0.0
-    avg_loss_inr = (abs(sum(t.get("net_pnl", t["pnl"]) for t in losing_trades)) / len(losing_trades)) if losing_trades else 0.0
+    avg_win_inr = (
+        (sum(t.get("net_pnl", t["pnl"]) for t in winning_trades) / len(winning_trades))
+        if winning_trades
+        else 0.0
+    )
+    avg_loss_inr = (
+        (abs(sum(t.get("net_pnl", t["pnl"]) for t in losing_trades)) / len(losing_trades))
+        if losing_trades
+        else 0.0
+    )
     expectancy_inr = (total_net_pnl / total_trades) if total_trades else 0.0
     payoff_ratio = (avg_win_inr / avg_loss_inr) if avg_loss_inr > 0 else 0.0
 
@@ -87,18 +98,22 @@ def generate_report():
 
     # Summary Dashboard
     print(f"Total Completed Trades : {total_trades}")
-    print(f"Win Rate / Loss Rate   : {win_rate:.1f}% ({len(winning_trades)} wins) / {loss_rate:.1f}% ({len(losing_trades)} losses)")
+    print(
+        f"Win Rate / Loss Rate   : {win_rate:.1f}% ({len(winning_trades)} wins) / {loss_rate:.1f}% ({len(losing_trades)} losses)"
+    )
     print(f"Profit Factor (Gross)  : {profit_factor:.2f}")
-    print(f"Payoff Ratio (Win/Loss): {payoff_ratio:.2f}x (Avg Win: ₹{avg_win_inr:,.2f} | Avg Loss: ₹{avg_loss_inr:,.2f})")
-    print(f"Mathematical Expectancy: {expectancy_r:+.2f} R per trade (Avg Realized: ₹{expectancy_inr:+,.2f} per trade)")
+    print(
+        f"Payoff Ratio (Win/Loss): {payoff_ratio:.2f}x (Avg Win: ₹{avg_win_inr:,.2f} [{avg_win_r:+.2f}R] | Avg Loss: ₹{avg_loss_inr:,.2f} [{avg_loss_r:+.2f}R])"
+    )
+    print(
+        f"Mathematical Expectancy: {expectancy_r:+.2f} R per trade (Avg Realized: ₹{expectancy_inr:+,.2f} per trade)"
+    )
     print(f"Gross Realized P&L     : INR {total_gross_pnl:+,.2f}")
     print(f"Total Frictions/Taxes  : -INR {total_charges:,.2f} (STT + Brokerage + GST + Stamp)")
     print(f"Net Realized P&L       : INR {total_net_pnl:+,.2f}")
     print("-" * 80)
 
     if trades:
-        df = pd.DataFrame(trades)
-
         # -------------------------------------------------------------
         # Slice 1: Expectancy by Symbol (Negative-Edge Pruning)
         # -------------------------------------------------------------
@@ -113,13 +128,17 @@ def generate_report():
             if t.get("net_pnl", t["pnl"]) > 0:
                 sym_summary[s]["wins"] += 1
 
-        print(f"{'Symbol':<12} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15} | {'Edge Status':<12}")
+        print(
+            f"{'Symbol':<12} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15} | {'Edge Status':<12}"
+        )
         print("-" * 75)
         for sym, st in sorted(sym_summary.items(), key=lambda x: x[1]["net_pnl"], reverse=True):
             s_wr = (st["wins"] / st["trades"] * 100) if st["trades"] else 0.0
             s_avg_r = (st["r_sum"] / st["trades"]) if st["trades"] else 0.0
             edge_tag = "Positive ✅" if st["net_pnl"] > 0 else "Negative ❌"
-            print(f"{sym:<12} | {st['trades']:<8} | {s_wr:>6.1f}%    | {s_avg_r:>+6.2f}R  | {st['net_pnl']:>+12,.2f}  | {edge_tag:<12}")
+            print(
+                f"{sym:<12} | {st['trades']:<8} | {s_wr:>6.1f}%    | {s_avg_r:>+6.2f}R  | {st['net_pnl']:>+12,.2f}  | {edge_tag:<12}"
+            )
         print("-" * 75)
 
         # -------------------------------------------------------------
@@ -138,7 +157,9 @@ def generate_report():
             else:
                 bucket_summary["70 - 75"].append(t)
 
-        print(f"{'Score Bucket':<14} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15}")
+        print(
+            f"{'Score Bucket':<14} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15}"
+        )
         print("-" * 65)
         for b_name, b_trades in bucket_summary.items():
             b_cnt = len(b_trades)
@@ -146,17 +167,23 @@ def generate_report():
                 print(f"{b_name:<14} | {0:<8} | {'N/A':<10} | {'N/A':<9} | {'₹0.00':<15}")
                 continue
             b_wins = sum(1 for x in b_trades if x.get("net_pnl", x["pnl"]) > 0)
-            b_wr = (b_wins / b_cnt * 100)
+            b_wr = b_wins / b_cnt * 100
             b_pnl = sum(x.get("net_pnl", x["pnl"]) for x in b_trades)
             b_r = sum(x.get("calc_r", 0.0) for x in b_trades) / b_cnt
-            print(f"{b_name:<14} | {b_cnt:<8} | {b_wr:>6.1f}%    | {b_r:>+6.2f}R  | {b_pnl:>+12,.2f}")
+            print(
+                f"{b_name:<14} | {b_cnt:<8} | {b_wr:>6.1f}%    | {b_r:>+6.2f}R  | {b_pnl:>+12,.2f}"
+            )
         print("-" * 65)
 
         # -------------------------------------------------------------
         # Slice 3: Expectancy by Time of Day
         # -------------------------------------------------------------
         print("\n⏰ SLICE 3: PERFORMANCE BY INTRADAY TIME WINDOW:")
-        session_summary = {"Morning (09:45-11:30)": [], "Afternoon (13:15-15:15)": [], "Other": []}
+        session_summary = {
+            "Morning (09:45-11:30)": [],
+            "Afternoon (13:15-15:15)": [],
+            "Other": [],
+        }
         for t in trades:
             entry_t_str = t.get("entry_time", "")
             if " " in entry_t_str:
@@ -170,17 +197,21 @@ def generate_report():
                 else:
                     session_summary["Other"].append(t)
 
-        print(f"{'Time Window':<26} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15}")
+        print(
+            f"{'Time Window':<26} | {'Trades':<8} | {'Win Rate':<10} | {'Avg R':<9} | {'Net P&L (INR)':<15}"
+        )
         print("-" * 75)
         for s_name, s_trades in session_summary.items():
             s_cnt = len(s_trades)
             if s_cnt == 0:
                 continue
             s_wins = sum(1 for x in s_trades if x.get("net_pnl", x["pnl"]) > 0)
-            s_wr = (s_wins / s_cnt * 100)
+            s_wr = s_wins / s_cnt * 100
             s_pnl = sum(x.get("net_pnl", x["pnl"]) for x in s_trades)
             s_r = sum(x.get("calc_r", 0.0) for x in s_trades) / s_cnt
-            print(f"{s_name:<26} | {s_cnt:<8} | {s_wr:>6.1f}%    | {s_r:>+6.2f}R  | {s_pnl:>+12,.2f}")
+            print(
+                f"{s_name:<26} | {s_cnt:<8} | {s_wr:>6.1f}%    | {s_r:>+6.2f}R  | {s_pnl:>+12,.2f}"
+            )
         print("-" * 75)
 
         # -------------------------------------------------------------
@@ -199,9 +230,13 @@ def generate_report():
 
         print(f"{'Exit Mechanism':<24} | {'Trades':<8} | {'Win Rate':<10} | {'Net P&L (INR)':<15}")
         print("-" * 65)
-        for r_name, r_stats in sorted(exit_summary.items(), key=lambda x: x[1]["net_pnl"], reverse=True):
+        for r_name, r_stats in sorted(
+            exit_summary.items(), key=lambda x: x[1]["net_pnl"], reverse=True
+        ):
             r_wr = (r_stats["wins"] / r_stats["trades"] * 100) if r_stats["trades"] else 0.0
-            print(f"{r_name:<24} | {r_stats['trades']:<8} | {r_wr:>6.1f}%    | {r_stats['net_pnl']:>+12,.2f}")
+            print(
+                f"{r_name:<24} | {r_stats['trades']:<8} | {r_wr:>6.1f}%    | {r_stats['net_pnl']:>+12,.2f}"
+            )
         print("-" * 65)
 
     # Currently Active Positions
@@ -212,11 +247,14 @@ def generate_report():
             planned_r = pos.get("planned_risk", 0.0)
             atr_v = pos.get("atr", 0.0)
             runner_tag = " [A+ Runner 🚀]" if pos.get("is_runner") else ""
-            print(f" • {sym:<12} | Qty: {pos['quantity']:<4} | Buy: ₹{pos['entry_price']:<8.2f} | SL: ₹{pos['stop_loss']:<8.2f} | Target: ₹{pos['target']:<8.2f} | Risk: ₹{planned_r:<6.2f} (ATR: ₹{atr_v:.2f}){runner_tag}")
+            print(
+                f" • {sym:<12} | Qty: {pos['quantity']:<4} | Buy: ₹{pos['entry_price']:<8.2f} | SL: ₹{pos['stop_loss']:<8.2f} | Target: ₹{pos['target']:<8.2f} | Risk: ₹{planned_r:<6.2f} (ATR: ₹{atr_v:.2f}){runner_tag}"
+            )
     else:
         print("\n⏳ Active Open Positions: None (all positions squared off).")
 
     print("=" * 80 + "\n")
+
 
 if __name__ == "__main__":
     generate_report()

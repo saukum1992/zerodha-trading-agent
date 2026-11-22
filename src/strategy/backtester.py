@@ -1,8 +1,10 @@
 from dataclasses import dataclass
-from typing import List, Dict, Any
-import numpy as np
+from typing import Any
+
 import pandas as pd
+
 from src.strategy.base_strategy import BaseStrategy
+
 
 @dataclass
 class Trade:
@@ -16,15 +18,16 @@ class Trade:
     return_pct: float
     reason: str
 
+
 class Backtester:
     def __init__(
         self,
         strategy: BaseStrategy,
         initial_capital: float = 100_000.0,
-        risk_per_trade_pct: float = 0.02, # Risk 2% of capital per trade
-        stop_loss_pct: float = 0.03,      # 3% stop loss
-        target_pct: float = 0.06,         # 6% profit target (1:2 Risk/Reward)
-        slippage_brokerage_pct: float = 0.0005 # 0.05% brokerage/slippage
+        risk_per_trade_pct: float = 0.02,  # Risk 2% of capital per trade
+        stop_loss_pct: float = 0.03,  # 3% stop loss
+        target_pct: float = 0.06,  # 6% profit target (1:2 Risk/Reward)
+        slippage_brokerage_pct: float = 0.0005,  # 0.05% brokerage/slippage
     ):
         self.strategy = strategy
         self.initial_capital = initial_capital
@@ -33,11 +36,11 @@ class Backtester:
         self.target_pct = target_pct
         self.slippage_brokerage_pct = slippage_brokerage_pct
 
-    def run(self, symbol: str, df: pd.DataFrame) -> Dict[str, Any]:
+    def run(self, symbol: str, df: pd.DataFrame) -> dict[str, Any]:
         data = self.strategy.generate_signals(df)
-        
+
         capital = self.initial_capital
-        trades: List[Trade] = []
+        trades: list[Trade] = []
         equity_curve = [capital]
         in_position = False
         entry_price = 0.0
@@ -56,7 +59,7 @@ class Backtester:
                     risk_amount = capital * self.risk_per_trade_pct
                     sl_distance = close_price * self.stop_loss_pct
                     quantity = max(1, int(risk_amount / sl_distance))
-                    
+
                     # Ensure position doesn't exceed total capital
                     if quantity * close_price > capital:
                         quantity = max(1, int(capital / close_price))
@@ -90,18 +93,20 @@ class Backtester:
                     pnl = (exit_price - entry_price) * quantity
                     return_pct = ((exit_price - entry_price) / entry_price) * 100
                     capital += pnl
-                    
-                    trades.append(Trade(
-                        symbol=symbol,
-                        entry_date=entry_date,
-                        exit_date=current_date,
-                        entry_price=round(entry_price, 2),
-                        exit_price=round(exit_price, 2),
-                        quantity=quantity,
-                        pnl=round(pnl, 2),
-                        return_pct=round(return_pct, 2),
-                        reason=exit_reason
-                    ))
+
+                    trades.append(
+                        Trade(
+                            symbol=symbol,
+                            entry_date=entry_date,
+                            exit_date=current_date,
+                            entry_price=round(entry_price, 2),
+                            exit_price=round(exit_price, 2),
+                            quantity=quantity,
+                            pnl=round(pnl, 2),
+                            return_pct=round(return_pct, 2),
+                            reason=exit_reason,
+                        )
+                    )
                     in_position = False
 
             equity_curve.append(capital)
@@ -116,7 +121,11 @@ class Backtester:
 
         gross_profit = sum(t.pnl for t in winning_trades)
         gross_loss = abs(sum(t.pnl for t in losing_trades))
-        profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
+        profit_factor = (
+            (gross_profit / gross_loss)
+            if gross_loss > 0
+            else (gross_profit if gross_profit > 0 else 0.0)
+        )
 
         # Max Drawdown
         equity_series = pd.Series(equity_curve)
@@ -135,5 +144,5 @@ class Backtester:
             "win_rate": round(win_rate, 2),
             "profit_factor": round(profit_factor, 2),
             "max_drawdown_pct": round(max_drawdown, 2),
-            "trades": trades
+            "trades": trades,
         }

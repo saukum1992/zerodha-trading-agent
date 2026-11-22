@@ -1,11 +1,12 @@
-import os
 import json
+import os
 import threading
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from datetime import datetime, timedelta, date
-from typing import Optional, Dict, Tuple, List, Any
+
 import pandas as pd
+import pytz
 import yfinance as yf
 
 from src import config
@@ -13,6 +14,7 @@ from src.auth import get_kite_client
 
 _kite_rate_limiter_lock = threading.Lock()
 _last_kite_request_time = 0.0
+
 
 def _throttle_kite_request(min_interval: float = 0.35):
     """
@@ -27,14 +29,17 @@ def _throttle_kite_request(min_interval: float = 0.35):
             time.sleep(min_interval - elapsed)
         _last_kite_request_time = time.time()
 
+
 CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "historical"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
-INSTRUMENTS_CACHE_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "instruments_cache.json"
+INSTRUMENTS_CACHE_FILE = (
+    Path(__file__).resolve().parent.parent.parent / "data" / "instruments_cache.json"
+)
 
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
     "TATAMOTOR": "TMPV",
-    "HFCL": "HFCL-BE",     # HFCL is currently traded under NSE Trade-for-Trade (BE) surveillance series
+    "HFCL": "HFCL-BE",  # HFCL is currently traded under NSE Trade-for-Trade (BE) surveillance series
     "^NSEI": "NIFTY 50",
     "NIFTY": "NIFTY 50",
     "^INDIAVIX": "INDIA VIX",
@@ -54,8 +59,9 @@ INTERVAL_MAP_ZERODHA = {
     "d": "day",
 }
 
-_token_map_memory: Optional[Dict[str, int]] = None
+_token_map_memory: dict[str, int] | None = None
 _kite_client = None
+
 
 def _get_kite():
     global _kite_client
@@ -63,7 +69,8 @@ def _get_kite():
         _kite_client = get_kite_client()
     return _kite_client
 
-def get_instrument_token_map() -> Dict[str, int]:
+
+def get_instrument_token_map() -> dict[str, int]:
     """
     Returns symbol -> instrument_token mapping from Zerodha NSE master list.
     Caches to data/instruments_cache.json to avoid querying on every restart.
@@ -77,9 +84,11 @@ def get_instrument_token_map() -> Dict[str, int]:
         try:
             mtime = datetime.fromtimestamp(os.path.getmtime(INSTRUMENTS_CACHE_FILE)).date()
             if mtime == date.today():
-                with open(INSTRUMENTS_CACHE_FILE, "r") as f:
-                    _token_map_memory = json.load(f)
-                    return _token_map_memory
+                with open(INSTRUMENTS_CACHE_FILE) as f:
+                    cached_data = json.load(f)
+                    if isinstance(cached_data, dict):
+                        _token_map_memory = cached_data
+                        return _token_map_memory
         except Exception:
             pass
 
@@ -117,6 +126,7 @@ def get_instrument_token_map() -> Dict[str, int]:
         print(f"[Warning] Could not fetch Zerodha instruments list: {e}")
         return {}
 
+
 def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
     """
     Fetches real-time exchange candles directly from Zerodha Kite Connect Historical Data API.
@@ -136,7 +146,9 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
                 break
 
     if not token:
-        raise ValueError(f"No Zerodha instrument token found for '{symbol}' (looked up '{lookup_sym}')")
+        raise ValueError(
+            f"No Zerodha instrument token found for '{symbol}' (looked up '{lookup_sym}')"
+        )
 
     kite_interval = INTERVAL_MAP_ZERODHA.get(interval.lower(), "15minute")
 
@@ -162,27 +174,30 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
         instrument_token=token,
         from_date=from_dt.strftime("%Y-%m-%d"),
         to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
-        interval=kite_interval
+        interval=kite_interval,
     )
 
     if not raw_data:
         raise ValueError(f"Zerodha returned empty candle array for {symbol} (token {token})")
 
     df = pd.DataFrame(raw_data)
-    df.rename(columns={
-        "date": "Datetime",
-        "open": "Open",
-        "high": "High",
-        "low": "Low",
-        "close": "Close",
-        "volume": "Volume"
-    }, inplace=True)
+    df.rename(
+        columns={
+            "date": "Datetime",
+            "open": "Open",
+            "high": "High",
+            "low": "Low",
+            "close": "Close",
+            "volume": "Volume",
+        },
+        inplace=True,
+    )
     df.set_index("Datetime", inplace=True)
-    df.index = pd.to_datetime(df.index)
-    if df.index.tz is None:
-        df.index = df.index.tz_localize("Asia/Kolkata")
+    dt_index = pd.to_datetime(df.index)
+    if dt_index.tz is None:
+        df.index = dt_index.tz_localize("Asia/Kolkata")
     else:
-        df.index = df.index.tz_convert("Asia/Kolkata")
+        df.index = dt_index.tz_convert("Asia/Kolkata")
     df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     df.dropna(inplace=True)
 
@@ -191,9 +206,13 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
 
     # Data Integrity Checks:
     # 1. Zero-volume check on latest completed bar (Equities only; indices report 0 volume)
-    is_index = any(idx_name in clean_sym for idx_name in ("NIFTY", "VIX", "SENSEX", "BANKNIFTY", "^"))
+    is_index = any(
+        idx_name in clean_sym for idx_name in ("NIFTY", "VIX", "SENSEX", "BANKNIFTY", "^")
+    )
     if not is_index and df["Volume"].iloc[-1] <= 0 and df["Volume"].iloc[-2] <= 0:
-        raise ValueError(f"Zero traded volume detected across recent candles for equity {symbol} (Illiquid feed)")
+        raise ValueError(
+            f"Zero traded volume detected across recent candles for equity {symbol} (Illiquid feed)"
+        )
 
     # 2. Check for NaN or inf values in OHLC
     if df[["Open", "High", "Low", "Close"]].isna().any().any():
@@ -206,7 +225,7 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     market_start = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
     market_end = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
     if is_weekday and (market_start <= now_ist <= market_end):
-        last_candle_time = df.index[-1]
+        last_candle_time = pd.Timestamp(df.index[-1]).to_pydatetime()
         elapsed_mins = (now_ist - last_candle_time).total_seconds() / 60.0
         max_allowed_delay = 35.0 if "15" in interval else 15.0
         if elapsed_mins > max_allowed_delay:
@@ -222,6 +241,7 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
 
     return df
 
+
 def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
     """
     Fetches historical OHLCV data using Yahoo Finance (free fallback).
@@ -230,7 +250,11 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
     if clean_symbol in SYMBOL_ALIASES:
         clean_symbol = SYMBOL_ALIASES[clean_symbol]
 
-    if not clean_symbol.endswith(".NS") and not clean_symbol.endswith(".BO") and not clean_symbol.startswith("^"):
+    if (
+        not clean_symbol.endswith(".NS")
+        and not clean_symbol.endswith(".BO")
+        and not clean_symbol.startswith("^")
+    ):
         ticker_symbol = f"{clean_symbol}.NS"
     else:
         ticker_symbol = clean_symbol
@@ -255,7 +279,10 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
     df.to_csv(cache_file)
     return df
 
-def check_unexplained_corporate_action_gap(df: pd.DataFrame, max_gap_pct: float = 0.10) -> Tuple[bool, str]:
+
+def check_unexplained_corporate_action_gap(
+    df: pd.DataFrame, max_gap_pct: float = 0.10
+) -> tuple[bool, str]:
     """
     Detects artificial price gaps caused by unadjusted stock splits, bonus issues,
     or corporate actions in historical candles that distort ATR, SuperTrend, and indicators.
@@ -266,12 +293,16 @@ def check_unexplained_corporate_action_gap(df: pd.DataFrame, max_gap_pct: float 
     closes = df["Close"].values
     opens = df["Open"].values
     for i in range(1, len(df)):
-        if closes[i-1] <= 0:
+        if closes[i - 1] <= 0:
             continue
-        gap = abs(opens[i] - closes[i-1]) / closes[i-1]
+        gap = abs(opens[i] - closes[i - 1]) / closes[i - 1]
         if gap >= max_gap_pct:
-            return True, f"Unadjusted corporate action gap detected ({gap*100:.1f}% jump between bars)"
+            return (
+                True,
+                f"Unadjusted corporate action gap detected ({gap * 100:.1f}% jump between bars)",
+            )
     return False, "No artificial gaps"
+
 
 def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15m") -> pd.DataFrame:
     """

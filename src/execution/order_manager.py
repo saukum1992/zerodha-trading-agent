@@ -1,20 +1,21 @@
-import os
 import json
-import uuid
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Any
+
 import pytz
+
+from src import config
+from src.auth import get_kite_client
+from src.execution.risk_manager import RiskManager
 
 IST = pytz.timezone("Asia/Kolkata")
 
-from src.auth import get_kite_client
-from src import config
-from src.execution.risk_manager import RiskManager
-
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
 
 def snap_to_tick(price: float, tick_size: float = 0.05) -> float:
     """Snaps price to NSE standard ₹0.05 tick size."""
@@ -22,12 +23,14 @@ def snap_to_tick(price: float, tick_size: float = 0.05) -> float:
         return 0.0
     return round(round(price / tick_size) * tick_size, 2)
 
+
 class OrderManager:
     """
     Unified Order Management System supporting both PAPER and LIVE execution.
     Complies with NSE Cash Equity regulations (SL-Limit, ₹0.05 tick snapping, order polling,
     broker state reconciliation, idempotent client order tags, and post-exit cooldowns).
     """
+
     def __init__(self, mode: str = config.TRADING_MODE, kite_client: Any = None):
         self.mode = mode.upper()
         if kite_client is not None:
@@ -48,10 +51,10 @@ class OrderManager:
         self.max_daily_orders = 30
         self.orders_today_count = 0
         self.orders_today_date = datetime.now(IST).date()
-        self.cooldown_tracker: Dict[str, datetime] = {}
+        self.cooldown_tracker: dict[str, datetime] = {}
         self.cooldown_duration_minutes = 30
 
-    def is_in_cooldown(self, symbol: str) -> Tuple[bool, str]:
+    def is_in_cooldown(self, symbol: str) -> tuple[bool, str]:
         """Checks if a symbol is in post-exit cooldown to prevent immediate re-entry whipsaws."""
         clean_sym = symbol.upper().strip()
         last_exit = self.cooldown_tracker.get(clean_sym)
@@ -66,7 +69,9 @@ class OrderManager:
         """Sets post-exit cooldown timestamp."""
         self.cooldown_tracker[symbol.upper().strip()] = datetime.now()
 
-    def reconcile_with_broker(self, active_positions: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    def reconcile_with_broker(
+        self, active_positions: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """
         Reconciles local active_positions dictionary against Zerodha Kite's live net positions.
         The broker's order/position state is the ground truth (broker wins!).
@@ -78,9 +83,9 @@ class OrderManager:
         try:
             broker_positions = self.kite.positions().get("net", [])
             live_net_map = {
-                pos["tradingsymbol"]: pos 
-                for pos in broker_positions 
-                if pos.get("product") == "MIS" and pos.get("quantity", 0) > 0 # Long-only agent
+                pos["tradingsymbol"]: pos
+                for pos in broker_positions
+                if pos.get("product") == "MIS" and pos.get("quantity", 0) > 0  # Long-only agent
             }
 
             reconciled = dict(active_positions)
@@ -91,7 +96,9 @@ class OrderManager:
             for symbol in list(reconciled.keys()):
                 tsym = SYMBOL_ALIASES.get(symbol, symbol)
                 if tsym not in live_net_map and symbol not in live_net_map:
-                    print(f"⚠️ [Broker Reconciliation] Local position {symbol} was closed on Zerodha (Exchange SL or external fill). Syncing state.")
+                    print(
+                        f"⚠️ [Broker Reconciliation] Local position {symbol} was closed on Zerodha (Exchange SL or external fill). Syncing state."
+                    )
                     closed_info = dict(reconciled[symbol])
                     exit_price = closed_info.get("stop_loss", closed_info.get("entry_price", 0.0))
                     sl_id = closed_info.get("sl_order_id")
@@ -111,13 +118,17 @@ class OrderManager:
             for tsym, b_pos in live_net_map.items():
                 qty = b_pos.get("quantity", 0)
                 if qty <= 0:
-                    print(f"🚨 [UNMANAGED SHORT DETECTED] Broker reports non-positive quantity ({qty}) for {tsym}. Ignoring.")
+                    print(
+                        f"🚨 [UNMANAGED SHORT DETECTED] Broker reports non-positive quantity ({qty}) for {tsym}. Ignoring."
+                    )
                     continue
 
                 buy_price = float(b_pos.get("average_price", 0.0))
                 clean_sym = tsym.replace("-BE", "").replace("-BZ", "").replace("-SM", "")
                 if clean_sym not in reconciled and tsym not in reconciled:
-                    print(f"⚠️ [Broker Reconciliation] Detected unmanaged open position on Zerodha: {tsym} ({qty} shares @ ₹{buy_price:,.2f}). Importing to active positions.")
+                    print(
+                        f"⚠️ [Broker Reconciliation] Detected unmanaged open position on Zerodha: {tsym} ({qty} shares @ ₹{buy_price:,.2f}). Importing to active positions."
+                    )
                     reconciled[clean_sym] = {
                         "symbol": clean_sym,
                         "entry_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -128,7 +139,7 @@ class OrderManager:
                         "peak_price": buy_price,
                         "sector": "General",
                         "order_id": None,
-                        "sl_order_id": None
+                        "sl_order_id": None,
                     }
 
             return reconciled, closed_detected
@@ -139,7 +150,7 @@ class OrderManager:
     def _load_orders(self):
         if self.orders_log_file.exists():
             try:
-                with open(self.orders_log_file, "r") as f:
+                with open(self.orders_log_file) as f:
                     self.orders = json.load(f)
             except Exception:
                 self.orders = []
@@ -156,20 +167,21 @@ class OrderManager:
     def place_order(
         self,
         symbol: str,
-        transaction_type: str, # BUY or SELL
+        transaction_type: str,  # BUY or SELL
         quantity: int,
-        order_type: str = "MARKET", # MARKET or LIMIT
-        price: Optional[float] = None,
-        product: str = "MIS", # MIS (intraday) or CNC (delivery)
+        order_type: str = "MARKET",  # MARKET or LIMIT
+        price: float | None = None,
+        product: str = "MIS",  # MIS (intraday) or CNC (delivery)
         exchange: str = "NSE",
-        stop_loss_price: Optional[float] = None
-    ) -> Dict[str, Any]:
+        stop_loss_price: float | None = None,
+    ) -> dict[str, Any]:
         """
         Places order in either PAPER mode (simulation) or LIVE mode (Zerodha Kite).
         Enforces strict tick snapping, price validation, and exchange SL-Limit placement.
         """
         # Resolve any symbol aliases and surveillance series (e.g. HFCL -> HFCL-BE, TATAMOTORS -> TMPV)
         from src.strategy.data_loader import SYMBOL_ALIASES, get_instrument_token_map
+
         clean_sym = symbol.upper().strip()
         trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
         if "-" not in trading_symbol:
@@ -194,7 +206,9 @@ class OrderManager:
         if not exec_price or exec_price <= 0:
             try:
                 quote = self.kite.quote(f"{exchange}:{trading_symbol}")
-                exec_price = float(quote.get(f"{exchange}:{trading_symbol}", {}).get("last_price", 0.0))
+                exec_price = float(
+                    quote.get(f"{exchange}:{trading_symbol}", {}).get("last_price", 0.0)
+                )
             except Exception:
                 exec_price = 0.0
 
@@ -210,9 +224,11 @@ class OrderManager:
         deployed_capital = 0.0
         try:
             if self.positions_log_file.exists():
-                with open(self.positions_log_file, "r") as f:
+                with open(self.positions_log_file) as f:
                     pos_data = json.load(f)
-                    deployed_capital = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in pos_data.values())
+                    deployed_capital = sum(
+                        p.get("quantity", 0) * p.get("entry_price", 0.0) for p in pos_data.values()
+                    )
         except Exception:
             deployed_capital = 0.0
 
@@ -243,7 +259,7 @@ class OrderManager:
             price=exec_price,
             stop_loss_price=stop_loss_price,
             available_margin=available_margin if self.mode == "LIVE" else 999999.0,
-            deployed_capital=deployed_capital
+            deployed_capital=deployed_capital,
         )
 
         if not allowed:
@@ -265,7 +281,7 @@ class OrderManager:
                 "quantity": quantity,
                 "filled_quantity": quantity,
                 "average_price": exec_price,
-                "status": "COMPLETE"
+                "status": "COMPLETE",
             }
             self.orders.append(simulated_order)
             self._save_orders()
@@ -274,15 +290,24 @@ class OrderManager:
 
             print("\n" + "=" * 55)
             print(f"📝 [{self.mode} TRADE EXECUTED] Order ID: {order_id}")
-            print(f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{exec_price:,.2f} ({product})")
+            print(
+                f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{exec_price:,.2f} ({product})"
+            )
             print("=" * 55)
-            return {"status": "success", "order_id": order_id, "mode": self.mode, "price": exec_price}
+            return {
+                "status": "success",
+                "order_id": order_id,
+                "mode": self.mode,
+                "price": exec_price,
+            }
 
         elif self.mode == "LIVE":
             print(f"\n⚠️ [LIVE ORDER] Submitting REAL ORDER to Zerodha {exchange}...")
 
             sdk_variety = self.kite.VARIETY_REGULAR
-            sdk_exchange = getattr(self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE)
+            sdk_exchange = getattr(
+                self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE
+            )
             sdk_trans_type = getattr(self.kite, f"TRANSACTION_TYPE_{transaction_type.upper()}")
             sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}")
             sdk_order_type = getattr(self.kite, f"ORDER_TYPE_{order_type.upper()}")
@@ -292,18 +317,22 @@ class OrderManager:
                 try:
                     positions = self.kite.positions().get("net", [])
                     matching_pos = [
-                        p for p in positions 
-                        if p.get("tradingsymbol") == trading_symbol and p.get("product") == sdk_product
+                        p
+                        for p in positions
+                        if p.get("tradingsymbol") == trading_symbol
+                        and p.get("product") == sdk_product
                     ]
                     broker_net_qty = matching_pos[0].get("quantity", 0) if matching_pos else 0
                     if broker_net_qty <= 0:
-                        print(f"🛡️ [Exit Race Guard] Net position for {trading_symbol} is already {broker_net_qty} on broker. Aborting SELL to prevent accidental short position.")
+                        print(
+                            f"🛡️ [Exit Race Guard] Net position for {trading_symbol} is already {broker_net_qty} on broker. Aborting SELL to prevent accidental short position."
+                        )
                         return {
                             "status": "success",
                             "reason": "Position already closed on exchange (Zero net quantity)",
                             "price": exec_price,
                             "quantity": 0,
-                            "mode": "LIVE"
+                            "mode": "LIVE",
                         }
                     # Cap quantity to actual net position on broker
                     quantity = min(quantity, broker_net_qty)
@@ -323,7 +352,7 @@ class OrderManager:
                 order_type=sdk_order_type,
                 price=limit_price,
                 validity=self.kite.VALIDITY_DAY,
-                tag=client_tag
+                tag=client_tag,
             )
             if transaction_type.upper() == "BUY":
                 self.orders_today_count += 1
@@ -335,7 +364,9 @@ class OrderManager:
             print(f"🔍 Order {order_id} status: {status}")
 
             if status != "COMPLETE":
-                print(f"❌ [LIVE Order Unfilled] Order {order_id} status is {status}. Cancelling working order...")
+                print(
+                    f"❌ [LIVE Order Unfilled] Order {order_id} status is {status}. Cancelling working order..."
+                )
                 try:
                     self.kite.cancel_order(variety=sdk_variety, order_id=order_id)
                 except Exception as ce:
@@ -346,7 +377,9 @@ class OrderManager:
                 post_cancel_status, post_order = self._poll_order_status(order_id, max_retries=2)
                 partial_qty = int(post_order.get("filled_quantity", 0))
                 if partial_qty > 0:
-                    print(f"⚠️ [Partial Fill Detected] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately...")
+                    print(
+                        f"⚠️ [Partial Fill Detected] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately..."
+                    )
                     try:
                         self.kite.place_order(
                             variety=self.kite.VARIETY_REGULAR,
@@ -356,7 +389,7 @@ class OrderManager:
                             quantity=partial_qty,
                             product=sdk_product,
                             order_type=self.kite.ORDER_TYPE_MARKET,
-                            validity=self.kite.VALIDITY_DAY
+                            validity=self.kite.VALIDITY_DAY,
                         )
                     except Exception as fe:
                         print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
@@ -365,7 +398,7 @@ class OrderManager:
                     "status": "rejected",
                     "reason": f"Order {order_id} timed out / cancelled on exchange (status: {status})",
                     "order_id": order_id,
-                    "mode": "LIVE"
+                    "mode": "LIVE",
                 }
 
             filled_qty = int(last_order.get("filled_quantity", quantity))
@@ -376,7 +409,7 @@ class OrderManager:
                     "status": "rejected",
                     "reason": f"Order {order_id} filled quantity is 0",
                     "order_id": order_id,
-                    "mode": "LIVE"
+                    "mode": "LIVE",
                 }
 
             # Place exchange-side Stop-Loss Limit (SL) order immediately using confirmed filled quantity
@@ -397,12 +430,18 @@ class OrderManager:
                         order_type=self.kite.ORDER_TYPE_SL,
                         price=sl_limit_price,
                         trigger_price=trigger_price,
-                        validity=self.kite.VALIDITY_DAY
+                        validity=self.kite.VALIDITY_DAY,
                     )
-                    print(f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}")
+                    print(
+                        f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}"
+                    )
                 except Exception as e:
-                    print(f"🚨 [CRITICAL: SL-Limit Failed] Could not place exchange SL-Limit order for {trading_symbol}: {e}")
-                    print(f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order...")
+                    print(
+                        f"🚨 [CRITICAL: SL-Limit Failed] Could not place exchange SL-Limit order for {trading_symbol}: {e}"
+                    )
+                    print(
+                        f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order..."
+                    )
                     try:
                         flatten_res = self.kite.place_order(
                             variety=self.kite.VARIETY_REGULAR,
@@ -412,9 +451,11 @@ class OrderManager:
                             quantity=filled_qty,
                             product=sdk_product,
                             order_type=self.kite.ORDER_TYPE_MARKET,
-                            validity=self.kite.VALIDITY_DAY
+                            validity=self.kite.VALIDITY_DAY,
                         )
-                        print(f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk.")
+                        print(
+                            f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk."
+                        )
                     except Exception as fe:
                         print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
 
@@ -422,21 +463,26 @@ class OrderManager:
                         "status": "rejected",
                         "reason": f"SL-Limit placement failed ({e}); position auto-flattened",
                         "order_id": order_id,
-                        "mode": "LIVE"
+                        "mode": "LIVE",
                     }
 
             return {
-                "status": "success", 
-                "order_id": order_id, 
+                "status": "success",
+                "order_id": order_id,
                 "sl_order_id": sl_order_id,
                 "price": avg_price,
                 "quantity": filled_qty,
-                "mode": "LIVE"
+                "mode": "LIVE",
             }
 
-    def _poll_order_status(self, order_id: str, max_retries: int = 5) -> Tuple[str, Dict[str, Any]]:
+        return {
+            "status": "rejected",
+            "reason": f"Unknown trading mode: {self.mode}",
+        }
+
+    def _poll_order_status(self, order_id: str, max_retries: int = 5) -> tuple[str, dict[str, Any]]:
         """Polls Zerodha order history to confirm completion status and fill details."""
-        last_entry: Dict[str, Any] = {}
+        last_entry: dict[str, Any] = {}
         for _ in range(max_retries):
             try:
                 hist = self.kite.order_history(order_id)
@@ -477,9 +523,11 @@ class OrderManager:
                     order_id=order_id,
                     trigger_price=trigger_price,
                     price=limit_price,
-                    order_type=self.kite.ORDER_TYPE_SL
+                    order_type=self.kite.ORDER_TYPE_SL,
                 )
-                print(f"🛡️ [Exchange SL-Limit Modified] Order {order_id} updated: Trigger ₹{trigger_price:,.2f}, Limit ₹{limit_price:,.2f}")
+                print(
+                    f"🛡️ [Exchange SL-Limit Modified] Order {order_id} updated: Trigger ₹{trigger_price:,.2f}, Limit ₹{limit_price:,.2f}"
+                )
                 return True
             except Exception as e:
                 print(f"[Warning] Failed to modify exchange SL order {order_id}: {e}")
@@ -492,7 +540,8 @@ class OrderManager:
             return self.orders
         else:
             try:
-                return self.kite.orders()
+                res = self.kite.orders()
+                return res if isinstance(res, list) else []
             except Exception:
                 return []
 
@@ -517,7 +566,7 @@ class OrderManager:
                         transaction_type=side,
                         quantity=qty,
                         order_type="MARKET",
-                        product="MIS"
+                        product="MIS",
                     )
                     closed_orders.append(res)
         except Exception as e:

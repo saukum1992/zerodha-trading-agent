@@ -1,33 +1,34 @@
-import time
 import json
-import argparse
-from pathlib import Path
-from datetime import datetime, time as dtime, date
-from typing import List, Dict, Any, Optional
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime
+from datetime import time as dtime
+from pathlib import Path
+from typing import Any
+
 import pytz
 
 from src import config
+from src.alerts.telegram_notifier import TelegramNotifier
 from src.auth import get_kite_client
-from src.strategy.data_loader import get_historical_candles
-from src.strategy.strategies import (
-    RSIMeanReversionStrategy, 
-    SuperTrendStrategy, 
-    EMACrossoverStrategy, 
-    EnsembleMultiStrategy
-)
-from src.strategy.indicators import (
-    calculate_vwap, 
-    calculate_atr, 
-    calculate_relative_strength, 
-    calculate_adx,
-    calculate_relative_volume,
-    calculate_indian_market_charges
-)
-from src.strategy.market_regime import MarketRegimeDetector
 from src.execution.order_manager import OrderManager
 from src.news.news_fetcher import fetch_stock_news
-from src.alerts.telegram_notifier import TelegramNotifier
+from src.strategy.data_loader import get_historical_candles
+from src.strategy.indicators import (
+    calculate_adx,
+    calculate_atr,
+    calculate_indian_market_charges,
+    calculate_relative_strength,
+    calculate_relative_volume,
+    calculate_vwap,
+)
+from src.strategy.market_regime import MarketRegimeDetector
+from src.strategy.strategies import (
+    EMACrossoverStrategy,
+    EnsembleMultiStrategy,
+    RSIMeanReversionStrategy,
+    SuperTrendStrategy,
+)
 
 IST = pytz.timezone("Asia/Kolkata")
 MARKET_OPEN = dtime(9, 15)
@@ -91,22 +92,24 @@ NSE_HOLIDAYS_2024_2027 = {
     date(2026, 11, 24): "Gurunanak Jayanti",
     date(2026, 12, 25): "Christmas",
     # 2027
-    date(2027, 1, 26): "Republic Day"
+    date(2027, 1, 26): "Republic Day",
 }
+
 
 class TradingAgent:
     """
     Autonomous Trading Agent that monitors a watchlist, runs strategy analysis,
     and executes trades according to risk limits.
     """
+
     def __init__(
         self,
         strategy_name: str = "ensemble",
-        watchlist: List[str] = None,
+        watchlist: list[str] | None = None,
         mode: str = config.TRADING_MODE,
         interval: str = "15m",
         period: str = "1mo",
-        use_news_filter: bool = config.USE_NEWS_FILTER
+        use_news_filter: bool = config.USE_NEWS_FILTER,
     ):
         self.mode = mode.upper()
         self.watchlist = watchlist or config.load_watchlist_from_file()
@@ -150,7 +153,7 @@ class TradingAgent:
 
         # Flush stale offline Telegram messages on startup so only fresh live commands execute
         self.notifier.poll_commands()
-        
+
         # Select strategy
         strat_key = strategy_name.lower().strip()
         if strat_key == "supertrend":
@@ -183,16 +186,16 @@ class TradingAgent:
         self.trades_log_file = DATA_DIR / f"{mode_suffix}_trades.json"
 
         # Persistent tracking of active positions opened by this agent
-        self.active_positions: Dict[str, Dict[str, Any]] = self._load_active_positions()
+        self.active_positions: dict[str, dict[str, Any]] = self._load_active_positions()
 
         # Broker State Reconciliation on startup (Broker is single source of truth in LIVE mode)
         self.active_positions, _ = self.order_manager.reconcile_with_broker(self.active_positions)
         self._save_active_positions()
 
-    def _load_active_positions(self) -> Dict[str, Any]:
+    def _load_active_positions(self) -> dict[str, Any]:
         if self.positions_log_file.exists():
             try:
-                with open(self.positions_log_file, "r") as f:
+                with open(self.positions_log_file) as f:
                     return json.load(f)
             except Exception:
                 return {}
@@ -205,12 +208,12 @@ class TradingAgent:
         except Exception as e:
             print(f"[Warning] Failed to save active positions: {e}")
 
-    def _record_closed_trade(self, trade_record: Dict[str, Any]):
+    def _record_closed_trade(self, trade_record: dict[str, Any]):
         """Persists completed roundtrip trade into mode-specific trades ledger."""
         trades = []
         if self.trades_log_file.exists():
             try:
-                with open(self.trades_log_file, "r") as f:
+                with open(self.trades_log_file) as f:
                     trades = json.load(f)
             except Exception:
                 trades = []
@@ -220,7 +223,9 @@ class TradingAgent:
                 json.dump(trades, f, indent=2, default=str)
         except Exception as e:
             print(f"[Warning] Failed to record closed trade: {e}")
-        print(f"💾 [Trade Logged] PnL: INR {trade_record['pnl']:+,.2f} ({trade_record['return_pct']:+,.2f}%) [{self.mode}]")
+        print(
+            f"💾 [Trade Logged] PnL: INR {trade_record['pnl']:+,.2f} ({trade_record['return_pct']:+,.2f}%) [{self.mode}]"
+        )
 
     def is_market_open(self) -> tuple[bool, str]:
         """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE holiday."""
@@ -232,7 +237,10 @@ class TradingAgent:
         today = now.date()
         max_holiday = max(NSE_HOLIDAYS_2024_2027.keys())
         if today > max_holiday:
-            return False, f"Holiday calendar expired (covered through {max_holiday}). Circular update required."
+            return (
+                False,
+                f"Holiday calendar expired (covered through {max_holiday}). Circular update required.",
+            )
 
         if today in NSE_HOLIDAYS_2024_2027:
             holiday_name = NSE_HOLIDAYS_2024_2027[today]
@@ -240,7 +248,10 @@ class TradingAgent:
 
         current_time = now.time()
         if not (MARKET_OPEN <= current_time <= MARKET_CLOSE):
-            return False, f"Outside operating hours ({current_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)"
+            return (
+                False,
+                f"Outside operating hours ({current_time.strftime('%H:%M:%S')} IST, Open: 09:15 - 15:30 IST)",
+            )
 
         return True, "Market is Open"
 
@@ -279,6 +290,7 @@ class TradingAgent:
             exit_price = entry
             try:
                 from src.strategy.data_loader import SYMBOL_ALIASES
+
                 trading_symbol = SYMBOL_ALIASES.get(symbol.upper(), symbol.upper())
                 quote = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
                 exit_price = float(quote.get(f"NSE:{trading_symbol}", {}).get("last_price", entry))
@@ -291,12 +303,14 @@ class TradingAgent:
                 quantity=qty,
                 order_type="MARKET",
                 price=exit_price,
-                product="MIS"
+                product="MIS",
             )
 
             # Phantom Exit Guard: Only record trade and delete position IF exit confirmed by order manager
             if exit_result.get("status") != "success":
-                print(f"❌ [{self.mode} Square-Off Failed] Exit order for {symbol} failed: {exit_result.get('reason')}. Retaining position in state.")
+                print(
+                    f"❌ [{self.mode} Square-Off Failed] Exit order for {symbol} failed: {exit_result.get('reason')}. Retaining position in state."
+                )
                 continue
 
             actual_exit_price = exit_result.get("price", exit_price)
@@ -308,7 +322,12 @@ class TradingAgent:
             total_charges = charges_info["total_charges"]
             net_pnl = round(gross_pnl - total_charges, 2)
 
-            planned_risk = pos.get("planned_risk", round(abs(entry - pos.get("stop_loss", entry)) * qty, 2))
+            raw_planned_r = pos.get("planned_risk")
+            planned_risk = (
+                float(raw_planned_r)
+                if raw_planned_r is not None
+                else round(abs(entry - float(pos.get("stop_loss", entry))) * qty, 2)
+            )
             r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
 
             trade_record = {
@@ -328,16 +347,22 @@ class TradingAgent:
                 "conviction_score": pos.get("conviction_score", 0.0),
                 "return_pct": ret_pct,
                 "exit_reason": f"Square-Off ({reason})",
-                "mode": self.mode
+                "mode": self.mode,
             }
 
             self._record_closed_trade(trade_record)
             self.order_manager.risk_manager.record_trade_result(net_pnl)
 
             self.notifier.alert_trade_closed(
-                self.mode, symbol, f"Square-Off ({reason})", gross_pnl, ret_pct, actual_exit_price,
-                net_pnl=net_pnl, charges=total_charges,
-                remaining_budget=self.daily_budget
+                self.mode,
+                symbol,
+                f"Square-Off ({reason})",
+                gross_pnl,
+                ret_pct,
+                actual_exit_price,
+                net_pnl=net_pnl,
+                charges=total_charges,
+                remaining_budget=self.daily_budget,
             )
 
             del self.active_positions[symbol]
@@ -370,7 +395,10 @@ class TradingAgent:
         except Exception:
             pass
         fallback_with_leverage = round(self.fallback_daily_budget * self.mis_leverage_multiplier, 2)
-        return fallback_with_leverage, f"Fallback Static Config: ₹{fallback_with_leverage:,.2f} ({self.mis_leverage_multiplier:.1f}x Leverage)"
+        return (
+            fallback_with_leverage,
+            f"Fallback Static Config: ₹{fallback_with_leverage:,.2f} ({self.mis_leverage_multiplier:.1f}x Leverage)",
+        )
 
     def should_square_off(self) -> bool:
         """Checks if it is past intraday cutoff (3:15 PM IST)."""
@@ -396,7 +424,10 @@ class TradingAgent:
             end_t = dtime(14, 15)
 
         if now_t < start_t:
-            return False, f"Morning volatility buffer (09:15 - {self.entry_start_time} IST)"
+            return (
+                False,
+                f"Morning volatility buffer (09:15 - {self.entry_start_time} IST)",
+            )
         if now_t > end_t:
             return False, f"Late intraday decay window (post-{self.entry_end_time} IST)"
 
@@ -408,18 +439,18 @@ class TradingAgent:
                 blackout_start = dtime(b_sh, b_sm)
                 blackout_end = dtime(b_eh, b_em)
                 if blackout_start <= now_t <= blackout_end:
-                    return False, f"Midday lunch consolidation blackout ({self.midday_blackout_start} - {self.midday_blackout_end} IST)"
+                    return (
+                        False,
+                        f"Midday lunch consolidation blackout ({self.midday_blackout_start} - {self.midday_blackout_end} IST)",
+                    )
             except Exception:
                 pass
 
         return True, "Within allowed intraday entry window"
 
     def _scan_symbol_worker(
-        self,
-        symbol: str,
-        with_news: bool,
-        benchmark_df: Optional[Any] = None
-    ) -> Optional[Dict[str, Any]]:
+        self, symbol: str, with_news: bool, benchmark_df: Any | None = None
+    ) -> dict[str, Any] | None:
         """Worker thread to fetch candles, compute strategy consensus, indicators, and news for one stock."""
         try:
             df = get_historical_candles(symbol, period=self.period, interval=self.interval)
@@ -478,16 +509,24 @@ class TradingAgent:
                     news_data = fetch_stock_news(symbol, limit=2)
                     summary = news_data.get("sentiment_summary", {})
                     news_sentiment = summary.get("overall_label", "UNKNOWN")
-                    news_score = float(summary.get("overall_score", summary.get("average_score", 0.0)))
+                    news_score = float(
+                        summary.get("overall_score", summary.get("average_score", 0.0))
+                    )
                     articles = news_data.get("articles", [])
                     if articles:
                         news_headline = articles[0].get("title", "")
                 except Exception:
                     news_sentiment = "UNKNOWN"
 
-            buy_votes = int(signal_candle.get("buy_votes", 0)) if "buy_votes" in signal_candle else 0
-            sell_votes = int(signal_candle.get("sell_votes", 0)) if "sell_votes" in signal_candle else 0
-            rsi_val = round(float(signal_candle.get("rsi", 50.0)), 1) if "rsi" in signal_candle else None
+            buy_votes = (
+                int(signal_candle.get("buy_votes", 0)) if "buy_votes" in signal_candle else 0
+            )
+            sell_votes = (
+                int(signal_candle.get("sell_votes", 0)) if "sell_votes" in signal_candle else 0
+            )
+            rsi_val = (
+                round(float(signal_candle.get("rsi", 50.0)), 1) if "rsi" in signal_candle else None
+            )
             sector = self.stock_sectors.get(symbol, "General")
             vol_val = float(signal_candle.get("Volume", signal_candle.get("volume", 0.0)))
             turnover_15m = round(vol_val * latest_close, 2)
@@ -513,12 +552,12 @@ class TradingAgent:
                 "volume": vol_val,
                 "turnover_15m": turnover_15m,
                 "sector": sector,
-                "df": df
+                "df": df,
             }
         except Exception as e:
             return {"symbol": symbol, "error": str(e)}
 
-    def scan_watchlist(self, with_news: bool = True) -> List[Dict[str, Any]]:
+    def scan_watchlist(self, with_news: bool = True) -> list[dict[str, Any]]:
         """
         Scans all symbols in the watchlist in parallel using ThreadPoolExecutor.
         Achieves ~10x speedup across 40+ stocks.
@@ -532,15 +571,19 @@ class TradingAgent:
         benchmark_df = None
         if self.use_relative_strength:
             try:
-                benchmark_df = get_historical_candles(config.BENCHMARK_INDEX, period="5d", interval=self.interval)
+                benchmark_df = get_historical_candles(
+                    config.BENCHMARK_INDEX, period="5d", interval=self.interval
+                )
             except Exception as e:
-                print(f"[Warning] Could not fetch benchmark {config.BENCHMARK_INDEX} for Relative Strength: {e}")
+                print(
+                    f"[Warning] Could not fetch benchmark {config.BENCHMARK_INDEX} for Relative Strength: {e}"
+                )
 
         # Run concurrent workers across watchlist
         results = {}
         with ThreadPoolExecutor(max_workers=8) as executor:
             future_to_symbol = {
-                executor.submit(self._scan_symbol_worker, sym, with_news, benchmark_df): sym 
+                executor.submit(self._scan_symbol_worker, sym, with_news, benchmark_df): sym
                 for sym in self.watchlist
             }
             for future in as_completed(future_to_symbol):
@@ -554,7 +597,9 @@ class TradingAgent:
         # Data integrity check: abort cycle if too many symbols fail data retrieval
         error_count = sum(1 for r in results.values() if "error" in r)
         if error_count > 5:
-            print(f"\n🚨 [DATA FEED INTEGRITY HALT] {error_count} symbols failed data retrieval (Threshold: 5).")
+            print(
+                f"\n🚨 [DATA FEED INTEGRITY HALT] {error_count} symbols failed data retrieval (Threshold: 5)."
+            )
             print("   Aborting cycle to prevent trading on a corrupted or disrupted exchange feed.")
             return []
 
@@ -575,15 +620,19 @@ class TradingAgent:
 
                 if with_news:
                     if votes_tag:
-                        print(f" • {symbol:<12} | Price: ₹{price:>8.2f} | Consensus: {action:<18} {votes_tag:<24} | News: {news_sentiment}")
+                        print(
+                            f" • {symbol:<12} | Price: ₹{price:>8.2f} | Consensus: {action:<18} {votes_tag:<24} | News: {news_sentiment}"
+                        )
                     else:
-                        print(f" • {symbol:<12} | Price: ₹{price:>8.2f} | Signal: {action:<20} | News: {news_sentiment}")
+                        print(
+                            f" • {symbol:<12} | Price: ₹{price:>8.2f} | Signal: {action:<20} | News: {news_sentiment}"
+                        )
                 else:
                     print(f" • {symbol:<12} | Price: ₹{price:>8.2f} | Signal: {action} {votes_tag}")
 
         return signals
 
-    def calculate_conviction_score(self, item: Dict[str, Any]) -> float:
+    def calculate_conviction_score(self, item: dict[str, Any]) -> float:
         """
         Calculates Quantitative Multi-Factor Conviction Score (0 to 100):
         1. Strategy Consensus (up to 25 pts): 3/3 = 25 pts, 2/3 = 18 pts
@@ -675,7 +724,7 @@ class TradingAgent:
 
         return round(score, 1)
 
-    def monitor_active_positions(self, signals: Optional[List[Dict[str, Any]]] = None) -> int:
+    def monitor_active_positions(self, signals: list[dict[str, Any]] | None = None) -> int:
         """
         PHASE 1: Monitors active positions independently of watchlist scanner results.
         Evaluates dynamic ATR trailing stops, time stops, gap-down SL watchdog, and target exits.
@@ -704,18 +753,22 @@ class TradingAgent:
             if price is None:
                 try:
                     from src.strategy.data_loader import SYMBOL_ALIASES
+
                     trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
                     if self.order_manager.kite is not None:
                         q = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
                         price = float(q.get(f"NSE:{trading_symbol}", {}).get("last_price", 0.0))
                 except Exception as e:
-                    print(f"⚠️ [MONITOR WARNING] Failed to fetch live quote for active position {symbol}: {e}")
+                    print(
+                        f"⚠️ [MONITOR WARNING] Failed to fetch live quote for active position {symbol}: {e}"
+                    )
                     price = None
 
             # Fallback signal calculation for active holding if not present in scan
             if signal == 0:
                 try:
                     from src.strategy.data_loader import get_historical_candles
+
                     df_sym = get_historical_candles(symbol, period="5d", interval=self.interval)
                     if df_sym is not None and len(df_sym) >= 5:
                         df_sym = self.strategy.generate_signals(df_sym)
@@ -728,14 +781,20 @@ class TradingAgent:
             if price is None or price <= 0:
                 sl_order_id = pos.get("sl_order_id")
                 if self.mode == "LIVE" and sl_order_id:
-                    sl_status, sl_details = self.order_manager._poll_order_status(sl_order_id, max_retries=1)
+                    sl_status, sl_details = self.order_manager._poll_order_status(
+                        sl_order_id, max_retries=1
+                    )
                     if sl_status == "COMPLETE":
                         price = float(sl_details.get("average_price", pos.get("entry_price", 0.0)))
                     else:
-                        print(f"⚠️ [PRICE FEED WARNING] Real-time price unavailable for active position {symbol}. Skipping cycle.")
+                        print(
+                            f"⚠️ [PRICE FEED WARNING] Real-time price unavailable for active position {symbol}. Skipping cycle."
+                        )
                         continue
                 else:
-                    print(f"⚠️ [PRICE FEED WARNING] Real-time price unavailable for active position {symbol}. Skipping cycle.")
+                    print(
+                        f"⚠️ [PRICE FEED WARNING] Real-time price unavailable for active position {symbol}. Skipping cycle."
+                    )
                     continue
 
             qty = pos.get("quantity", 0)
@@ -760,7 +819,9 @@ class TradingAgent:
                 if trailed_sl > sl:
                     pos["stop_loss"] = trailed_sl
                     self._save_active_positions()
-                    print(f"📈 [ATR Trailing SL Active] {symbol}: Moved SL upwards to ₹{trailed_sl:,.2f} (Peak: ₹{peak_price:,.2f} | +{profit_in_atr:.1f}x ATR)")
+                    print(
+                        f"📈 [ATR Trailing SL Active] {symbol}: Moved SL upwards to ₹{trailed_sl:,.2f} (Peak: ₹{peak_price:,.2f} | +{profit_in_atr:.1f}x ATR)"
+                    )
                     self.notifier.alert_trailing_sl(symbol, trailed_sl, peak_price)
                     if sl_order_id:
                         self.order_manager.modify_stop_loss(sl_order_id, trailed_sl)
@@ -792,14 +853,20 @@ class TradingAgent:
 
                     # Gap-Down Watchdog: In LIVE mode, check if exchange SL-Limit already filled
                     if self.mode == "LIVE" and sl_order_id:
-                        sl_status, sl_details = self.order_manager._poll_order_status(sl_order_id, max_retries=1)
+                        sl_status, sl_details = self.order_manager._poll_order_status(
+                            sl_order_id, max_retries=1
+                        )
                         if sl_status == "COMPLETE":
                             exchange_sl_already_filled = True
                             actual_fill_price = float(sl_details.get("average_price", sl))
-                            print(f"🛡️ [Exchange SL Confirmed Complete] SL order {sl_order_id} filled @ ₹{actual_fill_price:,.2f}.")
+                            print(
+                                f"🛡️ [Exchange SL Confirmed Complete] SL order {sl_order_id} filled @ ₹{actual_fill_price:,.2f}."
+                            )
                         else:
                             # Price gapped below SL trigger/limit; cancel pending SL to avoid duplicate sell
-                            print(f"⚠️ [Gap-Down Watchdog] Price ₹{price:,.2f} <= SL ₹{sl:,.2f} but SL order is {sl_status}. Cancelling exchange SL and executing market exit...")
+                            print(
+                                f"⚠️ [Gap-Down Watchdog] Price ₹{price:,.2f} <= SL ₹{sl:,.2f} but SL order is {sl_status}. Cancelling exchange SL and executing market exit..."
+                            )
                             self.order_manager.cancel_order(sl_order_id)
                 elif not is_runner and price >= tp:
                     should_exit = True
@@ -822,10 +889,12 @@ class TradingAgent:
                         quantity=qty,
                         order_type="MARKET",
                         price=price,
-                        product="MIS"
+                        product="MIS",
                     )
                     if exit_result.get("status") != "success":
-                        print(f"❌ [Exit Order Failed] Could not exit {symbol}: {exit_result.get('reason')}. Retaining in state.")
+                        print(
+                            f"❌ [Exit Order Failed] Could not exit {symbol}: {exit_result.get('reason')}. Retaining in state."
+                        )
                         continue
                     exit_price_used = exit_result.get("price", price)
 
@@ -837,7 +906,12 @@ class TradingAgent:
                 total_charges = charges_info["total_charges"]
                 net_pnl = round(gross_pnl - total_charges, 2)
 
-                planned_risk = pos.get("planned_risk", round(abs(entry - pos.get("stop_loss", entry)) * qty, 2))
+                raw_planned_r = pos.get("planned_risk")
+                planned_risk = (
+                    float(raw_planned_r)
+                    if raw_planned_r is not None
+                    else round(abs(entry - float(pos.get("stop_loss", entry))) * qty, 2)
+                )
                 r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
 
                 trade_record = {
@@ -857,7 +931,7 @@ class TradingAgent:
                     "conviction_score": pos.get("conviction_score", 0.0),
                     "return_pct": ret_pct,
                     "exit_reason": exit_reason,
-                    "mode": self.mode
+                    "mode": self.mode,
                 }
                 del self.active_positions[symbol]
                 self._save_active_positions()
@@ -866,25 +940,36 @@ class TradingAgent:
                 self.order_manager.risk_manager.record_trade_result(net_pnl)
                 self.order_manager.set_cooldown(symbol)
 
-                deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+                deployed = sum(
+                    p.get("quantity", 0) * p.get("entry_price", 0.0)
+                    for p in self.active_positions.values()
+                )
                 pending_budget = max(0.0, self.daily_budget - deployed)
 
                 self.notifier.alert_trade_closed(
-                    self.mode, symbol, exit_reason, gross_pnl, ret_pct, exit_price_used,
-                    net_pnl=net_pnl, charges=total_charges,
-                    remaining_budget=pending_budget
+                    self.mode,
+                    symbol,
+                    exit_reason,
+                    gross_pnl,
+                    ret_pct,
+                    exit_price_used,
+                    net_pnl=net_pnl,
+                    charges=total_charges,
+                    remaining_budget=pending_budget,
                 )
 
         return len(self.active_positions)
 
-    def execute_new_entries(self, signals: List[Dict[str, Any]], ignore_hours: bool = False):
+    def execute_new_entries(self, signals: list[dict[str, Any]], ignore_hours: bool = False):
         """
         PHASE 2: Evaluates candidates, enforces hard fail-closed risk controls,
         conviction ranking, and executes new buy orders.
         """
         available_slots = self.max_open_positions - len(self.active_positions)
         if available_slots <= 0:
-            print(f"\n💼 [Portfolio Full] Reached maximum {self.max_open_positions} concurrent positions.")
+            print(
+                f"\n💼 [Portfolio Full] Reached maximum {self.max_open_positions} concurrent positions."
+            )
             return
 
         buy_candidates = []
@@ -908,11 +993,17 @@ class TradingAgent:
             if self.use_news_filter and news_sentiment == "BEARISH":
                 headline = item.get("news_headline", "Negative market sentiment")
                 score_val = item.get("news_score", 0.0)
-                print(f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED: Bearish news (Score: {score_val:.2f} | Headline: '{headline}').")
+                print(
+                    f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED: Bearish news (Score: {score_val:.2f} | Headline: '{headline}')."
+                )
                 continue
 
             # Corporate Actions & Earnings Blackout Check (T-1 to T+1)
-            from src.strategy.events import is_corporate_action_blackout, get_conglomerate_group
+            from src.strategy.events import (
+                get_conglomerate_group,
+                is_corporate_action_blackout,
+            )
+
             is_corp_blackout, corp_reason = is_corporate_action_blackout(symbol)
             if is_corp_blackout:
                 print(f"\n🚫 [EVENT BLACKOUT] Technical BUY for {symbol} BLOCKED: {corp_reason}.")
@@ -921,50 +1012,70 @@ class TradingAgent:
             # Institutional VWAP Filter Gate
             if self.use_vwap_filter and not item.get("above_vwap", True):
                 vwap_val = item.get("vwap", item["price"])
-                print(f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} (Selling Pressure).")
+                print(
+                    f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} (Selling Pressure)."
+                )
                 continue
 
             # Trend Strength Gate (ADX Filter)
             adx_val = item.get("adx", 25.0)
             if self.use_adx_filter and adx_val < self.adx_threshold:
-                print(f"🚫 [ADX CHOP VETO] Technical BUY for {symbol} BLOCKED: ADX {adx_val:.1f} < {self.adx_threshold} (Range-bound/Chop Regime).")
+                print(
+                    f"🚫 [ADX CHOP VETO] Technical BUY for {symbol} BLOCKED: ADX {adx_val:.1f} < {self.adx_threshold} (Range-bound/Chop Regime)."
+                )
                 continue
 
             # Institutional Volume Confirmation Gate
             rvol_val = item.get("rvol", 1.0)
             if self.use_volume_filter and rvol_val < self.volume_multiplier:
-                print(f"🚫 [VOLUME VETO] Technical BUY for {symbol} BLOCKED: RVol {rvol_val:.2f}x < {self.volume_multiplier}x (Lack of Institutional Volume).")
+                print(
+                    f"🚫 [VOLUME VETO] Technical BUY for {symbol} BLOCKED: RVol {rvol_val:.2f}x < {self.volume_multiplier}x (Lack of Institutional Volume)."
+                )
                 continue
 
             # Thin-Liquidity Filter: Fails closed if 15-min turnover is missing, zero, or < ₹5 Lakhs
             turnover_15m = item.get("turnover_15m", 0.0)
             if turnover_15m < 500000.0:
-                print(f"🚫 [LIQUIDITY VETO] Technical BUY for {symbol} BLOCKED: 15-min turnover ₹{turnover_15m:,.2f} < ₹5,00,000 threshold.")
+                print(
+                    f"🚫 [LIQUIDITY VETO] Technical BUY for {symbol} BLOCKED: 15-min turnover ₹{turnover_15m:,.2f} < ₹5,00,000 threshold."
+                )
                 continue
 
             # Surveillance / Trade-for-Trade Series Veto (Not MIS-eligible on NSE)
-            from src.strategy.data_loader import SYMBOL_ALIASES, check_unexplained_corporate_action_gap
-            trading_sym = SYMBOL_ALIASES.get(symbol, symbol)
+            from src.strategy.data_loader import (
+                SYMBOL_ALIASES,
+                check_unexplained_corporate_action_gap,
+            )
+
+            trading_sym = str(SYMBOL_ALIASES.get(symbol, symbol) or "")
             if any(trading_sym.endswith(sfx) for sfx in ("-BE", "-BZ", "-SM")):
-                print(f"🚫 [SURVEILLANCE VETO] Technical BUY for {symbol} BLOCKED: Trade-for-Trade series ({trading_sym}) is not MIS-eligible.")
+                print(
+                    f"🚫 [SURVEILLANCE VETO] Technical BUY for {symbol} BLOCKED: Trade-for-Trade series ({trading_sym}) is not MIS-eligible."
+                )
                 continue
 
             # Corporate Action Unadjusted Gap Veto (Detects 10%+ bar jumps from splits/bonuses)
             if item.get("df") is not None:
                 has_gap, gap_msg = check_unexplained_corporate_action_gap(item["df"])
                 if has_gap:
-                    print(f"🚫 [CORPORATE ACTION GAP VETO] Technical BUY for {symbol} BLOCKED: {gap_msg}.")
+                    print(
+                        f"🚫 [CORPORATE ACTION GAP VETO] Technical BUY for {symbol} BLOCKED: {gap_msg}."
+                    )
                     continue
 
             score = self.calculate_conviction_score(item)
 
             # If news is UNKNOWN, require setup to score >= 75 on technicals alone
             if news_sentiment == "UNKNOWN" and score < max(self.min_conviction_score, 75.0):
-                print(f"🚫 [CONVICTION GATE] Technical BUY for {symbol} BLOCKED: Unconfirmed news (UNKNOWN) requires score >= {max(self.min_conviction_score, 75.0):.1f} (got {score:.1f}).")
+                print(
+                    f"🚫 [CONVICTION GATE] Technical BUY for {symbol} BLOCKED: Unconfirmed news (UNKNOWN) requires score >= {max(self.min_conviction_score, 75.0):.1f} (got {score:.1f})."
+                )
                 continue
 
             if score < self.min_conviction_score:
-                print(f"🚫 [CONVICTION GATE] Technical BUY for {symbol} BLOCKED: Score {score:.1f} < {self.min_conviction_score} hurdle.")
+                print(
+                    f"🚫 [CONVICTION GATE] Technical BUY for {symbol} BLOCKED: Score {score:.1f} < {self.min_conviction_score} hurdle."
+                )
                 continue
 
             item["conviction_score"] = score
@@ -978,9 +1089,13 @@ class TradingAgent:
             buy_candidates.sort(key=lambda x: x.get("conviction_score", 0), reverse=True)
 
         print("\n" + "=" * 115)
-        print(f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} Setups Evaluated | {available_slots} Slots Available | Hurdle: {self.min_conviction_score})")
+        print(
+            f"🏆 CONVICTION RANKING ENGINE ({len(buy_candidates)} Setups Evaluated | {available_slots} Slots Available | Hurdle: {self.min_conviction_score})"
+        )
         print("=" * 115)
-        print(f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'RS (Nifty)':<11} | {'ADX':<6} | {'RVol':<6} | {'News':<9} | {'VWAP':<9} | {'Sector':<18}")
+        print(
+            f" {'Rank':<5} | {'Symbol':<12} | {'Score':<7} | {'Consensus':<8} | {'RS (Nifty)':<11} | {'ADX':<6} | {'RVol':<6} | {'News':<9} | {'VWAP':<9} | {'Sector':<18}"
+        )
         print("-" * 115)
         for idx, cand in enumerate(buy_candidates, 1):
             sym = cand["symbol"]
@@ -993,7 +1108,9 @@ class TradingAgent:
             nw = cand.get("news_sentiment", "NEUTRAL")
             vwap_tag = "Above ✅" if cand.get("above_vwap") else "Below ❌"
             sec = cand.get("sector", "General")
-            print(f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {rs_str:<11} | {adx_str:<6} | {rvol_str:<6} | {nw:<9} | {vwap_tag:<9} | {sec:<18}")
+            print(
+                f" #{idx:<4} | {sym:<12} | {sc:>5.1f}   | {bv:<8} | {rs_str:<11} | {adx_str:<6} | {rvol_str:<6} | {nw:<9} | {vwap_tag:<9} | {sec:<18}"
+            )
         print("=" * 115)
 
         # Calculate current sector exposure in open positions
@@ -1006,7 +1123,9 @@ class TradingAgent:
         # Execute top-ranked candidates
         for cand in buy_candidates:
             if available_slots <= 0:
-                print(f"\n💼 [Portfolio Full] Reached maximum {self.max_open_positions} concurrent positions.")
+                print(
+                    f"\n💼 [Portfolio Full] Reached maximum {self.max_open_positions} concurrent positions."
+                )
                 break
 
             symbol = cand["symbol"]
@@ -1018,24 +1137,29 @@ class TradingAgent:
             # Sector Concentration Check
             sec_count = current_sector_counts.get(sector, 0)
             if sec_count >= self.max_sector_allocation:
-                print(f"\n🚫 [SECTOR LIMIT] Skipping #{symbol}: Sector '{sector}' already has {sec_count} active trades (Max: {self.max_sector_allocation}).")
+                print(
+                    f"\n🚫 [SECTOR LIMIT] Skipping #{symbol}: Sector '{sector}' already has {sec_count} active trades (Max: {self.max_sector_allocation})."
+                )
                 continue
 
             # Conglomerate Correlation Cluster Check (Max 1 Tata, Max 1 Reliance)
-            from src.strategy.events import get_conglomerate_group
             group_name = get_conglomerate_group(symbol)
             if group_name:
                 active_group_count = sum(
-                    1 for p in self.active_positions.values() 
+                    1
+                    for p in self.active_positions.values()
                     if get_conglomerate_group(p.get("symbol", "")) == group_name
                 )
                 if active_group_count >= 1:
-                    print(f"\n🚫 [GROUP CORRELATION CAP] Skipping #{symbol}: Conglomerate '{group_name}' already has an active trade (Max 1 per group).")
+                    print(
+                        f"\n🚫 [GROUP CORRELATION CAP] Skipping #{symbol}: Conglomerate '{group_name}' already has an active trade (Max 1 per group)."
+                    )
                     continue
 
             # Market Depth, Price Band & Circuit Breaker Check (FAIL-CLOSED)
             try:
                 from src.strategy.data_loader import SYMBOL_ALIASES
+
                 trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
                 quote_data = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
                 q_info = quote_data.get(f"NSE:{trading_symbol}", {})
@@ -1048,10 +1172,14 @@ class TradingAgent:
 
                 # Circuit Limit Proximity Veto (Within 2% of price band limits)
                 if lower_circuit > 0 and price <= lower_circuit * 1.02:
-                    print(f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Lower Circuit ₹{lower_circuit:,.2f} (Lockup exit risk).")
+                    print(
+                        f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Lower Circuit ₹{lower_circuit:,.2f} (Lockup exit risk)."
+                    )
                     continue
                 if upper_circuit > 0 and price >= upper_circuit * 0.98:
-                    print(f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Upper Circuit ₹{upper_circuit:,.2f} (Overextended band risk).")
+                    print(
+                        f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Upper Circuit ₹{upper_circuit:,.2f} (Overextended band risk)."
+                    )
                     continue
 
                 # Bid-Ask Spread Veto (Skip if spread > 0.15% of price)
@@ -1061,10 +1189,14 @@ class TradingAgent:
                     if best_bid > 0 and best_ask > 0:
                         spread_pct = ((best_ask - best_bid) / price) * 100
                         if spread_pct > 0.15:
-                            print(f"\n🚫 [SPREAD VETO] Skipping #{symbol}: Bid-Ask Spread {spread_pct:.2f}% > 0.15% limit (Bid: ₹{best_bid:,.2f}, Ask: ₹{best_ask:,.2f}).")
+                            print(
+                                f"\n🚫 [SPREAD VETO] Skipping #{symbol}: Bid-Ask Spread {spread_pct:.2f}% > 0.15% limit (Bid: ₹{best_bid:,.2f}, Ask: ₹{best_ask:,.2f})."
+                            )
                             continue
             except Exception as e:
-                print(f"\n🚫 [MECHANICS VETO] Skipping #{symbol}: Unable to verify circuit limits/spread from quote ({e}). Failing closed.")
+                print(
+                    f"\n🚫 [MECHANICS VETO] Skipping #{symbol}: Unable to verify circuit limits/spread from quote ({e}). Failing closed."
+                )
                 continue
 
             # Volatility Parity Stop-Loss & Target calculation
@@ -1073,7 +1205,9 @@ class TradingAgent:
                 sl_dist = max(0.5, round(atr_val * self.atr_sl_multiplier, 2))
                 tp_mult = self.atr_tp_multiplier
                 if score >= 80.0:
-                    tp_mult = round(self.atr_tp_multiplier * 1.3, 1) # 2.0x -> 2.6x ATR on A+ momentum
+                    tp_mult = round(
+                        self.atr_tp_multiplier * 1.3, 1
+                    )  # 2.0x -> 2.6x ATR on A+ momentum
                 tp_dist = max(1.0, round(atr_val * tp_mult, 2))
                 stop_loss = round(price - sl_dist, 2)
                 target = round(price + tp_dist, 2)
@@ -1083,7 +1217,7 @@ class TradingAgent:
                 stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
                 target = round(price * (1 + config.TARGET_PCT), 2)
                 risk_per_share = max(0.01, price - stop_loss)
-                sizing_label = f"Fixed Stop-Loss ({config.STOP_LOSS_PCT*100:.1f}%)"
+                sizing_label = f"Fixed Stop-Loss ({config.STOP_LOSS_PCT * 100:.1f}%)"
 
             # Lever #5: Sizing by Edge (Scale allocation by conviction score)
             base_slot_budget = self.daily_budget / self.max_open_positions
@@ -1101,10 +1235,14 @@ class TradingAgent:
             max_capital_per_slot = round(base_slot_budget * conviction_mult, 2)
 
             # Dual-Constraint Position Sizing:
-            qty_by_risk = int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
+            qty_by_risk = (
+                int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
+            )
             qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
             if qty_by_risk <= 0 or qty_by_capital <= 0:
-                print(f"🚫 [SIZING VETO] Skipping #{symbol}: Sized quantity is 0 (Slot budget ₹{max_capital_per_slot:,.2f} or risk cap ₹{config.MAX_RISK_PER_TRADE:,.2f} cannot support 1 share @ ₹{price:,.2f}).")
+                print(
+                    f"🚫 [SIZING VETO] Skipping #{symbol}: Sized quantity is 0 (Slot budget ₹{max_capital_per_slot:,.2f} or risk cap ₹{config.MAX_RISK_PER_TRADE:,.2f} cannot support 1 share @ ₹{price:,.2f})."
+                )
                 continue
             qty = min(qty_by_risk, qty_by_capital)
             order_cost = round(price * qty, 2)
@@ -1113,12 +1251,18 @@ class TradingAgent:
             expected_profit = round((target - price) * qty, 2)
             est_friction = calculate_indian_market_charges(price, target, qty)["total_charges"]
             if expected_profit < (5.0 * est_friction):
-                print(f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f}.")
+                print(
+                    f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f}."
+                )
                 continue
 
-            print(f"\n[Agent Action] Executing Top-Ranked #{symbol} (Score: {score:.1f} | Sector: {sector})...")
+            print(
+                f"\n[Agent Action] Executing Top-Ranked #{symbol} (Score: {score:.1f} | Sector: {sector})..."
+            )
             print(f"               Risk Model : {sizing_label}")
-            print(f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f} [{int(conviction_mult*100)}% Conviction Scaling])")
+            print(
+                f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f} [{int(conviction_mult * 100)}% Conviction Scaling])"
+            )
 
             order_result = self.order_manager.place_order(
                 symbol=symbol,
@@ -1127,7 +1271,7 @@ class TradingAgent:
                 order_type="MARKET",
                 price=price,
                 product="MIS",
-                stop_loss_price=stop_loss
+                stop_loss_price=stop_loss,
             )
 
             if order_result.get("status") == "success":
@@ -1148,31 +1292,50 @@ class TradingAgent:
                     "planned_risk": planned_risk,
                     "is_runner": bool(score >= 85.0),
                     "order_id": order_result.get("order_id"),
-                    "sl_order_id": order_result.get("sl_order_id")
+                    "sl_order_id": order_result.get("sl_order_id"),
                 }
                 self._save_active_positions()
 
-                deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+                deployed = sum(
+                    p.get("quantity", 0) * p.get("entry_price", 0.0)
+                    for p in self.active_positions.values()
+                )
                 pending_budget = max(0.0, self.daily_budget - deployed)
 
                 live_bal = None
                 if self.mode == "LIVE":
                     try:
                         kite = get_kite_client()
-                        live_bal = float(kite.margins().get("equity", {}).get("available", {}).get("live_balance", 0.0))
+                        live_bal = float(
+                            kite.margins()
+                            .get("equity", {})
+                            .get("available", {})
+                            .get("live_balance", 0.0)
+                        )
                     except Exception:
                         pass
 
                 self.notifier.alert_order_placed(
-                    self.mode, symbol, "BUY", filled_qty, actual_price, stop_loss, target,
+                    self.mode,
+                    symbol,
+                    "BUY",
+                    filled_qty,
+                    actual_price,
+                    stop_loss,
+                    target,
                     remaining_budget=pending_budget,
-                    available_balance=live_bal
+                    available_balance=live_bal,
                 )
 
                 current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
                 available_slots -= 1
 
-    def evaluate_and_trade(self, signals: List[Dict[str, Any]], allow_longs: bool = True, ignore_hours: bool = False):
+    def evaluate_and_trade(
+        self,
+        signals: list[dict[str, Any]],
+        allow_longs: bool = True,
+        ignore_hours: bool = False,
+    ):
         """
         Backward-compatible orchestrator: monitors active positions first, then executes new entries.
         """
@@ -1181,18 +1344,24 @@ class TradingAgent:
 
         # PHASE 2: Check macro regime & entry windows before evaluating new risk
         if not allow_longs:
-            print(f"\n🚨 [MACRO REGIME HALT] Broad index ({config.BENCHMARK_INDEX}) is BEARISH. New long buying paused.")
+            print(
+                f"\n🚨 [MACRO REGIME HALT] Broad index ({config.BENCHMARK_INDEX}) is BEARISH. New long buying paused."
+            )
             return
 
         if not ignore_hours:
             within_window, window_reason = self.is_within_entry_window()
             if not within_window:
-                print(f"\n⏰ [TIME WINDOW RESTRICTION] New entries paused: {window_reason}. Monitoring open positions only.")
+                print(
+                    f"\n⏰ [TIME WINDOW RESTRICTION] New entries paused: {window_reason}. Monitoring open positions only."
+                )
                 return
 
         available_slots = self.max_open_positions - len(self.active_positions)
         if available_slots <= 0:
-            print(f"\n💼 [Portfolio Allocation] All {self.max_open_positions} position slots currently active. Monitoring open positions.")
+            print(
+                f"\n💼 [Portfolio Allocation] All {self.max_open_positions} position slots currently active. Monitoring open positions."
+            )
             return
 
         if signals:
@@ -1225,7 +1394,7 @@ class TradingAgent:
                 quantity=qty,
                 order_type="MARKET",
                 price=entry,
-                product="MIS"
+                product="MIS",
             )
 
             if exit_res.get("status") == "success":
@@ -1233,7 +1402,9 @@ class TradingAgent:
                 if symbol in self.active_positions:
                     del self.active_positions[symbol]
             else:
-                print(f"❌ [Emergency Kill Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining position in state.")
+                print(
+                    f"❌ [Emergency Kill Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining position in state."
+                )
 
         self._save_active_positions()
         self.order_manager.risk_manager.kill_switch_triggered = True
@@ -1256,14 +1427,16 @@ class TradingAgent:
         Replies to Telegram /status command with portfolio summary and agent state.
         """
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
-        deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
+        deployed = sum(
+            p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values()
+        )
         pending_budget = max(0.0, self.daily_budget - deployed)
         is_killed = self.order_manager.risk_manager.kill_switch_triggered
 
         status_text = "🛑 HALTED (Kill-Switch Active)" if is_killed else "🟢 ACTIVE & MONITORING"
         slot_limit = self.daily_budget / self.max_open_positions
         lines = [
-            f"📊 <b>[TRADING AGENT STATUS]</b>\n",
+            "📊 <b>[TRADING AGENT STATUS]</b>\n",
             f"• <b>Time</b>: <code>{now_str}</code>",
             f"• <b>Agent State</b>: <code>{status_text}</code>",
             f"• <b>Trading Mode</b>: <code>{self.mode}</code>",
@@ -1276,9 +1449,13 @@ class TradingAgent:
         if self.active_positions:
             lines.append("\n<b>Open Positions:</b>")
             for sym, pos in self.active_positions.items():
-                lines.append(f" • <code>{sym}</code>: {pos['quantity']}x @ ₹{pos['entry_price']:,.2f} (SL: ₹{pos['stop_loss']:,.2f})")
+                lines.append(
+                    f" • <code>{sym}</code>: {pos['quantity']}x @ ₹{pos['entry_price']:,.2f} (SL: ₹{pos['stop_loss']:,.2f})"
+                )
         else:
-            lines.append("\n<i>No open positions. Monitoring watchlist for high-conviction setups.</i>")
+            lines.append(
+                "\n<i>No open positions. Monitoring watchlist for high-conviction setups.</i>"
+            )
 
         lines.append("\n<b>Remote Commands:</b>")
         lines.append("• <code>/kill</code> - Emergency square-off & halt trading")
@@ -1292,7 +1469,14 @@ class TradingAgent:
         cmds = self.notifier.poll_commands()
         for cmd in cmds:
             clean_cmd = cmd.strip().lower()
-            if clean_cmd in ("/kill", "kill", "/squareoff", "squareoff", "/stop", "stop"):
+            if clean_cmd in (
+                "/kill",
+                "kill",
+                "/squareoff",
+                "squareoff",
+                "/stop",
+                "stop",
+            ):
                 self.emergency_kill_and_square_off(reason=f"Telegram Command ('{cmd}')")
                 return
             elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
@@ -1301,8 +1485,12 @@ class TradingAgent:
         # If kill-switch is active, ensure all open positions are flattened first, then halt
         if self.order_manager.risk_manager.kill_switch_triggered:
             if self.active_positions:
-                print(f"[Agent] RMS Kill-Switch is ACTIVE with {len(self.active_positions)} open position(s). Squaring off all positions immediately...")
-                self.square_off_all_positions(reason="Kill-Switch Active - Flattening Orphaned Positions")
+                print(
+                    f"[Agent] RMS Kill-Switch is ACTIVE with {len(self.active_positions)} open position(s). Squaring off all positions immediately..."
+                )
+                self.square_off_all_positions(
+                    reason="Kill-Switch Active - Flattening Orphaned Positions"
+                )
             print("[Agent] RMS Kill-Switch is ACTIVE. Trading halted for the day.")
             return
 
@@ -1317,21 +1505,30 @@ class TradingAgent:
             return
 
         # Broker State Reconciliation every cycle (Broker is source of truth in LIVE mode)
-        self.active_positions, closed_detected = self.order_manager.reconcile_with_broker(self.active_positions)
+        self.active_positions, closed_detected = self.order_manager.reconcile_with_broker(
+            self.active_positions
+        )
         self._save_active_positions()
 
         # Log and alert any positions closed on broker by exchange SL
         for c_pos in closed_detected:
-            c_sym = c_pos.get("symbol")
-            c_entry = c_pos.get("entry_price", 0.0)
-            c_exit = c_pos.get("exit_price", c_entry)
-            c_qty = c_pos.get("quantity", 0)
+            c_sym = str(c_pos.get("symbol") or "")
+            if not c_sym:
+                continue
+            c_entry = float(c_pos.get("entry_price", 0.0))
+            c_exit = float(c_pos.get("exit_price", c_entry))
+            c_qty = int(c_pos.get("quantity", 0))
             gross_pnl = round((c_exit - c_entry) * c_qty, 2)
             ret_pct = round(((c_exit - c_entry) / c_entry) * 100, 2) if c_entry > 0 else 0.0
             charges_info = calculate_indian_market_charges(c_entry, c_exit, c_qty)
             total_charges = charges_info["total_charges"]
             net_pnl = round(gross_pnl - total_charges, 2)
-            planned_risk = c_pos.get("planned_risk", round(abs(c_entry - c_pos.get("stop_loss", c_entry)) * c_qty, 2))
+            raw_planned_r = c_pos.get("planned_risk")
+            planned_risk = (
+                float(raw_planned_r)
+                if raw_planned_r is not None
+                else round(abs(c_entry - float(c_pos.get("stop_loss", c_entry))) * c_qty, 2)
+            )
             r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
 
             t_record = {
@@ -1351,14 +1548,21 @@ class TradingAgent:
                 "conviction_score": c_pos.get("conviction_score", 0.0),
                 "return_pct": ret_pct,
                 "exit_reason": c_pos.get("exit_reason", "Closed by Broker / Exchange SL"),
-                "mode": self.mode
+                "mode": self.mode,
             }
             self._record_closed_trade(t_record)
             self.order_manager.risk_manager.record_trade_result(net_pnl)
             self.order_manager.set_cooldown(c_sym)
             self.notifier.alert_trade_closed(
-                self.mode, c_sym, t_record["exit_reason"], gross_pnl, ret_pct, c_exit,
-                net_pnl=net_pnl, charges=total_charges, remaining_budget=self.daily_budget
+                self.mode,
+                c_sym,
+                t_record["exit_reason"],
+                gross_pnl,
+                ret_pct,
+                c_exit,
+                net_pnl=net_pnl,
+                charges=total_charges,
+                remaining_budget=self.daily_budget,
             )
 
         # Blocker #1: Check intraday square-off time (3:15 PM IST cutoff)
@@ -1374,6 +1578,7 @@ class TradingAgent:
             entry_p = pos.get("entry_price", 0.0)
             try:
                 from src.strategy.data_loader import SYMBOL_ALIASES
+
                 tsym = SYMBOL_ALIASES.get(sym, sym)
                 if self.order_manager.kite is not None:
                     q = self.order_manager.kite.quote(f"NSE:{tsym}")
@@ -1385,12 +1590,14 @@ class TradingAgent:
 
         kite_client = self.order_manager.kite if self.mode == "LIVE" else None
         loss_ok, loss_msg = self.order_manager.risk_manager.check_daily_loss(
-            active_positions=self.active_positions, 
+            active_positions=self.active_positions,
             current_prices=current_prices,
-            kite_client=kite_client
+            kite_client=kite_client,
         )
         if not loss_ok:
-            print(f"[Agent] RMS Daily Loss Limit Breached: {loss_msg}. Squaring off and halting trading...")
+            print(
+                f"[Agent] RMS Daily Loss Limit Breached: {loss_msg}. Squaring off and halting trading..."
+            )
             self.square_off_all_positions(reason="Daily Loss Limit Breached")
             return
 
@@ -1420,7 +1627,7 @@ class TradingAgent:
             ev_mult = regime_info.get("event_multiplier", 1.0)
             if ev_mult < 1.0:
                 self.base_daily_budget = round(self.base_daily_budget * ev_mult, 2)
-                margin_status_desc += f" [Event Sizing: {int(ev_mult*100)}%]"
+                margin_status_desc += f" [Event Sizing: {int(ev_mult * 100)}%]"
 
             # India VIX Volatility Governor:
             vix_val = regime_info.get("vix", 0.0)
@@ -1430,9 +1637,9 @@ class TradingAgent:
                 self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
                 self.order_manager.risk_manager.daily_budget = self.daily_budget
                 if vix_unknown:
-                    vix_note = f"⚡ UNKNOWN (VIX = 0 / Feed Error) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct*100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
+                    vix_note = f"⚡ UNKNOWN (VIX = 0 / Feed Error) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
                 else:
-                    vix_note = f"⚡ HIGH ({vix_val:.2f} > {self.vix_threshold:.1f}) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct*100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
+                    vix_note = f"⚡ HIGH ({vix_val:.2f} > {self.vix_threshold:.1f}) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
             else:
                 self.daily_budget = self.base_daily_budget
                 self.order_manager.risk_manager.daily_budget = self.daily_budget
@@ -1440,7 +1647,9 @@ class TradingAgent:
                 vix_note = f"Normal ({vix_str} <= {self.vix_threshold:.1f}) ➔ Full Budget (₹{self.daily_budget:,.2f})"
 
             print("\n" + "-" * 80)
-            print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%{gap_note})")
+            print(
+                f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%{gap_note})"
+            )
             print(f"   Trend Context     : {reason}")
             print(f"   Portfolio Margin  : {margin_status_desc}")
             print(f"   India VIX Governor: {vix_note}")
@@ -1456,8 +1665,10 @@ class TradingAgent:
 
     def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
         """Runs the agent in a continuous automated loop with real-time Telegram command listener."""
-        print(f"\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
-        print(f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}")
+        print("\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
+        print(
+            f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}"
+        )
         print("Telegram Remote Controls Active: Send /kill to exit or /status to check.")
         print("Press Ctrl+C to stop.\n")
 
@@ -1472,10 +1683,24 @@ class TradingAgent:
                     cmds = self.notifier.poll_commands()
                     for cmd in cmds:
                         clean_cmd = cmd.strip().lower()
-                        if clean_cmd in ("/kill", "kill", "/squareoff", "squareoff", "/stop", "stop"):
-                            self.emergency_kill_and_square_off(reason=f"Telegram Remote Command ('{cmd}')")
+                        if clean_cmd in (
+                            "/kill",
+                            "kill",
+                            "/squareoff",
+                            "squareoff",
+                            "/stop",
+                            "stop",
+                        ):
+                            self.emergency_kill_and_square_off(
+                                reason=f"Telegram Remote Command ('{cmd}')"
+                            )
                             return
-                        elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+                        elif clean_cmd in (
+                            "/status",
+                            "status",
+                            "/portfolio",
+                            "portfolio",
+                        ):
                             self.send_status_reply()
         except KeyboardInterrupt:
             print("\n[Agent] Stopped by user.")

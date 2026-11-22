@@ -5,12 +5,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from src.execution.order_manager import OrderManager
-from src import config
+
 
 def test_order_execution():
-    print(f"\n==================================================")
-    print(f"🧪 TESTING EXECUTION SYSTEM (Forced Safety Mode: PAPER)")
-    print(f"==================================================")
+    print("\n==================================================")
+    print("🧪 TESTING EXECUTION SYSTEM (Forced Safety Mode: PAPER)")
+    print("==================================================")
 
     # test_execution.py must ALWAYS be strictly forced to PAPER mode to prevent accidental live execution!
     manager = OrderManager(mode="PAPER")
@@ -23,7 +23,7 @@ def test_order_execution():
         quantity=5,
         order_type="MARKET",
         product="MIS",
-        stop_loss_price=1050.0
+        stop_loss_price=1050.0,
     )
     print("Result:", res)
 
@@ -32,10 +32,10 @@ def test_order_execution():
     res_rejected = manager.place_order(
         symbol="RELIANCE",
         transaction_type="BUY",
-        quantity=500, # Large quantity
+        quantity=500,  # Large quantity
         order_type="MARKET",
         price=2500.0,
-        stop_loss_price=2400.0 # 100 pt SL * 500 qty = ₹50,000 risk! (Exceeds ₹500 limit)
+        stop_loss_price=2400.0,  # 100 pt SL * 500 qty = ₹50,000 risk! (Exceeds ₹500 limit)
     )
     print("Result:", res_rejected)
 
@@ -45,9 +45,12 @@ def test_order_execution():
     print(f"Total orders in book: {len(orders)}")
     if orders:
         latest = orders[-1]
-        print(f"Latest order: {latest.get('order_id')} | {latest.get('symbol')} | {latest.get('status')}")
+        print(
+            f"Latest order: {latest.get('order_id')} | {latest.get('symbol')} | {latest.get('status')}"
+        )
 
     print("\n✅ Order Execution and Risk Controls verified successfully!")
+
 
 if __name__ == "__main__":
     test_order_execution()

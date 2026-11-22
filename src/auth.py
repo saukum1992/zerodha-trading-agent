@@ -1,15 +1,18 @@
 import os
 import re
 import webbrowser
-from datetime import datetime, date, timedelta
+from datetime import datetime, timedelta
+from typing import Any
+
 import pytz
-from typing import Optional
 from kiteconnect import KiteConnect
 from kiteconnect.exceptions import TokenException
+
 from src import config
 
 IST = pytz.timezone("Asia/Kolkata")
-_cached_kite_client: Optional[KiteConnect] = None
+_cached_kite_client: KiteConnect | None = None
+
 
 def is_token_valid(token_file_path):
     """
@@ -34,6 +37,7 @@ def is_token_valid(token_file_path):
     except Exception:
         return False
 
+
 def extract_request_token(raw_input: str) -> str:
     """
     Extracts the clean request_token from either a full redirected URL
@@ -52,6 +56,7 @@ def extract_request_token(raw_input: str) -> str:
     clean = clean.split("&")[0].split("?")[0].strip()
     return clean
 
+
 def get_kite_client(force_refresh: bool = False) -> KiteConnect:
     """
     Initializes and returns an authenticated KiteConnect client singleton.
@@ -63,28 +68,30 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
         return _cached_kite_client
 
     if not config.API_KEY or not config.API_SECRET:
-        raise ValueError(
-            "API_KEY and API_SECRET are missing! Please fill them inside .env file."
-        )
+        raise ValueError("API_KEY and API_SECRET are missing! Please fill them inside .env file.")
 
     kite = KiteConnect(api_key=config.API_KEY)
 
     # 1. Try loading cached token from today
     if not force_refresh and is_token_valid(config.TOKEN_FILE_PATH):
         try:
-            with open(config.TOKEN_FILE_PATH, "r") as f:
+            with open(config.TOKEN_FILE_PATH) as f:
                 access_token = f.read().strip()
             if access_token:
                 kite.set_access_token(access_token)
                 # Verify token validity against Zerodha servers
-                profile = kite.profile()
+                profile: Any = kite.profile()
                 user_name = profile.get("user_name", "User")
                 user_id = profile.get("user_id", "")
-                print(f"[Auth] Reusing existing valid access token from today ({user_name} - {user_id}).")
+                print(
+                    f"[Auth] Reusing existing valid access token from today ({user_name} - {user_id})."
+                )
                 _cached_kite_client = kite
                 return _cached_kite_client
         except TokenException as te:
-            print(f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication...")
+            print(
+                f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication..."
+            )
             try:
                 if config.TOKEN_FILE_PATH.exists():
                     config.TOKEN_FILE_PATH.unlink()
@@ -109,16 +116,16 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
     except Exception:
         pass
 
-    print(f"\nIf browser did not open automatically, visit:")
+    print("\nIf browser did not open automatically, visit:")
     print(f"👉 {login_url}\n")
     print("After logging in, your browser will redirect to a URL like:")
     print("http://127.0.0.1/?action=login&status=success&request_token=XXXXX\n")
-    
+
     raw_input = input("👉 Paste the entire redirected URL (or request_token): ").strip()
     request_token = extract_request_token(raw_input)
 
     # 3. Generate session and save token
-    data = kite.generate_session(request_token, api_secret=config.API_SECRET)
+    data: Any = kite.generate_session(request_token, api_secret=config.API_SECRET)
     access_token = data["access_token"]
     kite.set_access_token(access_token)
 
@@ -127,9 +134,12 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
 
     user_name = data.get("user_name", "User")
     user_id = data.get("user_id", "")
-    print(f"\n✅ [Auth] Success! New access token generated for {user_name} ({user_id}) and saved for today.\n")
+    print(
+        f"\n✅ [Auth] Success! New access token generated for {user_name} ({user_id}) and saved for today.\n"
+    )
     _cached_kite_client = kite
     return _cached_kite_client
+
 
 if __name__ == "__main__":
     get_kite_client()

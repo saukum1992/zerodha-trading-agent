@@ -1,6 +1,7 @@
 import os
-import tomllib
 from pathlib import Path
+
+import tomllib
 from dotenv import load_dotenv
 
 # Base directory paths
@@ -24,6 +25,7 @@ risk_cfg = toml_config.get("risk", {})
 alerts_cfg = toml_config.get("alerts", {})
 institutional_cfg = toml_config.get("institutional", {})
 
+
 def load_watchlist_from_file() -> list:
     """
     Reads stocks.md and extracts active stock symbols.
@@ -39,7 +41,7 @@ def load_watchlist_from_file() -> list:
         return ["M&M", "IOC", "HEROMOTOCO", "POWERGRID", "WIPRO", "INFY"]
 
     stocks = []
-    with open(target_path, "r", encoding="utf-8") as f:
+    with open(target_path, encoding="utf-8") as f:
         for line in f:
             raw = line.strip()
             # Ignore headers, markdown dividers, comments, empty lines
@@ -62,6 +64,7 @@ def load_watchlist_from_file() -> list:
     seen = set()
     return [s for s in stocks if not (s in seen or seen.add(s))]
 
+
 def load_watchlist_sectors() -> dict:
     """
     Parses stocks.md and returns a dictionary mapping symbol -> industry sector name.
@@ -77,7 +80,7 @@ def load_watchlist_sectors() -> dict:
     if not target_path.exists():
         return symbol_to_sector
 
-    with open(target_path, "r", encoding="utf-8") as f:
+    with open(target_path, encoding="utf-8") as f:
         for line in f:
             raw = line.strip()
             if not raw or raw.startswith(("---", "___", "<!--")):
@@ -87,7 +90,9 @@ def load_watchlist_sectors() -> dict:
             if raw.startswith("###"):
                 header_text = raw.lstrip("#").strip()
                 # Remove emojis and leading symbols
-                clean_sec = "".join(c for c in header_text if c.isalnum() or c in (" ", "&", "-")).strip()
+                clean_sec = "".join(
+                    c for c in header_text if c.isalnum() or c in (" ", "&", "-")
+                ).strip()
                 if clean_sec:
                     current_sector = clean_sec
                 continue
@@ -103,6 +108,7 @@ def load_watchlist_sectors() -> dict:
                     symbol_to_sector[symbol] = current_sector
 
     return symbol_to_sector
+
 
 # Load .env file for private credentials
 load_dotenv(dotenv_path=ENV_PATH)
@@ -151,7 +157,9 @@ VOLUME_MULTIPLIER = float(institutional_cfg.get("volume_multiplier", 1.25))
 USE_MARKET_REGIME = bool(institutional_cfg.get("use_market_regime", True))
 BENCHMARK_INDEX = str(institutional_cfg.get("benchmark_index", "NIFTY 50"))
 USE_ATR_VOLATILITY_SIZING = bool(institutional_cfg.get("use_atr_volatility_sizing", True))
-ATR_SL_MULTIPLIER = float(institutional_cfg.get("atr_sl_multiplier", institutional_cfg.get("atr_multiplier", 1.2)))
+ATR_SL_MULTIPLIER = float(
+    institutional_cfg.get("atr_sl_multiplier", institutional_cfg.get("atr_multiplier", 1.2))
+)
 ATR_TP_MULTIPLIER = float(institutional_cfg.get("atr_tp_multiplier", 2.0))
 USE_CLOSED_CANDLES = bool(institutional_cfg.get("use_closed_candles", True))
 USE_RELATIVE_STRENGTH = bool(institutional_cfg.get("use_relative_strength", True))

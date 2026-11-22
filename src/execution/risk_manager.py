@@ -1,7 +1,8 @@
 import json
-from pathlib import Path
 from datetime import datetime
-from typing import Dict, Any, Tuple, Optional
+from pathlib import Path
+from typing import Any
+
 import pytz
 
 from src import config
@@ -10,19 +11,21 @@ IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+
 class RiskManager:
     """
     Institutional Risk Management System (RMS) to protect trading capital.
     Maintains persistent daily loss tracking, mark-to-market risk monitoring,
     and blocks order transmission if risk thresholds are breached.
     """
+
     def __init__(
         self,
         mode: str = config.TRADING_MODE,
         daily_budget: float = config.DAILY_BUDGET,
         max_daily_loss: float = config.MAX_DAILY_LOSS,
         max_risk_per_trade: float = config.MAX_RISK_PER_TRADE,
-        max_open_positions: int = config.MAX_OPEN_POSITIONS
+        max_open_positions: int = config.MAX_OPEN_POSITIONS,
     ):
         self.mode = mode.upper()
         self.daily_budget = daily_budget
@@ -30,7 +33,7 @@ class RiskManager:
         self.max_risk_per_trade = max_risk_per_trade
         self.max_open_positions = max_open_positions
         self.state_file = DATA_DIR / f"rms_state_{self.mode.lower()}.json"
-        
+
         self.kill_switch_triggered = False
         self.kill_reason = ""
         self.realized_daily_pnl = 0.0
@@ -44,14 +47,16 @@ class RiskManager:
         today = self._get_today_str()
         if self.state_file.exists():
             try:
-                with open(self.state_file, "r") as f:
+                with open(self.state_file) as f:
                     data = json.load(f)
                 if data.get("date") == today:
                     self.realized_daily_pnl = float(data.get("realized_daily_pnl", 0.0))
                     self.kill_switch_triggered = bool(data.get("kill_switch_triggered", False))
                     self.kill_reason = str(data.get("kill_reason", ""))
                     if self.kill_switch_triggered:
-                        print(f"🔒 [RMS State Loaded] Kill-switch is ACTIVE from earlier today ({self.kill_reason}).")
+                        print(
+                            f"🔒 [RMS State Loaded] Kill-switch is ACTIVE from earlier today ({self.kill_reason})."
+                        )
                     return
             except Exception:
                 pass
@@ -70,7 +75,7 @@ class RiskManager:
             "realized_daily_pnl": round(self.realized_daily_pnl, 2),
             "kill_switch_triggered": self.kill_switch_triggered,
             "kill_reason": self.kill_reason,
-            "updated_at": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+            "updated_at": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
         }
         try:
             with open(self.state_file, "w") as f:
@@ -92,10 +97,10 @@ class RiskManager:
 
     def check_daily_loss(
         self,
-        active_positions: Optional[Dict[str, Any]] = None,
-        current_prices: Optional[Dict[str, float]] = None,
-        kite_client: Optional[Any] = None
-    ) -> Tuple[bool, str]:
+        active_positions: dict[str, Any] | None = None,
+        current_prices: dict[str, float] | None = None,
+        kite_client: Any | None = None,
+    ) -> tuple[bool, str]:
         """
         Calculates today's total P&L (Realized + Mark-to-Market Unrealized).
         If cumulative loss exceeds MAX_DAILY_LOSS, activates kill-switch.
@@ -111,10 +116,26 @@ class RiskManager:
             try:
                 positions = kite_client.positions().get("net", [])
                 # Ground Truth: Sum of realized + unrealized day P&L from Zerodha exchange
-                broker_day_pnl = sum(float(p.get("pnl", 0.0)) for p in positions if p.get("product") == "MIS")
+                broker_day_pnl = sum(
+                    float(p.get("pnl", 0.0)) for p in positions if p.get("product") == "MIS"
+                )
                 total_day_pnl = round(broker_day_pnl, 2)
-                self.realized_daily_pnl = round(sum(float(p.get("realised", 0.0)) for p in positions if p.get("product") == "MIS"), 2)
-                unrealized_pnl = round(sum(float(p.get("unrealised", 0.0)) for p in positions if p.get("product") == "MIS"), 2)
+                self.realized_daily_pnl = round(
+                    sum(
+                        float(p.get("realised", 0.0))
+                        for p in positions
+                        if p.get("product") == "MIS"
+                    ),
+                    2,
+                )
+                unrealized_pnl = round(
+                    sum(
+                        float(p.get("unrealised", 0.0))
+                        for p in positions
+                        if p.get("product") == "MIS"
+                    ),
+                    2,
+                )
             except Exception:
                 total_day_pnl = round(self.realized_daily_pnl, 2)
         elif active_positions:
@@ -144,7 +165,10 @@ class RiskManager:
             print(f"\n🚨 [RMS KILL-SWITCH ACTIVATED] {self.kill_reason}!")
             return False, f"KILL-SWITCH TRIGGERED: {self.kill_reason}"
 
-        return True, f"Risk OK: Total Day PnL is INR {total_day_pnl:+,.2f} (Realized: {self.realized_daily_pnl:+,.2f}, MTM: {unrealized_pnl:+,.2f})."
+        return (
+            True,
+            f"Risk OK: Total Day PnL is INR {total_day_pnl:+,.2f} (Realized: {self.realized_daily_pnl:+,.2f}, MTM: {unrealized_pnl:+,.2f}).",
+        )
 
     def validate_new_order(
         self,
@@ -152,10 +176,10 @@ class RiskManager:
         transaction_type: str,
         quantity: int,
         price: float,
-        stop_loss_price: Optional[float] = None,
+        stop_loss_price: float | None = None,
         available_margin: float = 0.0,
-        deployed_capital: float = 0.0
-    ) -> Tuple[bool, str]:
+        deployed_capital: float = 0.0,
+    ) -> tuple[bool, str]:
         """
         Validates an incoming order against RMS rules before transmission.
         """
@@ -170,18 +194,30 @@ class RiskManager:
 
         # 1. Quantity check (strictly > 0)
         if quantity <= 0:
-            return False, f"Order rejected: Quantity ({quantity}) must be strictly greater than 0."
+            return (
+                False,
+                f"Order rejected: Quantity ({quantity}) must be strictly greater than 0.",
+            )
 
         # 2. Price check
         if price <= 0:
-            return False, f"Order rejected: Price ({price}) must be strictly greater than 0."
+            return (
+                False,
+                f"Order rejected: Price ({price}) must be strictly greater than 0.",
+            )
 
         # 3. Stop-loss validation (Blocker #5: mandatory and strictly below buy price)
         if transaction_type.upper() == "BUY":
             if stop_loss_price is None or stop_loss_price <= 0:
-                return False, "Order rejected: Stop-loss price must be provided and > 0 for BUY orders."
+                return (
+                    False,
+                    "Order rejected: Stop-loss price must be provided and > 0 for BUY orders.",
+                )
             if stop_loss_price >= price:
-                return False, f"Order rejected: Stop-loss price (₹{stop_loss_price:.2f}) must be strictly less than buy price (₹{price:.2f})."
+                return (
+                    False,
+                    f"Order rejected: Stop-loss price (₹{stop_loss_price:.2f}) must be strictly less than buy price (₹{price:.2f}).",
+                )
 
             per_share_risk = price - stop_loss_price
             total_trade_risk = per_share_risk * quantity
@@ -192,7 +228,10 @@ class RiskManager:
                 )
         elif transaction_type.upper() == "SELL":
             if stop_loss_price is not None and stop_loss_price <= price:
-                return False, f"Order rejected: Stop-loss price (₹{stop_loss_price:.2f}) must be strictly greater than sell price (₹{price:.2f})."
+                return (
+                    False,
+                    f"Order rejected: Stop-loss price (₹{stop_loss_price:.2f}) must be strictly greater than sell price (₹{price:.2f}).",
+                )
 
         # 4. Daily Budget check
         order_cost = price * quantity
@@ -206,7 +245,10 @@ class RiskManager:
         # 5. Live Margin check for LIVE mode (Blocker #5: guard against non-positive available margin)
         if self.mode == "LIVE" and transaction_type.upper() == "BUY":
             if available_margin <= 0:
-                return False, f"Order rejected: Available live equity margin is zero or negative (INR {available_margin:,.2f})."
+                return (
+                    False,
+                    f"Order rejected: Available live equity margin is zero or negative (INR {available_margin:,.2f}).",
+                )
             if order_cost > available_margin:
                 return False, (
                     f"Order rejected: Required order cost (INR {order_cost:,.2f}) exceeds "

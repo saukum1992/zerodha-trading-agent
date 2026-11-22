@@ -12,31 +12,32 @@ Validates:
 9. Broker reconciliation detecting positions closed by exchange SL
 """
 
-import sys
-import unittest
-from unittest.mock import MagicMock, patch
-from pathlib import Path
-from datetime import datetime, date, timedelta
-import tempfile
 import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock
+
 import pytz
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 
 import src.agent
 import src.execution.order_manager
 import src.execution.risk_manager
 import src.strategy.events
 from src.strategy.market_regime import MarketRegimeDetector
-from src.strategy.data_loader import check_unexplained_corporate_action_gap
-import pandas as pd
 
 IST = pytz.timezone("Asia/Kolkata")
 
 
 class MockKiteClient:
     """Deterministic Mock Kite Client for tests."""
+
     def __init__(self, should_fail_quote=False):
         self.should_fail_quote = should_fail_quote
         self.orders_placed = []
@@ -54,8 +55,8 @@ class MockKiteClient:
                 "upper_circuit_limit": 1100.0,
                 "depth": {
                     "buy": [{"price": 999.80, "quantity": 100}],
-                    "sell": [{"price": 1000.10, "quantity": 100}]
-                }
+                    "sell": [{"price": 1000.10, "quantity": 100}],
+                },
             }
         return res
 
@@ -63,7 +64,10 @@ class MockKiteClient:
         return {"net": []}
 
     def margins(self, segment="equity"):
-        return {"net": 50000.0, "available": {"live_balance": 50000.0, "collateral": 0.0}}
+        return {
+            "net": 50000.0,
+            "available": {"live_balance": 50000.0, "collateral": 0.0},
+        }
 
     def place_order(self, **kwargs):
         self.orders_placed.append(kwargs)
@@ -77,7 +81,6 @@ class MockKiteClient:
 
 
 class TestSafetyGuards(unittest.TestCase):
-
     @classmethod
     def setUpClass(cls):
         # Create an isolated temporary directory for all test state and ledgers
@@ -137,7 +140,9 @@ class TestSafetyGuards(unittest.TestCase):
 
         self.agent.run_cycle(ignore_hours=False)
 
-        self.agent.square_off_all_positions.assert_called_once_with(reason="Daily Loss Limit Breached")
+        self.agent.square_off_all_positions.assert_called_once_with(
+            reason="Daily Loss Limit Breached"
+        )
 
     def test_strategy_exit_signal_bearish_triggers(self):
         """
@@ -153,16 +158,12 @@ class TestSafetyGuards(unittest.TestCase):
             "peak_price": 1000.0,
             "atr": 10.0,
             "is_runner": False,
-            "sl_order_id": None
+            "sl_order_id": None,
         }
         self.agent._save_active_positions()
 
         # Bearish consensus signal (-1)
-        bearish_signal = {
-            "symbol": "INFY",
-            "price": 1005.0,
-            "signal": -1
-        }
+        bearish_signal = {"symbol": "INFY", "price": 1005.0, "signal": -1}
 
         # Monitor active positions with the bearish signal
         remaining = self.agent.monitor_active_positions([bearish_signal])
@@ -171,7 +172,7 @@ class TestSafetyGuards(unittest.TestCase):
         self.assertNotIn("INFY", self.agent.active_positions)
 
         # Check recorded trade in isolated test ledger
-        with open(self.agent.trades_log_file, "r") as f:
+        with open(self.agent.trades_log_file) as f:
             trades = json.load(f)
         self.assertEqual(len(trades), 1)
         self.assertIn("Strategy Exit Signal (Bearish)", trades[0]["exit_reason"])
@@ -188,7 +189,7 @@ class TestSafetyGuards(unittest.TestCase):
             "Volume": 10.0,
             "turnover_15m": 1000.0,
             "news_sentiment": "BULLISH",
-            "sector": "IT"
+            "sector": "IT",
         }
 
         self.agent.active_positions.clear()
@@ -203,10 +204,12 @@ class TestSafetyGuards(unittest.TestCase):
             "Volume": 0.0,
             "turnover_15m": 0.0,
             "news_sentiment": "BULLISH",
-            "sector": "IT"
+            "sector": "IT",
         }
         self.agent.execute_new_entries([zero_volume_item], ignore_hours=True)
-        self.assertEqual(len(self.agent.active_positions), 0, "Zero turnover setup must fail closed")
+        self.assertEqual(
+            len(self.agent.active_positions), 0, "Zero turnover setup must fail closed"
+        )
 
     def test_kill_switch_flattens_open_positions_before_halting(self):
         """
@@ -218,7 +221,7 @@ class TestSafetyGuards(unittest.TestCase):
             "entry_price": 3500.0,
             "quantity": 5,
             "stop_loss": 3400.0,
-            "target": 3700.0
+            "target": 3700.0,
         }
         self.agent.order_manager.risk_manager.kill_switch_triggered = True
         self.agent.square_off_all_positions = MagicMock()
@@ -238,18 +241,36 @@ class TestSafetyGuards(unittest.TestCase):
         om.orders_today_date = datetime.now(IST).date()
 
         # 1. New BUY order must be rejected when limit hit
-        buy_res = om.place_order(symbol="INFY", transaction_type="BUY", quantity=5, price=1000.0, stop_loss_price=950.0)
+        buy_res = om.place_order(
+            symbol="INFY",
+            transaction_type="BUY",
+            quantity=5,
+            price=1000.0,
+            stop_loss_price=950.0,
+        )
         self.assertEqual(buy_res["status"], "rejected")
         self.assertIn("Daily BUY order limit reached", buy_res["reason"])
 
         # 2. SELL / exit order must pass through even when limit hit
         sell_res = om.place_order(symbol="INFY", transaction_type="SELL", quantity=5, price=1000.0)
-        self.assertEqual(sell_res["status"], "success", "SELL order must be exempt from max_daily_orders")
+        self.assertEqual(
+            sell_res["status"],
+            "success",
+            "SELL order must be exempt from max_daily_orders",
+        )
 
         # 3. Simulate date rollover: count must reset
         om.orders_today_date = datetime.now(IST).date() - timedelta(days=1)
-        buy_res_next_day = om.place_order(symbol="INFY", transaction_type="BUY", quantity=5, price=1000.0, stop_loss_price=950.0)
-        self.assertEqual(buy_res_next_day["status"], "success", "Order count must reset on new date")
+        buy_res_next_day = om.place_order(
+            symbol="INFY",
+            transaction_type="BUY",
+            quantity=5,
+            price=1000.0,
+            stop_loss_price=950.0,
+        )
+        self.assertEqual(
+            buy_res_next_day["status"], "success", "Order count must reset on new date"
+        )
         self.assertEqual(om.orders_today_count, 1)
 
     def test_macro_regime_fails_closed_on_error(self):
@@ -278,7 +299,7 @@ class TestSafetyGuards(unittest.TestCase):
                 "entry_price": 1000.0,
                 "quantity": 10,
                 "stop_loss": 980.0,
-                "sl_order_id": "MOCK_SL_123"
+                "sl_order_id": "MOCK_SL_123",
             }
         }
 

@@ -1,9 +1,12 @@
-from typing import List, Dict, Any
 from datetime import datetime
+from typing import Any
+
 import yfinance as yf
+
 from src.news.sentiment import FinancialSentimentAnalyzer
 
 analyzer = FinancialSentimentAnalyzer()
+
 
 def clean_ticker_symbol(symbol: str) -> str:
     s = symbol.upper().strip()
@@ -11,7 +14,8 @@ def clean_ticker_symbol(symbol: str) -> str:
         s = f"{s}.NS"
     return s.replace("&", "%26")
 
-def fetch_stock_news(symbol: str, limit: int = 5) -> Dict[str, Any]:
+
+def fetch_stock_news(symbol: str, limit: int = 5) -> dict[str, Any]:
     """
     Fetches latest news for a given stock and computes sentiment scores.
     """
@@ -22,9 +26,11 @@ def fetch_stock_news(symbol: str, limit: int = 5) -> Dict[str, Any]:
     articles = []
     for item in raw_news[:limit]:
         title = item.get("title") or item.get("content", {}).get("title", "")
-        publisher = item.get("publisher") or item.get("content", {}).get("provider", {}).get("displayName", "Unknown")
+        publisher = item.get("publisher") or item.get("content", {}).get("provider", {}).get(
+            "displayName", "Unknown"
+        )
         link = item.get("link") or item.get("content", {}).get("canonicalUrl", {}).get("url", "")
-        
+
         # Publish time
         pub_time = item.get("providerPublishTime")
         if pub_time:
@@ -34,46 +40,53 @@ def fetch_stock_news(symbol: str, limit: int = 5) -> Dict[str, Any]:
 
         sentiment = analyzer.analyze_headline(title)
 
-        articles.append({
-            "title": title,
-            "publisher": publisher,
-            "link": link,
-            "published": time_str,
-            "sentiment": sentiment
-        })
+        articles.append(
+            {
+                "title": title,
+                "publisher": publisher,
+                "link": link,
+                "published": time_str,
+                "sentiment": sentiment,
+            }
+        )
 
     summary = analyzer.aggregate_sentiment(articles)
 
     return {
         "symbol": symbol.upper(),
         "sentiment_summary": summary,
-        "articles": articles
+        "articles": articles,
     }
 
-def fetch_market_news(limit: int = 8) -> Dict[str, Any]:
+
+def fetch_market_news(limit: int = 8) -> dict[str, Any]:
     """
     Fetches broad Indian macroeconomic and market news (NIFTY 50 / SENSEX).
     """
     nifty = yf.Ticker("^NSEI")
     raw_news = nifty.news or []
-    
+
     articles = []
     for item in raw_news[:limit]:
         title = item.get("title") or item.get("content", {}).get("title", "")
-        publisher = item.get("publisher") or item.get("content", {}).get("provider", {}).get("displayName", "Unknown")
+        publisher = item.get("publisher") or item.get("content", {}).get("provider", {}).get(
+            "displayName", "Unknown"
+        )
         link = item.get("link") or item.get("content", {}).get("canonicalUrl", {}).get("url", "")
-        
+
         sentiment = analyzer.analyze_headline(title)
-        articles.append({
-            "title": title,
-            "publisher": publisher,
-            "link": link,
-            "sentiment": sentiment
-        })
+        articles.append(
+            {
+                "title": title,
+                "publisher": publisher,
+                "link": link,
+                "sentiment": sentiment,
+            }
+        )
 
     summary = analyzer.aggregate_sentiment(articles)
     return {
         "market": "NIFTY 50 / Indian Equities",
         "sentiment_summary": summary,
-        "articles": articles
+        "articles": articles,
     }
