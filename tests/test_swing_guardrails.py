@@ -397,6 +397,112 @@ class TestSwingGuardrails(unittest.TestCase):
         self.assertTrue(metrics_pos["rs_pass"])
         self.assertTrue(metrics_pos["qualifies"])
 
+    def test_daily_trade_limit_scoped_to_mis_not_blocking_swing_cnc(self):
+        """
+        Verifies that max_daily_trades (1 trade/day) strictly limits MIS intraday entries,
+        while allowing Swing CNC delivery orders to fill up to SWING_MAX_POSITIONS (2 concurrent slots).
+        """
+        from src.common.order_manager import OrderManager
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = Path(tmp_dir)
+            with (
+                patch.object(src.common.order_manager, "DATA_DIR", temp_path),
+                patch.object(src.intraday.risk_manager, "DATA_DIR", temp_path),
+                patch.object(src.swing.portfolio_manager, "DATA_DIR", temp_path),
+            ):
+                mock_kite = MockSwingKite()
+                om = OrderManager(mode="TEST", kite_client=mock_kite)
+                om.orders_today_count = 0
+                om.trades_today_count = 0
+                om.cnc_trades_today_count = 0
+
+                # 1. First MIS BUY succeeds and increments trades_today_count
+                res_mis_1 = om.place_order(
+                    symbol="INFY",
+                    transaction_type="BUY",
+                    quantity=5,
+                    price=1000.0,
+                    product="MIS",
+                    stop_loss_price=985.0,
+                    sector="Information Technology",
+                )
+                self.assertEqual(res_mis_1["status"], "success")
+                self.assertEqual(om.trades_today_count, 1)
+                self.assertEqual(om.cnc_trades_today_count, 0)
+
+                # 2. Second MIS BUY on same day must be rejected by daily trade limit
+                res_mis_2 = om.place_order(
+                    symbol="TCS",
+                    transaction_type="BUY",
+                    quantity=3,
+                    price=3000.0,
+                    product="MIS",
+                    stop_loss_price=2950.0,
+                    sector="Information Technology",
+                )
+                self.assertEqual(res_mis_2["status"], "rejected")
+                self.assertIn("Daily BUY trade limit reached", res_mis_2["reason"])
+
+                # 3. PreTradeValidator directly verifies MIS is vetoed but CNC is approved
+                validator = PreTradeValidator(mode="TEST")
+                intent_mis = OrderIntent(
+                    symbol="TCS",
+                    transaction_type="BUY",
+                    quantity=3,
+                    price=3000.0,
+                    product="MIS",
+                    stop_loss_price=2950.0,
+                    sector="Information Technology",
+                )
+                ok_mis, reason_mis = validator.validate_intent(
+                    intent_mis, trades_today_count=1, sector_counts={"Information Technology": 0}
+                )
+                self.assertFalse(ok_mis)
+                self.assertIn("Daily Trade Cap Veto", reason_mis)
+
+                intent_cnc = OrderIntent(
+                    symbol="AXISBANK",
+                    transaction_type="BUY",
+                    quantity=6,
+                    price=1400.0,
+                    product="CNC",
+                    stop_loss_price=1300.0,
+                    sector="Private Banks",
+                )
+                ok_cnc, _ = validator.validate_intent(
+                    intent_cnc, trades_today_count=1, sector_counts={"Private Banks": 0}
+                )
+                self.assertTrue(ok_cnc)
+
+                # 4. Swing CNC BUY 1 succeeds even though MIS trades_today_count == 1
+                res_cnc_1 = om.place_order(
+                    symbol="AXISBANK",
+                    transaction_type="BUY",
+                    quantity=6,
+                    price=1400.0,
+                    product="CNC",
+                    stop_loss_price=1300.0,
+                    sector="Private Banks",
+                )
+                self.assertEqual(res_cnc_1["status"], "success")
+                self.assertEqual(om.cnc_trades_today_count, 1)
+                self.assertEqual(om.trades_today_count, 1)  # MIS count remains 1
+
+                # 5. Swing CNC BUY 2 also succeeds (filling 2nd swing position)
+                res_cnc_2 = om.place_order(
+                    symbol="ICICIBANK",
+                    transaction_type="BUY",
+                    quantity=6,
+                    price=1600.0,
+                    product="CNC",
+                    stop_loss_price=1500.0,
+                    sector="Private Banks",
+                )
+                self.assertEqual(res_cnc_2["status"], "success")
+                self.assertEqual(om.cnc_trades_today_count, 2)
+                self.assertEqual(om.trades_today_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

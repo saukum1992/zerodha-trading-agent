@@ -103,7 +103,7 @@ mis_leverage_multiplier = 2.0
 
 # Capital concentrated into 1 slot to slash Zerodha flat brokerage drag and enforce highest conviction setup
 max_open_positions = 1
-max_daily_trades = 1
+max_daily_trades = 1  # Intraday MIS trades limit (Swing CNC is governed by swing.max_positions = 2)
 
 # Minimum Composite Conviction Hurdle (0 to 100): only A+ setups execute
 min_conviction_score = 75.0

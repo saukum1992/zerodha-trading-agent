@@ -277,7 +277,7 @@ To eliminate selection bias (where individual stocks pick whichever indicator ha
 
 The simulation enforces complete **Live-Gate Parity** with the production `PreTradeValidator`:
 * **Chronological Walk-Forward Partitioning**: 60% Train in-sample / 40% Test out-of-sample with frozen strategy parameters. No future data leakage.
-* **Concurrent Position & Allocation Caps**: Max 1 concurrent position, strictly max 1 intraday trade per day (`max_open_positions = 1`, `max_daily_trades = 1`) to eliminate statutory flat brokerage churning.
+* **Concurrent Position & Allocation Caps**: Max 1 concurrent position, strictly max 1 intraday trade per day (`max_open_positions = 1`, `max_daily_trades = 1`) to eliminate statutory flat brokerage churning for MIS trades (Swing CNC is governed by `swing.max_positions = 2`).
 * **Sector & Conglomerate Group Caps**: Max 2 positions per sector, max 1 position per conglomerate, plus active sector whitelist and blacklist governance.
 * **Execution & Profit Architecture**: Dynamic Breakeven lock (+0.1% buffer once profit reaches +0.8x ATR), Partial Profit Taking (50% scale-out at Target 1), and Volatility-Adjusted Target Sizing with Bollinger Band upper limits and late-day runway decay.
 * **Deterministic Risk Gates**: Mandatory VWAP support ($Price \ge VWAP$), Wilder's ADX trend strength ($\ge 22.0$), 20-SMA Relative Volume ($\ge 1.25\times$), 15m candle turnover ($\ge ₹5,00,000$), NIFTY 50 Macro Regime filter (halts on intraday downtrend or opening gap-down $>0.75\%$), India VIX Governor ($>22.0$ cuts budget 50%), Corporate Action blackout & unadjusted gap guards, and Multi-Factor Conviction Hurdle ($\ge 70.0$).

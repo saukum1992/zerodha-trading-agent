@@ -78,12 +78,14 @@ class PreTradeValidator:
         if clean_side == "SELL":
             return True, "SELL / Exit approved (Reduce-Only)."
 
-        # Rule 1b: Daily Trade Limit (Max 1 trade per day)
-        if clean_side == "BUY" and trades_today_count >= self.max_daily_trades:
-            return (
-                False,
-                f"Daily Trade Cap Veto: Today's intraday trade limit ({self.max_daily_trades}) reached. No further entries allowed today.",
-            )
+        # Rule 1b: Daily Trade Limit (Strictly max 1 trade per day for Intraday MIS to eliminate flat brokerage churning; Swing CNC entries are governed by swing.max_positions)
+        intent_product = (getattr(intent, "product", None) or "MIS").upper().strip()
+        if intent_product == "MIS":
+            if clean_side == "BUY" and trades_today_count >= self.max_daily_trades:
+                return (
+                    False,
+                    f"Daily Trade Cap Veto: Today's intraday trade limit ({self.max_daily_trades}) reached. No further entries allowed today.",
+                )
 
         # Rule 2: Complete Sector Mapping Requirement (No silent 'General' catch-all)
         clean_sec = intent.sector.strip()

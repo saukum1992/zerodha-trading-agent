@@ -100,7 +100,8 @@ class OrderManager:
         self.max_daily_trades = config.MAX_DAILY_TRADES
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.orders_today_count = 0
-        self.trades_today_count = 0
+        self.trades_today_count = 0  # Intraday MIS trades count today
+        self.cnc_trades_today_count = 0  # Swing CNC trades count today
         self.orders_today_date = datetime.now(IST).date()
         self.cooldown_tracker: dict[str, datetime] = {}
         self.cooldown_duration_minutes = 30
@@ -436,10 +437,15 @@ class OrderManager:
         if now_date > self.orders_today_date:
             self.orders_today_count = 0
             self.trades_today_count = 0
+            self.cnc_trades_today_count = 0
             self.orders_today_date = now_date
 
-        # Daily Trade Limit Guardrail (Applies ONLY to BUY entries; SELL exits are strictly exempt)
-        if transaction_type.upper() == "BUY" and self.trades_today_count >= self.max_daily_trades:
+        # Daily Trade Limit Guardrail (Applies ONLY to Intraday MIS BUY entries; SELL exits and Swing CNC are strictly exempt)
+        if (
+            product.upper() == "MIS"
+            and transaction_type.upper() == "BUY"
+            and self.trades_today_count >= self.max_daily_trades
+        ):
             msg = f"Order rejected: Daily BUY trade limit reached ({self.trades_today_count}/{self.max_daily_trades}) for {self.orders_today_date}."
             print(f"[RMS BLOCKED] {msg}")
             return {"status": "rejected", "reason": msg}
@@ -571,7 +577,10 @@ class OrderManager:
             )
             print("=" * 55)
             if transaction_type.upper() == "BUY":
-                self.trades_today_count += 1
+                if product.upper() == "MIS":
+                    self.trades_today_count += 1
+                else:
+                    self.cnc_trades_today_count += 1
 
             gtt_id = (
                 f"GTT_SIM_{int(time.time() * 1000)}"
@@ -759,7 +768,7 @@ class OrderManager:
                                     )
                                 except Exception as e:
                                     print(f"🚨 [GTT Placement Failed on partial fill]: {e}")
-                            self.trades_today_count += 1
+                            self.cnc_trades_today_count += 1
                             return {
                                 "status": "partial",
                                 "order_id": order_id,
@@ -954,7 +963,10 @@ class OrderManager:
                         }
 
             if transaction_type.upper() == "BUY":
-                self.trades_today_count += 1
+                if product.upper() == "MIS":
+                    self.trades_today_count += 1
+                else:
+                    self.cnc_trades_today_count += 1
 
             status_res = "partial" if filled_qty < quantity else "success"
             return {
