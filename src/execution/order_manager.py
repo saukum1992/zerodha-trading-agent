@@ -25,9 +25,17 @@ class OrderManager:
     Complies with NSE Cash Equity regulations (SL-Limit, ₹0.05 tick snapping, order polling,
     broker state reconciliation, idempotent client order tags, and post-exit cooldowns).
     """
-    def __init__(self, mode: str = config.TRADING_MODE):
+    def __init__(self, mode: str = config.TRADING_MODE, kite_client: Any = None):
         self.mode = mode.upper()
-        self.kite = get_kite_client()
+        if kite_client is not None:
+            self.kite = kite_client
+        else:
+            try:
+                self.kite = get_kite_client()
+            except Exception as e:
+                if self.mode == "LIVE":
+                    raise e
+                self.kite = None
         self.risk_manager = RiskManager(mode=self.mode)
         self.orders_log_file = DATA_DIR / f"orders_{self.mode.lower()}.json"
         self.positions_log_file = DATA_DIR / f"active_positions_{self.mode.lower()}.json"
@@ -269,10 +277,30 @@ class OrderManager:
 
             # Verify order status via polling
             time.sleep(0.5)
-            status = self._poll_order_status(order_id)
+            status, last_order = self._poll_order_status(order_id, max_retries=5)
             print(f"🔍 Order {order_id} status: {status}")
 
-            # Place exchange-side Stop-Loss Limit (SL) order immediately
+            if status != "COMPLETE":
+                print(f"❌ [LIVE Order Unfilled] Order {order_id} did not complete (status: {status}). Aborting execution without placing SL.")
+                return {
+                    "status": "rejected",
+                    "reason": f"Order {order_id} status is {status} (not COMPLETE)",
+                    "order_id": order_id,
+                    "mode": "LIVE"
+                }
+
+            filled_qty = int(last_order.get("filled_quantity", quantity))
+            avg_price = float(last_order.get("average_price", exec_price or price or 0.0))
+            if filled_qty <= 0:
+                print(f"❌ [LIVE Order Zero Fills] Order {order_id} reported 0 filled quantity.")
+                return {
+                    "status": "rejected",
+                    "reason": f"Order {order_id} filled quantity is 0",
+                    "order_id": order_id,
+                    "mode": "LIVE"
+                }
+
+            # Place exchange-side Stop-Loss Limit (SL) order immediately using confirmed filled quantity
             # Blocker #9 Fix: Uses ORDER_TYPE_SL with tick-snapped trigger and limit buffer
             sl_order_id = None
             if transaction_type.upper() == "BUY" and stop_loss_price:
@@ -285,7 +313,7 @@ class OrderManager:
                         exchange=sdk_exchange,
                         tradingsymbol=trading_symbol,
                         transaction_type=self.kite.TRANSACTION_TYPE_SELL,
-                        quantity=quantity,
+                        quantity=filled_qty,
                         product=sdk_product,
                         order_type=self.kite.ORDER_TYPE_SL,
                         price=sl_limit_price,
@@ -294,29 +322,54 @@ class OrderManager:
                     )
                     print(f"🛡️ [Exchange SL-Limit Registered] Order ID: {sl_order_id} @ Trigger: ₹{trigger_price:,.2f}, Limit: ₹{sl_limit_price:,.2f}")
                 except Exception as e:
-                    print(f"[Warning] Could not place exchange SL-Limit order: {e}")
+                    print(f"🚨 [CRITICAL: SL-Limit Failed] Could not place exchange SL-Limit order for {trading_symbol}: {e}")
+                    print(f"🚨 Auto-flattening naked position ({filled_qty} shares) immediately via MARKET order...")
+                    try:
+                        flatten_res = self.kite.place_order(
+                            variety=self.kite.VARIETY_REGULAR,
+                            exchange=sdk_exchange,
+                            tradingsymbol=trading_symbol,
+                            transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                            quantity=filled_qty,
+                            product=sdk_product,
+                            order_type=self.kite.ORDER_TYPE_MARKET,
+                            validity=self.kite.VALIDITY_DAY
+                        )
+                        print(f"🛡️ Position successfully flattened on exchange (Flatten Order ID: {flatten_res}). Zero naked risk.")
+                    except Exception as fe:
+                        print(f"🔥 [FATAL] Auto-flatten market order also failed: {fe}!")
+
+                    return {
+                        "status": "rejected",
+                        "reason": f"SL-Limit placement failed ({e}); position auto-flattened",
+                        "order_id": order_id,
+                        "mode": "LIVE"
+                    }
 
             return {
                 "status": "success", 
                 "order_id": order_id, 
                 "sl_order_id": sl_order_id,
-                "price": exec_price,
+                "price": avg_price,
+                "quantity": filled_qty,
                 "mode": "LIVE"
             }
 
-    def _poll_order_status(self, order_id: str, max_retries: int = 3) -> str:
-        """Polls Zerodha order history to confirm completion status."""
+    def _poll_order_status(self, order_id: str, max_retries: int = 5) -> Tuple[str, Dict[str, Any]]:
+        """Polls Zerodha order history to confirm completion status and fill details."""
+        last_entry: Dict[str, Any] = {}
         for _ in range(max_retries):
             try:
                 hist = self.kite.order_history(order_id)
                 if hist:
-                    status = hist[-1].get("status", "UNKNOWN")
+                    last_entry = hist[-1]
+                    status = last_entry.get("status", "UNKNOWN")
                     if status in ("COMPLETE", "REJECTED", "CANCELLED"):
-                        return status
+                        return status, last_entry
             except Exception:
                 pass
             time.sleep(0.3)
-        return "PENDING"
+        return last_entry.get("status", "PENDING"), last_entry
 
     def cancel_order(self, order_id: str) -> bool:
         """Cancels an open order on the exchange and confirms cancellation."""

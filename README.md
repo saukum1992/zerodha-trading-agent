@@ -62,24 +62,33 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
 | `python trade.py backtest M&M` | Backtests ensemble strategies head-to-head on historical candles |
+| `python -m unittest tests/test_safety_guards.py` | Runs the automated 8-point safety, RMS, and control-flow guardrail test suite |
 
 ---
 
 ## 🛡️ Quantitative Risk Management & 2X Leverage Architecture
 
 * **2X MIS Leverage Execution**: Dynamically reads your live Zerodha equity margin (e.g. ₹85,727) with a 90% deployment buffer $\times$ 2.0x MIS leverage = **₹1,54,300 total buying power**, concentrated into **3 slots (~₹51,400 per stock)** to slash Zerodha's ₹20 flat brokerage drag down to $\approx 5\%$ of profits.
+* **Separated Position Monitoring from Watchlist Scanning**: Every cycle executes Phase 1 (active position monitoring and trailing stop management) unconditionally using live quotes/broker state before scanning the watchlist. If the watchlist feed encounters data errors, existing positions remain fully protected and active.
 * **Closed-Candle Integrity (`iloc[-2]`)**: Strategy consensus signals are evaluated strictly on fully closed candles, eliminating mid-bar repainting and false whipsaws.
+* **Fail-Closed Circuit & Spread Gatekeepers**:
+  * **Circuit Limit Proximity**: Automatically skips stocks within 2% of their upper or lower circuit bands to prevent lockup exit traps. Quote failures fail closed.
+  * **Bid-Ask Spread Veto**: Skips entries if the live bid-ask spread exceeds 0.15% of price.
+  * **Thin Liquidity Filter**: Skips setups if recent 15-minute turnover is below ₹5,00,000.
+* **Conglomerate Correlation Clusters**: Restricts concurrent exposure to a maximum of 1 stock per corporate group (e.g. Tata Group: TMPV/TMCV/TATAPOWER/TATASTEEL/TCS; Reliance Group; Adani Group).
+* **Post-Exit Cooldown**: Imposes a mandatory 30-minute post-exit cooldown on recently closed symbols to eliminate immediate whipsaw re-entries.
 * **Regime Adaptability Gatekeepers**:
   * **Trend Strength**: Wilder's $\text{ADX}(14) \ge 22.0$ silences trend-following indicators during sideways consolidation regimes.
   * **Institutional Volume**: $\text{RVol} \ge 1.25\text{x}$ requires candle volume to exceed $1.25\times$ the 20-period Volume SMA.
   * **Midday Blackout**: Freezes new entries between **11:30 and 13:15 IST** to bypass low-volume midday chop while actively managing open stops.
-  * **Macro Index Regime**: Monitors NIFTY 50 (`^NSEI`); halts all new long buying if the benchmark is in a downtrend.
-  * **India VIX Governor**: If India VIX (`^INDIAVIX`) $> 22.0$, automatically slashes the daily budget by 50%.
+  * **Macro Index Regime**: Monitors NIFTY 50 (`Token 256265`); halts all new long buying if the benchmark is in a downtrend or opens with a gap $\le -0.8\%$.
+  * **India VIX Governor**: If India VIX (`Token 264969`) $> 22.0$, automatically slashes the daily budget by 50%.
 * **Hard Stop-Loss & Kill-Switch Guardrails**:
   * `max_risk_per_trade = 600.0`: Caps single-trade risk at ₹600.
   * `max_daily_loss = 2000.0`: Automated kill-switch immediately halts the bot if the day's net losses hit ₹2,000.
+  * **Reduce-Only SELL Bypass**: In the event of a kill-switch trip or margin exhaustion, all SELL/exit orders remain approved to ensure positions can always be flattened.
   * Dynamic ATR sizing ($1.2\times\text{ATR}$ SL, $2.0\times\text{ATR}$ TP, expanding to **$2.6\times\text{ATR}$** on A+ conviction setups).
-  * Trailing Stop-Loss activates at $+1.5\%$ profit to lock in gains.
+  * Trailing Stop-Loss activates at $+1.0\times\text{ATR}$ profit to lock in breakeven minimum and trail peak prices.
 * **Exact Indian Statutory Cost Engine**: Roundtrip trades automatically deduct Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees.
 
 ---

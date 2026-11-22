@@ -62,4 +62,3 @@ Includes all existing Zerodha portfolio holdings plus liquid market leaders pric
 - BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant (₹2,154)
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure (₹385)
 - TATACOMM            # Tata Communications - Global Cloud & Enterprise Network (₹1,746)
-- HFCL                # HFCL Ltd - 5G Equipment & Optical Fiber Manufacturer (₹188)

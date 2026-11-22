@@ -106,22 +106,36 @@ class RiskManager:
 
         unrealized_pnl = 0.0
 
-        # In LIVE mode, query exchange net positions if kite client is provided
+        # In LIVE mode, query exchange net positions from Zerodha broker as ground truth
         if self.mode == "LIVE" and kite_client is not None:
             try:
                 positions = kite_client.positions().get("net", [])
-                unrealized_pnl = sum(p.get("unrealised", p.get("pnl", 0.0)) for p in positions if p.get("product") == "MIS")
+                # Ground Truth: Sum of realized + unrealized day P&L from Zerodha exchange
+                broker_day_pnl = sum(float(p.get("pnl", 0.0)) for p in positions if p.get("product") == "MIS")
+                total_day_pnl = round(broker_day_pnl, 2)
+                self.realized_daily_pnl = round(sum(float(p.get("realised", 0.0)) for p in positions if p.get("product") == "MIS"), 2)
+                unrealized_pnl = round(sum(float(p.get("unrealised", 0.0)) for p in positions if p.get("product") == "MIS"), 2)
             except Exception:
-                pass
-        elif active_positions and current_prices:
-            # Calculate simulated mark-to-market PnL
+                total_day_pnl = round(self.realized_daily_pnl, 2)
+        elif active_positions:
+            # Calculate mark-to-market PnL for active positions
             for sym, pos in active_positions.items():
                 qty = pos.get("quantity", 0)
                 entry = pos.get("entry_price", 0.0)
-                curr_price = current_prices.get(sym, entry)
+                curr_price = entry
+                if current_prices and sym in current_prices:
+                    curr_price = current_prices[sym]
+                elif kite_client is not None:
+                    try:
+                        q = kite_client.quote(f"NSE:{sym}")
+                        curr_price = float(q.get(f"NSE:{sym}", {}).get("last_price", entry))
+                    except Exception:
+                        curr_price = entry
                 unrealized_pnl += (curr_price - entry) * qty
 
-        total_day_pnl = round(self.realized_daily_pnl + unrealized_pnl, 2)
+            total_day_pnl = round(self.realized_daily_pnl + unrealized_pnl, 2)
+        else:
+            total_day_pnl = round(self.realized_daily_pnl, 2)
 
         if total_day_pnl <= -self.max_daily_loss:
             self.kill_switch_triggered = True
@@ -146,6 +160,11 @@ class RiskManager:
         Validates an incoming order against RMS rules before transmission.
         """
         self._load_daily_state()
+
+        # Reduce-Only Exception: SELL orders must ALWAYS be permitted to allow flattening and exits
+        if transaction_type.upper() == "SELL":
+            return True, "SELL / Exit order approved (Reduce-Only)."
+
         if self.kill_switch_triggered:
             return False, f"Order rejected: Kill-switch is active ({self.kill_reason})."
 

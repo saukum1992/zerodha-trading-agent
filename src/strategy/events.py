@@ -38,7 +38,7 @@ UNION_BUDGET_DATES: Set[date] = {
 
 # Conglomerate Correlation Groups: Hard limit of max 1 concurrent position per corporate group
 CONGLOMERATE_GROUPS: Dict[str, Set[str]] = {
-    "TATA_GROUP": {"TMPV", "TMCV", "TATAPOWER", "TATASTEEL", "TATACOMM", "TATAELXSI"},
+    "TATA_GROUP": {"TATAMOTORS", "TMPV", "TMCV", "TATAPOWER", "TATASTEEL", "TATACOMM", "TATAELXSI", "TCS"},
     "RELIANCE_GROUP": {"RELIANCE", "JPL"},
     "ADANI_GROUP": {"ADANIENT", "ADANIPORTS", "ADANIPOWER"},
     "BAJAJ_GROUP": {"BAJFINANCE", "BAJAJFINSV", "BAJAJ-AUTO"},
