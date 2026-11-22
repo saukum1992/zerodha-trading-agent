@@ -29,10 +29,14 @@ python trade.py portfolio
 # 6. Check Indian Market News & Watchlist Sentiment
 python trade.py news
 
-# 7. Check Telegram Bot Connectivity & Send Test Message
+# 7. Check Live NSE Regulatory Disclosures & Red-Flag Governance Issues
+python trade.py disclosures
+python trade.py disclosures INFY
+
+# 8. Check Telegram Bot Connectivity & Send Test Message
 python trade.py alert
 
-# 8. Run Historical Backtest on Any Stock
+# 9. Run Historical Backtest on Any Stock
 python trade.py backtest M&M
 python trade.py backtest TATAPOWER
 ```

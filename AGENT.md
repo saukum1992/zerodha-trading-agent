@@ -127,3 +127,27 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
    * Trailing Stop-Loss: Activates once position reaches $+1.5\%$ profit, locking in gains.
 5. **Exact Indian Frictions Accounting**:
    * All PnL calculations deduct exact Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees.
+
+---
+
+## 6. Real-Time News & Direct NSE Regulatory Disclosures Engine
+
+1. **Hybrid Real-Time News Feed**:
+   * **Primary Engine**: Google News India Financial RSS (`https://news.google.com/rss/search?q=...`) provides breaking articles from *Moneycontrol, Economic Times, Livemint, Business Standard, Reuters India* within 1–3 minutes of publication.
+   * **Secondary Fallback**: Yahoo Finance (`yfinance`) if RSS returns fewer than 2 articles.
+2. **Direct NSE Regulatory Disclosures & Red-Flag Flagger**:
+   * Real-time stream from `https://www.nseindia.com/api/corporate-announcements?index=equities`.
+   * Inspects corporate announcements filed under SEBI (LODR) regulations for:
+     * 🚨 **Critical Red Flags (Trade Veto)**: SEBI/ED/CBI investigations, raids, summons, penalties, statutory auditor resignations, CFO/CEO resignations, NCLT CIRP insolvency filings, debt servicing defaults.
+     * ⚠️ **Caution Flags**: Demergers, restructurings, negative rating outlooks, promoter pledge invocations.
+     * 🎯 **Positive Catalysts**: Major order/contract wins, bonus shares, stock splits, dividend declarations.
+   * Pre-trade check (`check_symbol_regulatory_flags(symbol, lookback_hours=48)`) blocks BUY orders if critical red flags exist.
+
+---
+
+## 7. Mandatory Agent Rule: Continuous Documentation & Markdown Maintenance
+
+Whenever any code change, feature enhancement, bugfix, or refactor is made in this repository:
+1. **Always Update Docs on Commit**: The agent **MUST ALWAYS** update `README.md`, `INSTRUCTIONS.md`, `AGENT.md`, `FLOW.md`, and any related `.md` files alongside or before creating a git commit.
+2. **No Stale Documentation**: All new CLI commands, architectural components, risk gates, and configuration options must be thoroughly reflected in documentation so that markdown files are 100% synchronized with the live codebase.
+3. **Verify Standards Before Commit**: Code must satisfy `python -m pyright .` (`0 errors, 0 warnings`), `python -m ruff check .` (PEP 8 clean), and unit tests (`python -m unittest tests/test_safety_guards.py`).

@@ -60,6 +60,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py report` | Displays 7-day paper trading analytics (Win Rate, Profit Factor, Net PnL after all Indian statutory taxes) |
 | `python trade.py portfolio` | Fetches live Demat holdings, collateral, and live available equity margin balances |
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
+| `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
 | `python trade.py backtest M&M` | Backtests ensemble strategies head-to-head on historical candles |
 | `python -m unittest tests/test_safety_guards.py` | Runs the automated 8-point safety, RMS, and control-flow guardrail test suite |

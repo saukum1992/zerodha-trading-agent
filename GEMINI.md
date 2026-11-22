@@ -1,0 +1,22 @@
+# 🤖 AGENT RULES & OPERATIONAL INSTRUCTIONS
+
+## 📌 Critical Mandate: Always Update Documentation & Markdown Files on Commit
+
+Whenever code is added, modified, refactored, or committed in this repository, you **MUST ALWAYS** update the relevant documentation and `.md` files alongside or before committing:
+
+1. **Mandatory Documentation Synchronization**:
+   - **`README.md`**: Update architecture trees, feature descriptions, institutional guards, and command tables.
+   - **`INSTRUCTIONS.md`**: Update user instructions, quick command references, workflows, and parameter explanations.
+   - **`AGENT.md`**: Update architectural diagrams, operational components, conviction scoring, and RMS specifications.
+   - **`FLOW.md`**: Update Mermaid.js sequence, state, and flowchart diagrams whenever control flow or execution logic changes.
+   - **`stocks.md`**: Update watchlist mappings, sectors, or ticker notes if watchlist logic is touched.
+
+2. **Never Commit Stale Documentation**:
+   - No feature, command, CLI flag, safety check, or module integration should exist in code without being clearly documented in the appropriate `.md` files.
+   - All documentation must accurately mirror the live, working codebase at every commit.
+
+3. **Code Quality & Testing Standards Before Commit**:
+   - Run type checks: `python -m pyright .` (must maintain `0 errors, 0 warnings`).
+   - Run linter & formatter: `python -m ruff check .` and `python -m ruff format .` (must be 100% PEP 8 compliant).
+   - Run test suite: `python -m unittest tests/test_safety_guards.py` and `python src/execution/test_execution.py` (all tests must pass `OK`).
+   - Verify master configuration in `config.toml`. Never hardcode API keys or secret credentials.
