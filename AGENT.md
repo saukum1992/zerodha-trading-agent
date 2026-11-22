@@ -204,6 +204,8 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (3% default).
   * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
+* **Exact Statutory Fee & DP Modeling**: Delivery trades incorporate ₹0 Zerodha brokerage, 0.1% STT buy + sell, 0.00297% NSE exchange turnover fee, SEBI turnover fees ₹10/crore, GST 18% on (Exchange + SEBI charges), 0.015% stamp duty, and ₹13.50 + 18% GST (₹15.93) DP charges debited on sell.
+* **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
 * **Dynamic Multi-Tier Exits**:
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA.

@@ -110,6 +110,47 @@ class OrderManager:
             mode=self.mode, kite_client=self.kite, risk_manager=self.risk_manager
         )
 
+    _ORDER_CALL_LOCK = threading.Lock()
+    _order_call_timestamps: list[float] = []
+
+    def _record_order_call(self) -> None:
+        """
+        Records an order API call (place, modify, cancel) in orders_today_count
+        and enforces Kite's per-second (10/s) and per-minute (200/min) order rate limits.
+        """
+        now_date = datetime.now(IST).date()
+        if now_date > self.orders_today_date:
+            self.orders_today_count = 0
+            self.orders_today_date = now_date
+
+        with OrderManager._ORDER_CALL_LOCK:
+            now = time.time()
+            OrderManager._order_call_timestamps = [
+                t for t in OrderManager._order_call_timestamps if now - t < 60.0
+            ]
+
+            recent_1s = [t for t in OrderManager._order_call_timestamps if now - t < 1.0]
+            if len(recent_1s) >= 10:
+                oldest_1s = recent_1s[0]
+                sleep_sec = max(0.05, 1.05 - (now - oldest_1s))
+                time.sleep(sleep_sec)
+                now = time.time()
+                OrderManager._order_call_timestamps = [
+                    t for t in OrderManager._order_call_timestamps if now - t < 60.0
+                ]
+
+            if len(OrderManager._order_call_timestamps) >= 200:
+                oldest_60s = OrderManager._order_call_timestamps[0]
+                sleep_sec = max(0.1, 60.05 - (now - oldest_60s))
+                time.sleep(sleep_sec)
+                now = time.time()
+
+            OrderManager._order_call_timestamps.append(now)
+            self.orders_today_count += 1
+            if self.risk_manager is not None:
+                self.risk_manager.orders_today_count = self.orders_today_count
+                self.risk_manager._save_daily_state()
+
     def is_pending_reconcile(self, symbol: str) -> bool:
         """Returns True if symbol has an unresolved order state pending broker reconciliation."""
         return symbol.upper().strip() in self.pending_reconcile_symbols
@@ -503,11 +544,7 @@ class OrderManager:
             }
             self.orders.append(simulated_order)
             self._save_orders()
-            if transaction_type.upper() == "BUY":
-                self.orders_today_count += 1
-                if self.risk_manager is not None:
-                    self.risk_manager.orders_today_count = self.orders_today_count
-                    self.risk_manager._save_daily_state()
+            self._record_order_call()
 
             print("\n" + "=" * 55)
             print(f"📝 [{self.mode} TRADE EXECUTED] Order ID: {order_id}")
@@ -586,6 +623,7 @@ class OrderManager:
                 order_id = existing_order_id
             else:
                 try:
+                    self._record_order_call()
                     order_id = self.kite.place_order(
                         variety=sdk_variety,
                         exchange=sdk_exchange,
@@ -646,11 +684,6 @@ class OrderManager:
                             "order_id": None,
                             "mode": "LIVE",
                         }
-            if transaction_type.upper() == "BUY":
-                self.orders_today_count += 1
-                if self.risk_manager is not None:
-                    self.risk_manager.orders_today_count = self.orders_today_count
-                    self.risk_manager._save_daily_state()
             print(f"✅ Real order placed! Zerodha Order ID: {order_id} (Tag: {client_tag})")
 
             # Verify order status via polling
@@ -663,6 +696,7 @@ class OrderManager:
                     f"❌ [LIVE Order Unfilled] Order {order_id} status is {status}. Cancelling working order..."
                 )
                 try:
+                    self._record_order_call()
                     self.kite.cancel_order(variety=sdk_variety, order_id=order_id)
                 except Exception as ce:
                     print(f"[Warning] Order cancel request returned: {ce}")
@@ -824,6 +858,7 @@ class OrderManager:
         """Cancels an open order on the exchange and confirms cancellation."""
         if not order_id:
             return False
+        self._record_order_call()
         if self.mode == "LIVE":
             try:
                 self.kite.cancel_order(variety=self.kite.VARIETY_REGULAR, order_id=order_id)
@@ -838,6 +873,7 @@ class OrderManager:
         """Modifies trigger and limit price of an existing exchange SL-Limit order."""
         if not order_id:
             return False
+        self._record_order_call()
         if self.mode == "LIVE":
             try:
                 trigger_price = snap_to_tick(new_trigger_price)
@@ -869,6 +905,7 @@ class OrderManager:
         """Places or re-arms an exchange SL-Limit order for an open position."""
         if self.mode != "LIVE" or not self.kite:
             return None
+        self._record_order_call()
         from src.common.data_loader import SYMBOL_ALIASES
 
         clean_sym = symbol.upper().strip()
@@ -928,6 +965,7 @@ class OrderManager:
                         oid = o.get("order_id")
                         variety = o.get("variety", self.kite.VARIETY_REGULAR)
                         try:
+                            self._record_order_call()
                             self.kite.cancel_order(variety=variety, order_id=oid)
                             cancelled_ids.append(oid)
                             print(

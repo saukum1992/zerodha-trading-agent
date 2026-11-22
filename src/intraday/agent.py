@@ -756,7 +756,7 @@ class TradingAgent:
                     if df_sym is not None and len(df_sym) >= 5:
                         df_sym = self.strategy.generate_signals(df_sym)
                         last_c = df_sym.iloc[-2] if len(df_sym) >= 2 else df_sym.iloc[-1]
-                        signal = int(last_c.get("Signal", 0))
+                        signal = int(last_c.get("signal", last_c.get("Signal", 0)))
                 except Exception:
                     signal = 0
 

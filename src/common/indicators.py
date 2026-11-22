@@ -175,8 +175,9 @@ def calculate_indian_market_charges(
     Calculates exact statutory taxes and Zerodha brokerage for NSE Intraday Equity (MIS):
       - Brokerage: 0.03% or ₹20/executed order, whichever is lower (Buy + Sell)
       - STT (Securities Transaction Tax): 0.025% on Sell turnover
-      - Exchange Transaction Charges: 0.00297% on round-trip turnover (NSE)
-      - GST: 18% on (Brokerage + Exchange Txn Charges)
+      - Exchange Transaction Charges: 0.00297% on round-trip turnover (NSE equity cash segment)
+        (Source: Zerodha Charges & Fees Page / NSE Circular effective October 1, 2024, verified 2026-11-22)
+      - GST: 18% on (Brokerage + Exchange Txn Charges + SEBI Turnover Charges)
       - SEBI Turnover Charges: ₹10 per crore (0.0001% on round-trip turnover)
       - Stamp Duty: 0.003% on Buy turnover
     """
@@ -189,9 +190,11 @@ def calculate_indian_market_charges(
     total_brokerage = round(buy_brokerage + sell_brokerage, 2)
 
     stt = round(sell_turnover * 0.00025, 2)
+    # NSE Exchange Transaction Charges: 0.00297% (Source: Zerodha Charges & Fees Page / NSE Circular effective October 1, 2024, verified 2026-11-22)
     exchange_charges = round(total_turnover * 0.0000297, 2)
-    gst = round((total_brokerage + exchange_charges) * 0.18, 2)
     sebi_charges = round(total_turnover * 0.000001, 2)
+    # GST: 18% applied on (Brokerage + Exchange Txn Charges + SEBI Charges) per statutory tax guidelines
+    gst = round((total_brokerage + exchange_charges + sebi_charges) * 0.18, 2)
     stamp_duty = round(buy_turnover * 0.00003, 2)
 
     total_charges = round(

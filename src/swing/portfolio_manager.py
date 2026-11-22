@@ -27,10 +27,12 @@ def calculate_indian_delivery_charges(
     Calculates exact statutory taxes and Zerodha charges for NSE Delivery Equity (CNC):
       - Brokerage: Zero (Free for equity delivery on Zerodha)
       - STT (Securities Transaction Tax): 0.1% on Buy + 0.1% on Sell turnover
-      - Exchange Transaction Charges: 0.00297% on round-trip turnover (NSE)
-      - GST: 18% on (Brokerage + Exchange Txn Charges)
+      - Exchange Transaction Charges: 0.00297% on round-trip turnover (NSE equity cash segment)
+        (Source: Zerodha Charges & Fees Page / NSE Circular effective October 1, 2024, verified 2026-11-22)
+      - GST: 18% on (Brokerage + Exchange Txn Charges + SEBI Turnover Charges)
       - SEBI Turnover Charges: ₹10 per crore (0.0001% on round-trip turnover)
       - Stamp Duty: 0.015% on Buy turnover
+      - DP Charges: ₹13.50 + 18% GST = ₹15.93 per scrip debited on sell transactions
     """
     buy_turnover = buy_price * quantity
     sell_turnover = sell_price * quantity
@@ -38,12 +40,18 @@ def calculate_indian_delivery_charges(
 
     brokerage = 0.0  # Zero brokerage on Zerodha delivery
     stt = round((buy_turnover + sell_turnover) * 0.001, 2)
+    # NSE Exchange Transaction Charges: 0.00297% (Source: Zerodha Charges & Fees Page / NSE Circular effective October 1, 2024, verified 2026-11-22)
     exchange_charges = round(total_turnover * 0.0000297, 2)
-    gst = round((brokerage + exchange_charges) * 0.18, 2)
     sebi_charges = round(total_turnover * 0.000001, 2)
+    # GST: 18% applied on (Brokerage + Exchange Txn Charges + SEBI Charges) per statutory tax guidelines
+    gst = round((brokerage + exchange_charges + sebi_charges) * 0.18, 2)
     stamp_duty = round(buy_turnover * 0.00015, 2)
+    # DP (Depository Participant) Charges: ₹13.50 + 18% GST = ₹15.93 per scrip per sell transaction
+    dp_charges = round(13.50 * 1.18, 2) if sell_price > 0 else 0.0
 
-    total_charges = round(brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty, 2)
+    total_charges = round(
+        brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty + dp_charges, 2
+    )
 
     return {
         "brokerage": brokerage,
@@ -52,6 +60,7 @@ def calculate_indian_delivery_charges(
         "gst": gst,
         "sebi_charges": sebi_charges,
         "stamp_duty": stamp_duty,
+        "dp_charges": dp_charges,
         "total_charges": total_charges,
     }
 

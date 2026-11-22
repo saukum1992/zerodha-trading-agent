@@ -113,7 +113,8 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA.
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
-* **Zero Delivery Brokerage**: Calculates exact statutory delivery taxes with ₹0 Zerodha delivery brokerage (STT 0.1%, stamp duty 0.015%, exchange charges 0.00297%, GST 18%).
+* **Exact Statutory Delivery Charges & DP Fees**: Calculates exact delivery fees with ₹0 Zerodha delivery brokerage, STT 0.1% buy + 0.1% sell, exchange charges 0.00297% (NSE equity cash), SEBI turnover fees ₹10/crore, GST 18% on (exchange + SEBI charges), stamp duty 0.015%, and DP charges ₹13.50 + 18% GST (₹15.93 per scrip debited on sell).
+* **Order Accounting & Kite Rate Limiting**: `orders_today_count` comprehensively tracks all order operations (BUY entries, SELL exits, stop-loss placements, cancels, and modifies). Thread-safe rate limiter strictly enforces Kite Connect's per-second (max 10 requests/s) and per-minute (max 200 requests/min) API limits across all calls.
 
 ---
 
