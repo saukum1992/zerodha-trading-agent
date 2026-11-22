@@ -110,7 +110,7 @@ class IntradayBacktester:
             low_price = float(data["Low"].iloc[i])
             close_price = float(data["Close"].iloc[i])
             open_price = float(data["Open"].iloc[i])
-            signal = int(data["signal"].iloc[i]) if "signal" in data else 0
+            prev_signal = int(data["signal"].iloc[i - 1]) if (i >= 1 and "signal" in data) else 0
 
             # Determine whether this is an intraday EOD bar (15:15 or last candle of day)
             is_last_bar_of_day = (
@@ -124,28 +124,17 @@ class IntradayBacktester:
             )
 
             if in_position:
-                bars_held += 1
-                peak_price = max(peak_price, high_price)
-
-                # 1. ATR Dynamic Trailing Stop
-                profit_in_atr = (peak_price - entry_price) / current_atr if current_atr > 0 else 0.0
-                if self.use_trailing_sl and profit_in_atr >= 1.0:
-                    trailed_sl = max(entry_price, round(peak_price - (1.0 * current_atr), 2))
-                    if trailed_sl > stop_loss_price:
-                        stop_loss_price = trailed_sl
-
-                # Evaluate Exits in priority order:
                 exit_trade = False
                 exit_reason = ""
                 exit_price = 0.0
 
-                # Priority A: Mandatory 15:15 MIS Auto Square-off
-                if is_last_bar_of_day:
+                # Priority A: Strategy Bearish Exit Signal from previous closed bar (i-1)
+                if self.use_closed_candles and prev_signal == -1:
                     exit_trade = True
-                    exit_reason = "15:15 PM Intraday MIS Square-Off"
-                    exit_price = close_price * (1.0 - self.slippage_pct)
+                    exit_reason = "Strategy Exit Signal"
+                    exit_price = open_price * (1.0 - self.slippage_pct)
 
-                # Priority B: Stop-Loss Hit
+                # Priority B: Stop-Loss Hit (check SL before target, using SL set from i-1 peak)
                 elif low_price <= stop_loss_price:
                     exit_trade = True
                     exit_reason = "Stop Loss Hit"
@@ -169,8 +158,18 @@ class IntradayBacktester:
                     exit_reason = "Time Stop (Stagnation: 90m without +0.4x ATR)"
                     exit_price = close_price * (1.0 - self.slippage_pct)
 
-                # Priority E: Strategy Bearish Exit Signal
-                elif signal == -1:
+                # Priority E: Mandatory 15:15 MIS Auto Square-off
+                elif is_last_bar_of_day:
+                    exit_trade = True
+                    exit_reason = "15:15 PM Intraday MIS Square-Off"
+                    exit_price = close_price * (1.0 - self.slippage_pct)
+
+                # Priority F: Intraday bar signal exit (if closed candles disabled)
+                elif (
+                    not self.use_closed_candles
+                    and "signal" in data
+                    and int(data["signal"].iloc[i]) == -1
+                ):
                     exit_trade = True
                     exit_reason = "Strategy Exit Signal"
                     exit_price = close_price * (1.0 - self.slippage_pct)
@@ -204,34 +203,51 @@ class IntradayBacktester:
                         )
                     )
                     in_position = False
+                else:
+                    # No exit occurred on bar i: update bars held, peak price and trailing stop for NEXT bar (i+1)
+                    bars_held += 1
+                    peak_price = max(peak_price, high_price)
+                    profit_in_atr = (
+                        (peak_price - entry_price) / current_atr if current_atr > 0 else 0.0
+                    )
+                    if self.use_trailing_sl and profit_in_atr >= 1.0:
+                        trailed_sl = max(entry_price, round(peak_price - (1.0 * current_atr), 2))
+                        if trailed_sl > stop_loss_price:
+                            stop_loss_price = trailed_sl
 
             if not in_position and not is_last_bar_of_day:
                 # Check Entry Window constraints:
-                # 1. Time must be within 09:45 and 14:15 IST
                 within_window = self.entry_start_time <= bar_time <= self.entry_end_time
-                # 2. Midday chop blackout (11:30 to 13:15 IST)
                 in_blackout = self.midday_start_time <= bar_time <= self.midday_end_time
 
-                if within_window and not in_blackout:
-                    # Signal check (using closed candle if enabled)
+                if within_window and not in_blackout and i >= 1:
                     trigger_signal = (
-                        int(data["signal"].iloc[i - 1])
-                        if (self.use_closed_candles and i >= 1)
-                        else signal
+                        prev_signal if self.use_closed_candles else int(data["signal"].iloc[i])
                     )
 
                     if trigger_signal == 1:
-                        raw_atr = data["atr"].iloc[i]
+                        # Use ATR and Close from bar i-1 (strictly closed candle)
+                        raw_atr = (
+                            data["atr"].iloc[i - 1]
+                            if self.use_closed_candles
+                            else data["atr"].iloc[i]
+                        )
+                        prev_c = (
+                            float(data["Close"].iloc[i - 1])
+                            if self.use_closed_candles
+                            else close_price
+                        )
                         current_atr = (
                             float(raw_atr)
                             if (not pd.isna(raw_atr) and raw_atr > 0)
-                            else (close_price * 0.015)
+                            else (prev_c * 0.015)
                         )
 
                         # MIS Position Sizing:
                         slot_capital = capital / self.max_open_positions
                         buying_power = slot_capital * self.mis_leverage_multiplier
-                        entry_price = close_price * (1.0 + self.slippage_pct)
+                        # Fill entry at open[i] * (1 + slippage)
+                        entry_price = open_price * (1.0 + self.slippage_pct)
 
                         sl_distance = max(entry_price * 0.005, self.atr_sl_multiplier * current_atr)
                         stop_loss_price = round(entry_price - sl_distance, 2)
@@ -243,9 +259,67 @@ class IntradayBacktester:
                         planned_risk = sl_distance * quantity
 
                         entry_date = current_dt
-                        peak_price = entry_price
-                        bars_held = 0
+                        bars_held = 1
                         in_position = True
+
+                        # Check intra-bar exit on the entry bar itself (low hit SL or high hit target)
+                        exit_entry_bar = False
+                        exit_reason = ""
+                        exit_price = 0.0
+
+                        if low_price <= stop_loss_price:
+                            exit_entry_bar = True
+                            exit_reason = "Stop Loss Hit"
+                            fill_base = min(open_price, stop_loss_price)
+                            exit_price = fill_base * (1.0 - self.slippage_pct)
+                        elif high_price >= target_price:
+                            exit_entry_bar = True
+                            exit_reason = "Target Hit (Profit)"
+                            exit_price = target_price * (1.0 - self.slippage_pct)
+                        else:
+                            # Position survives entry bar: establish initial peak for next bar
+                            peak_price = max(entry_price, high_price)
+                            profit_in_atr = (
+                                (peak_price - entry_price) / current_atr if current_atr > 0 else 0.0
+                            )
+                            if self.use_trailing_sl and profit_in_atr >= 1.0:
+                                trailed_sl = max(
+                                    entry_price, round(peak_price - (1.0 * current_atr), 2)
+                                )
+                                if trailed_sl > stop_loss_price:
+                                    stop_loss_price = trailed_sl
+
+                        if exit_entry_bar:
+                            charges_dict = calculate_indian_market_charges(
+                                entry_price, exit_price, quantity
+                            )
+                            charges = charges_dict["total_charges"]
+                            gross_pnl = (exit_price - entry_price) * quantity
+                            net_pnl = gross_pnl - charges
+                            return_pct = ((exit_price - entry_price) / entry_price) * 100.0
+                            r_multiple = (
+                                round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
+                            )
+
+                            capital += net_pnl
+                            trades.append(
+                                Trade(
+                                    symbol=symbol,
+                                    entry_date=entry_date,
+                                    exit_date=current_dt,
+                                    entry_price=round(entry_price, 2),
+                                    exit_price=round(exit_price, 2),
+                                    quantity=quantity,
+                                    gross_pnl=round(gross_pnl, 2),
+                                    charges=round(charges, 2),
+                                    net_pnl=round(net_pnl, 2),
+                                    return_pct=round(return_pct, 2),
+                                    reason=exit_reason,
+                                    planned_risk=round(planned_risk, 2),
+                                    r_multiple=r_multiple,
+                                )
+                            )
+                            in_position = False
 
             equity_curve.append(capital)
 

@@ -34,7 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Gateway: Idempotent tags, batched quotes, paper slippage, fail-conservative MTM, partial fills, supervisor & PreTradeValidator
+   Gateway: Idempotent tags, batched quotes, aligned backtesting, paper slippage, fail-conservative MTM, supervisor & PreTradeValidator
 =============================================================================
 All settings are configured in: config.toml
 

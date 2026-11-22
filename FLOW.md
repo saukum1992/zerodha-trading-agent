@@ -36,7 +36,7 @@ flowchart TD
     end
 
     subgraph Consensus ["3. Multi-Strategy Consensus Engine"]
-        KiteHist --> ClosedCheck["Closed-Candle Integrity (iloc[-2])"]
+        KiteHist --> ClosedCheck["Closed-Candle Integrity (iloc[-2] & Backtest Open Execution)"]
         ClosedCheck --> ST["SuperTrend (10, 3.0)"]
         ClosedCheck --> EMA["EMA Cross (9 / 21)"]
         ClosedCheck --> RSI["RSI Mean Rev (14, 30/70)"]
