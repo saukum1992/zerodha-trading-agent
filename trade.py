@@ -287,11 +287,11 @@ def cmd_disclosures(symbol: str | None = None):
         print("-" * 80)
 
 
-def cmd_backtest(symbol: str = "M&M"):
+def cmd_backtest(symbol: str = "M&M", period: str = "60d", interval: str = "15m"):
     from src.intraday.run_backtest import run_backtest_cli
 
-    print(f"\nRunning backtest on {symbol} across 1 year...")
-    run_backtest_cli(symbol=symbol, period="1y", interval="1d")
+    print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")
+    run_backtest_cli(symbol=symbol, period=period, interval=interval)
 
 
 def cmd_swing(subcommand: str = "run", arg: str | None = None):

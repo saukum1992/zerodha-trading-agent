@@ -45,8 +45,8 @@ def get_fii_dii_flows(force_refresh: bool = False) -> dict[str, Any]:
             pass
 
     # 2. Authoritative Exchange Fetch from official NSE API
+    session = requests.Session()
     try:
-        session = requests.Session()
         session.headers.update(
             {
                 "User-Agent": (
@@ -115,6 +115,11 @@ def get_fii_dii_flows(force_refresh: bool = False) -> dict[str, Any]:
                 return flow_record
     except Exception as e:
         print(f"[Warning] Failed to fetch authoritative FII/DII flow from NSE: {e}")
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
 
     # 3. Fail-Closed Fallback (Strictly NO fabricated placeholder data)
     return {
@@ -148,11 +153,11 @@ class MarketRegimeDetector:
         self._kite = None
 
     def _get_kite(self):
-        if self._kite is None:
+        if self._kite is None and getattr(config, "TRADING_MODE", "PAPER").upper() == "LIVE":
             try:
                 self._kite = get_kite_client()
             except Exception:
-                pass
+                self._kite = None
         return self._kite
 
     def get_vix(self) -> float:
@@ -168,7 +173,11 @@ class MarketRegimeDetector:
                     if vix_quote > 0:
                         return round(float(vix_quote), 2)
             except Exception:
-                pass
+                try:
+                    if hasattr(kite, "reqsession") and kite.reqsession:
+                        kite.reqsession.close()
+                except Exception:
+                    pass
 
         try:
             vix_df = get_historical_candles(self.vix_symbol, period="5d", interval="15m")

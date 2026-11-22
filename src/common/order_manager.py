@@ -40,13 +40,10 @@ class OrderManager:
         self.mode = mode.upper()
         if kite_client is not None:
             self.kite = kite_client
+        elif self.mode == "LIVE":
+            self.kite = get_kite_client()
         else:
-            try:
-                self.kite = get_kite_client()
-            except Exception as e:
-                if self.mode == "LIVE":
-                    raise e
-                self.kite = None
+            self.kite = None
         if risk_manager is not None:
             self.risk_manager = risk_manager
         else:

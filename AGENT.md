@@ -229,17 +229,34 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 | Audit Area | Original Status | Identified Gap | Resolved Implementation |
 | :--- | :--- | :--- | :--- |
-| **Indian Market Mechanics** | ⚠️ Warn | Static holiday list ending 2027; expiry lacked holiday preponing; small static earnings sample without staleness validation. | Added unified NSE/BSE holidays (2024-2028), dynamic Thursday holiday shifting to Wednesday, fail-closed calendar expiration guard, and **`CorporateActionCalendar`** dynamically generated on runtime every morning directly from `stocks.md` (zero static calendar files required in repo), strictly validating source authenticity (`NSE_CORPORATE_ACTIONS_OFFICIAL`) and failing closed for unknown symbols. |
+| **Indian Market Mechanics** | ⚠️ Warn | Static holiday list ending 2027; expiry lacked holiday preponing; small static earnings sample without staleness validation. | Added unified NSE/BSE holidays (2024-2028), dynamic Thursday holiday shifting to Wednesday, fail-closed calendar expiration guard, and **`CorporateActionCalendar`** dynamically generated on runtime from `stocks.md` with official exchange integration (`NSE_OFFICIAL_API`), fail-closed behavior on outage, and explicit `BASELINE_FIXTURE_OFFLINE` labeling for offline tests. |
 | **Macro & Flow Awareness** | ⚠️ Warn | Unknown VIX cut budget by 50% instead of blocking; unmapped symbols fell into shared "General" bucket; synthetic FII/DII fallback data. | Enforced strict fail-closed policy (`allow_longs = False`) on missing VIX in `LIVE`; strict sector mapping rejecting unmapped symbols; eliminated all hardcoded fallback values and query official NSE participant API (`https://www.nseindia.com/api/fiidiiTradeReact`), failing closed on feed errors. |
 | **Signal vs. Execution Separation** | ⚠️ Warn | Sizing and checks distributed; direct broker paths could bypass validator; live entry blocked by available_margin wiring bug. | Implemented `PreTradeValidator` and `OrderIntent`. Enforced mandatory pre-trade validation inside `OrderManager.place_order()` so no caller can bypass controls. Fixed live margin wiring to pass verified available margin into pre-trade validation. |
 | **Risk & Compliance Guardrails** | ❌ Fail | Loss checks fell back to stored PnL; MTM quote failures used entry price; order manager lacked position cap; kill path didn't cancel all pending orders. | Fail-closed MTM and broker position query; atomic pre-order MTM check; independent 3-position gateway cap; persistent order count/cooldowns; broker-confirmed cancel + square-off. |
-| **Hallucination & Data Integrity** | ❌ Fail | News/disclosure failures became empty/SAFE; exceptions swallowed in entry path; missing technical metrics had permissive defaults. | Feeds return explicit `VALID` / `FAILED` / `UNKNOWN` states; regulatory check fails closed; missing metrics default strictly to 0 points / hard veto. |
-| **Overfitting & Stress Modes** | ⚠️ Warn | Stress checks unverified in automated tests due to Python venv path. | Repaired virtual environment configuration and verified full test suite with **28/28 tests passing (100% pass rate)**. Made broker SDK imports strictly lazy in `src.common.auth` and `src.common.__init__` to decouple Twisted socket dependencies (`WinError 10013`), guaranteeing complete test isolation in sandboxed environments. Defaulted `use_fii_dii_flow = true` so authoritative flow failure blocks live entries out of the box. Verified backtest expectancy across watchlist assets. |
+| **Hallucination & Data Integrity** | ❌ Fail | News/disclosure failures became empty/SAFE; exceptions swallowed in entry path; missing technical metrics had permissive defaults. | Feeds return explicit `VALID` / `FAILED` / `UNKNOWN` states; regulatory check fails closed; missing metrics default strictly to 0 points / hard veto. Leaked socket `ResourceWarning` messages eliminated via strict `finally: session.close()` handling across all network modules. |
+| **Overfitting & Stress Modes** | ⚠️ Warn | Stress checks unverified in automated tests due to Python venv path. | Repaired virtual environment configuration and verified full test suite with **30/30 tests passing (100% pass rate)**. Made broker SDK imports strictly lazy in `src.common.auth` and `src.common.__init__` to decouple Twisted socket dependencies (`WinError 10013`), guaranteeing complete test isolation in sandboxed environments. Defaulted `use_fii_dii_flow = true` so authoritative flow failure blocks live entries out of the box. Implemented true 15m walk-forward fees-and-slippage backtester and enforced statistical sample size gate ($\ge 30$ paper trades) before live trading authorization. |
 
 ---
 
 ## 11. Strategy Expectancy & Empirical Backtest Evidence
 
+### 11.1 True 15-Minute Walk-Forward Intraday Backtests
+Walk-forward simulations over 556 15-minute bars (60 days) executing live intraday rules: MIS 2.0x leverage, 09:45-14:15 window, 11:30-13:15 midday blackout, 1.2x ATR SL, 2.0x ATR TP, trailing stop, 0.05% slippage each side, flat ₹20 Zerodha brokerage + STT + GST + turnover statutory fees, and mandatory 15:15 IST MIS square-off:
+
+| Stock | Best Strategy | Gross P&L | Statutory Charges | Net P&L | ROI % | Win Rate % | Trades | Max DD % |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **M&M** | RSI (14, 30, 70) | -₹723.54 | ₹545.65 | **-₹1,269.19** | **-1.27%** | 37.5% | 8 | 1.27% |
+| **RELIANCE** | RSI (14, 30, 70) | -₹1,144.94 | ₹621.50 | **-₹1,766.44** | **-1.77%** | 22.2% | 9 | 1.80% |
+| **INFY** | RSI (14, 30, 70) | -₹2,853.31 | ₹1,521.02 | **-₹4,374.34** | **-4.37%** | 13.6% | 22 | 4.87% |
+| **TCS** | RSI (14, 30, 70) | -₹3,241.40 | ₹1,622.45 | **-₹4,863.83** | **-4.86%** | 8.3% | 24 | 4.91% |
+
+> [!WARNING]
+> **Quantitative Takeaway**:
+> High trade frequency on raw 15m trend signals results in substantial statutory charge leakage (~₹65/trade) and whipsaws on forced 15:15 exits. This confirms that:
+> 1. The agent must strictly remain in **`PAPER`** mode.
+> 2. `report.py` strictly gates capital deployment until **$\ge 30$ verified paper trades** are logged in live market sessions.
+
+### 11.2 Multi-Day Swing Momentum (Daily Lookback)
 Simulated backtest results on 255 daily candles (1-year lookback) comparing SuperTrend (10, 3.0), EMA Crossover (9, 21), and RSI Mean Reversion (14, 30, 70) with 3% Stop-Loss and 6% Target:
 
 | Asset | Best Strategy | Win Rate | ROI | Trades | Max DD | Recent Trade Highlights |

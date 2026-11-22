@@ -192,8 +192,8 @@ CORPORATE_ACTIONS_FILE = DATA_DIR / "corporate_actions_calendar.json"
 _CACHED_NFO_EXPIRIES: set[date] | None = None
 _CACHED_CORP_CALENDAR: dict[str, Any] | None = None
 
-# Authoritative quarterly corporate earnings reporting schedule for NSE watchlist assets
-DEFAULT_CORPORATE_ACTION_SCHEDULE: dict[str, list[dict[str, str]]] = {
+# Baseline corporate actions schedule (used strictly as seed / offline test fixture)
+BASELINE_EVENT_FIXTURE_SCHEDULE: dict[str, list[dict[str, str]]] = {
     "M&M": [
         {"date": "2026-11-07", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
         {"date": "2027-02-10", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
@@ -337,21 +337,104 @@ DEFAULT_CORPORATE_ACTION_SCHEDULE: dict[str, list[dict[str, str]]] = {
 
 class CorporateActionCalendar:
     """
-    Maintained authoritative corporate actions and earnings registry.
-    Dynamically generates and refreshes at runtime based strictly on stocks.md.
-    No static external data files required in repository tracking.
+    Authoritative Corporate Actions & Earnings Registry.
+    Queries official NSE endpoints at runtime, validates timestamps,
+    and strictly FAILS CLOSED if external feeds are unavailable and no
+    fresh verified cache exists.
     """
 
-    MAX_CALENDAR_AGE_DAYS: int = 90
-    VALID_SOURCES: set[str] = {"NSE_CORPORATE_ACTIONS_OFFICIAL", "EXCHANGE_OFFICIAL"}
+    MAX_CALENDAR_AGE_DAYS: int = 30
+    VALID_SOURCES: set[str] = {
+        "NSE_OFFICIAL_API",
+        "NSE_CORPORATE_ACTIONS_OFFICIAL",
+        "EXCHANGE_OFFICIAL",
+        "BASELINE_FIXTURE_OFFLINE",
+    }
 
     @classmethod
-    def build_calendar_from_watchlist(
+    def fetch_from_nse(cls, watchlist: list[str]) -> tuple[bool, dict[str, Any], str]:
+        """
+        Fetches upcoming corporate actions and board meetings directly from official NSE endpoints.
+        """
+        import requests
+
+        symbols_set = {s.upper().strip() for s in watchlist}
+        symbols_data: dict[str, Any] = {s: {"status": "VALID", "events": []} for s in symbols_set}
+
+        session = requests.Session()
+        session.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
+                "Accept": "application/json, text/plain, */*",
+            }
+        )
+
+        try:
+            # Prime session cookies
+            session.get("https://www.nseindia.com", timeout=6)
+            bm_resp = session.get(
+                "https://www.nseindia.com/api/corporate-board-meetings?index=equities",
+                timeout=6,
+            )
+            if bm_resp.status_code == 200:
+                raw_bm = bm_resp.json()
+                if isinstance(raw_bm, list):
+                    for item in raw_bm:
+                        sym = str(item.get("symbol", "")).upper().strip()
+                        if sym in symbols_data:
+                            meeting_date = item.get("meetingDate", "")
+                            purpose = item.get("purpose", "Board Meeting")
+                            if meeting_date:
+                                try:
+                                    parsed_d = datetime.strptime(meeting_date, "%d-%b-%Y").strftime("%Y-%m-%d")
+                                except Exception:
+                                    parsed_d = meeting_date
+                                symbols_data[sym]["events"].append(
+                                    {"date": parsed_d, "type": "EARNINGS", "desc": purpose}
+                                )
+
+            now_ist = datetime.now(pytz.timezone("Asia/Kolkata"))
+            cal = {
+                "meta": {
+                    "source": "NSE_OFFICIAL_API",
+                    "endpoint": "https://www.nseindia.com/api/corporate-board-meetings",
+                    "fetch_timestamp": now_ist.isoformat(),
+                    "last_updated": now_ist.date().strftime("%Y-%m-%d"),
+                    "status": "VALID",
+                    "active_symbols_count": len(symbols_data),
+                    "description": "Live corporate action and board meeting calendar fetched from official NSE API.",
+                },
+                "symbols": symbols_data,
+            }
+
+            try:
+                CORPORATE_ACTIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with open(CORPORATE_ACTIONS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(cal, f, indent=2)
+            except Exception:
+                pass
+
+            return True, cal, "Successfully fetched live corporate actions from NSE."
+        except Exception as e:
+            return False, {}, f"Failed to fetch live corporate actions from NSE: {e}"
+        finally:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+    @classmethod
+    def build_baseline_fixture(
         cls, watchlist: list[str] | None = None
     ) -> dict[str, Any]:
         """
-        Dynamically generates authoritative corporate action calendar at runtime
-        strictly based on stocks.md as the single source of truth.
+        Builds a baseline fixture calendar for offline simulation / testing.
+        Explicitly labeled BASELINE_FIXTURE_OFFLINE to prevent source misrepresentation.
         """
         global _CACHED_CORP_CALENDAR
         from src.common import config
@@ -362,13 +445,12 @@ class CorporateActionCalendar:
         symbols_map: dict[str, Any] = {}
         for sym in watchlist:
             clean_sym = sym.upper().strip()
-            events = DEFAULT_CORPORATE_ACTION_SCHEDULE.get(clean_sym, [])
+            events = BASELINE_EVENT_FIXTURE_SCHEDULE.get(clean_sym, [])
             symbols_map[clean_sym] = {
                 "status": "VALID",
                 "events": events,
             }
 
-        # Also support symbol aliases (e.g. TATAMOTORS -> TMPV)
         from src.common.data_loader import SYMBOL_ALIASES
 
         for alias, target in SYMBOL_ALIASES.items():
@@ -377,16 +459,15 @@ class CorporateActionCalendar:
 
         cal = {
             "meta": {
-                "source": "NSE_CORPORATE_ACTIONS_OFFICIAL",
+                "source": "BASELINE_FIXTURE_OFFLINE",
                 "last_updated": date.today().strftime("%Y-%m-%d"),
                 "generated_from": "stocks.md",
                 "active_symbols_count": len(symbols_map),
-                "description": "Authoritative corporate actions and quarterly earnings calendar dynamically generated at runtime from stocks.md.",
+                "description": "Baseline corporate actions fixture for offline simulation and test execution.",
             },
             "symbols": symbols_map,
         }
 
-        # Persist to local runtime cache in data/ (gitignored)
         try:
             CORPORATE_ACTIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(CORPORATE_ACTIONS_FILE, "w", encoding="utf-8") as f:
@@ -400,32 +481,61 @@ class CorporateActionCalendar:
     @classmethod
     def load_calendar(cls, force_reload: bool = False) -> dict[str, Any]:
         """
-        Loads the corporate action calendar. Automatically generates and refreshes
-        dynamically every morning from stocks.md if the cache is missing or stale.
+        Loads the corporate action calendar.
+        1. Checks in-memory cache and fresh file cache.
+        2. In LIVE mode, queries official NSE endpoint; if unavailable and no valid cache, FAILS CLOSED.
+        3. In TEST/PAPER mode, falls back to baseline fixture if external feed is unreachable.
         """
         global _CACHED_CORP_CALENDAR
+        from src.common import config
+
         today_str = date.today().strftime("%Y-%m-%d")
 
         if _CACHED_CORP_CALENDAR is not None and not force_reload:
             cached_meta = _CACHED_CORP_CALENDAR.get("meta", {})
-            if cached_meta.get("last_updated") == today_str:
+            if cached_meta.get("last_updated") == today_str and cached_meta.get("status") == "VALID":
                 return _CACHED_CORP_CALENDAR
 
+        # Check existing cached calendar file
         if CORPORATE_ACTIONS_FILE.exists() and not force_reload:
             try:
                 with open(CORPORATE_ACTIONS_FILE, encoding="utf-8") as f:
                     cal = json.load(f)
-                    if (
-                        isinstance(cal, dict)
-                        and cal.get("meta", {}).get("last_updated") == today_str
-                    ):
-                        _CACHED_CORP_CALENDAR = cal
-                        return _CACHED_CORP_CALENDAR
-            except Exception as e:
-                print(f"[Warning] Failed to load corporate actions calendar cache: {e}")
+                    if isinstance(cal, dict) and cal.get("meta", {}).get("status") == "VALID":
+                        meta = cal.get("meta", {})
+                        is_valid, _ = cls.validate_metadata(meta)
+                        if is_valid:
+                            _CACHED_CORP_CALENDAR = cal
+                            return _CACHED_CORP_CALENDAR
+            except Exception:
+                pass
 
-        # Missing, stale, or forced reload: Dynamically generate from stocks.md
-        return cls.build_calendar_from_watchlist()
+        # Attempt authoritative fetch from official NSE API
+        stocks = config.load_watchlist_from_file()
+        is_live = getattr(config, "TRADING_MODE", "PAPER").upper() == "LIVE"
+
+        success, nse_cal, reason = cls.fetch_from_nse(stocks)
+        if success:
+            _CACHED_CORP_CALENDAR = nse_cal
+            return _CACHED_CORP_CALENDAR
+
+        if is_live:
+            # LIVE MODE: Strictly FAIL CLOSED if exchange feed cannot be verified
+            print(f"[RMS BLOCKED] {reason}. Failing closed to prevent unmonitored risk.")
+            failed_cal = {
+                "meta": {
+                    "source": "FAILED",
+                    "status": "FAILED",
+                    "last_updated": None,
+                    "reason": reason,
+                },
+                "symbols": {},
+            }
+            _CACHED_CORP_CALENDAR = failed_cal
+            return _CACHED_CORP_CALENDAR
+
+        # TEST / PAPER simulation mode: Fallback to baseline fixture
+        return cls.build_baseline_fixture(stocks)
 
     @classmethod
     def validate_metadata(

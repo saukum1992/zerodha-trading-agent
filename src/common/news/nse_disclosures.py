@@ -136,7 +136,11 @@ class NSEDisclosureFetcher:
                     self._last_session_time = now
                 except Exception as e:
                     print(f"[Warning] Failed to initialize NSE session cookies: {e}")
-                    self._session = s
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                    self._session = None
             return self._session
 
     def fetch_disclosures(self, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:

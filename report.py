@@ -32,7 +32,11 @@ def generate_report():
 
     if not trades and not active_positions:
         print("\nNo paper trades recorded yet.")
-        print("To start running the paper trading agent:")
+        print("\n" + "!" * 80)
+        print("⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size (0 < 30 recommended).")
+        print("   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions.")
+        print("!" * 80)
+        print("\nTo start running the paper trading agent:")
         print("  python trade.py live\n")
         print("=" * 80)
         return
@@ -112,6 +116,12 @@ def generate_report():
     print(f"Total Frictions/Taxes  : -INR {total_charges:,.2f} (STT + Brokerage + GST + Stamp)")
     print(f"Net Realized P&L       : INR {total_net_pnl:+,.2f}")
     print("-" * 80)
+
+    if total_trades < 30:
+        print("\n" + "!" * 80)
+        print(f"⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size ({total_trades} < 30 recommended).")
+        print("   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions.")
+        print("!" * 80)
 
     if trades:
         # -------------------------------------------------------------

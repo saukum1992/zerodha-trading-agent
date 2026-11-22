@@ -99,12 +99,22 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
                 f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication..."
             )
             try:
+                if hasattr(kite, "reqsession") and kite.reqsession:
+                    kite.reqsession.close()
+            except Exception:
+                pass
+            try:
                 if config.TOKEN_FILE_PATH.exists():
                     config.TOKEN_FILE_PATH.unlink()
             except Exception:
                 pass
         except Exception as e:
             print(f"[Auth] Cached token verification failed ({e}). Triggering re-authentication...")
+            try:
+                if hasattr(kite, "reqsession") and kite.reqsession:
+                    kite.reqsession.close()
+            except Exception:
+                pass
             try:
                 if config.TOKEN_FILE_PATH.exists():
                     config.TOKEN_FILE_PATH.unlink()

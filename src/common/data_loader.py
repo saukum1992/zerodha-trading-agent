@@ -177,6 +177,26 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
 
+    # In TEST or offline mode, prefer existing local cache to avoid unneeded broker socket initialization
+    is_live = getattr(config, "TRADING_MODE", "PAPER").upper() == "LIVE"
+    if not is_live:
+        target_file = cache_file if cache_file.exists() else None
+        if not target_file:
+            candidates = list(CACHE_DIR.glob(f"{safe_symbol}_*_{interval}.csv"))
+            if candidates:
+                target_file = candidates[0]
+        if target_file and target_file.exists():
+            df = pd.read_csv(target_file, index_col=0)
+            dt_index = pd.to_datetime(df.index)
+            if dt_index.tz is None:
+                df.index = dt_index.tz_localize("Asia/Kolkata")
+            else:
+                df.index = dt_index.tz_convert("Asia/Kolkata")
+            return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        raise ValueError(
+            f"Historical candle cache not found for {symbol} ({safe_symbol}_{period}_{interval}.csv) in offline mode"
+        )
+
     try:
         # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
         _throttle_kite_request()
@@ -219,6 +239,11 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
 
         df.to_csv(cache_file)
     except Exception as fetch_err:
+        try:
+            if kite and hasattr(kite, "reqsession") and kite.reqsession:
+                kite.reqsession.close()
+        except Exception:
+            pass
         fallback_file = cache_file if cache_file.exists() else None
         if not fallback_file:
             candidates = list(CACHE_DIR.glob(f"{safe_symbol}_*_{interval}.csv"))
