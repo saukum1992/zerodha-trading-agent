@@ -25,24 +25,28 @@ python trade.py portfolio
 # 4. View Closed Swing Trade History & Net Realized PnL
 python trade.py history
 
+# 5. Run Shared-Capital Walk-Forward Swing Portfolio Backtest across 33 Stocks
+python trade.py backtest
+python trade.py backtest AXISBANK  # Single-stock isolated swing backtest
+
 # ⚡ SECONDARY COMMANDS: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
-# 5. Intraday Watchlist Scan (15m Ensemble Consensus + ADX + RVol + News)
+# 6. Intraday Watchlist Scan (15m Ensemble Consensus + ADX + RVol + News)
 python trade.py intraday scan
 
-# 6. Start Automated Intraday Live Market Loop (9:15 AM - 3:30 PM IST)
+# 7. Start Automated Intraday Live Market Loop (9:15 AM - 3:30 PM IST)
 python trade.py intraday live
 
-# 7. Instant Intraday Test Cycle (Evaluates strategies and simulates paper trades anytime)
+# 8. Instant Intraday Test Cycle (Evaluates strategies and simulates paper trades anytime)
 python trade.py intraday test
 
-# 8. View 7-Day Intraday Performance Report & Trade Ledger (Net of all Indian taxes)
+# 9. View 7-Day Intraday Performance Report & Trade Ledger (Net of all Indian taxes)
 python trade.py intraday report
 
-# 9. Run Historical Walk-Forward Portfolio Backtest (Shared Capital across 32 Stocks)
+# 10. Run Historical Walk-Forward Portfolio Backtest (Shared Capital across 32 Stocks)
 python trade.py intraday backtest
 
 # 🌐 SHARED UTILITY & ANALYSIS COMMANDS
-# 10. Check Zerodha Account Cash, Margins & Demat Stock Holdings
+# 11. Check Zerodha Account Cash, Margins & Demat Stock Holdings
 python trade.py account
 
 # 11. Check Indian Market News & Watchlist Sentiment

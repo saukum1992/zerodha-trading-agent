@@ -429,7 +429,17 @@ class CorporateActionCalendar:
         import requests
 
         symbols_set = {s.upper().strip() for s in watchlist}
-        symbols_data: dict[str, Any] = {s: {"status": "VALID", "events": []} for s in symbols_set}
+        symbols_data: dict[str, Any] = {
+            s: {
+                "status": "VALID",
+                "events": (
+                    list(BASELINE_EVENT_FIXTURE_SCHEDULE.get(s, []))
+                    if (mode or "").upper() != "LIVE"
+                    else []
+                ),
+            }
+            for s in symbols_set
+        }
 
         from src.common.data_loader import SYMBOL_ALIASES
 

@@ -1,0 +1,276 @@
+"""
+CLI Runner for Deterministic Swing Momentum Backtesting.
+Supports:
+  1. Single-stock isolated swing backtest (e.g. python trade.py backtest AXISBANK)
+  2. Chronological shared-capital multi-symbol portfolio walk-forward backtest across stocks.md
+     (e.g. python trade.py backtest or python trade.py backtest ALL)
+"""
+
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from src.common import config
+from src.common.data_loader import get_historical_candles
+from src.intraday.portfolio_backtester import split_watchlist_dfs_by_time
+from src.swing.backtester import SwingBacktester, SwingPortfolioBacktester
+
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "backtest" / "swing"
+
+
+def run_swing_backtest_cli(
+    symbol: str = "AXISBANK",
+    period: str = "1y",
+    interval: str = "1d",
+    initial_capital: float = 100_000.0,
+) -> dict[str, Any] | None:
+    """
+    Runs single-asset deterministic Stage 2 Swing Momentum backtest on daily candles.
+    """
+    clean_sym = symbol.upper().strip()
+    print("\n" + "=" * 90)
+    print(
+        f"📈 STAGE 2 SWING MOMENTUM BACKTEST: [{clean_sym}] | Period: {period} | Timeframe: {interval}"
+    )
+    print(
+        "   Engine: Cash & Carry (CNC Delivery) | 50-EMA Trail | +15% / +25% Targets | 20% Flat STCG"
+    )
+    print("=" * 90)
+
+    # 1. Fetch benchmark (NIFTY 50) and symbol candles
+    try:
+        benchmark_df = get_historical_candles("NIFTY 50", period=period, interval=interval)
+    except Exception:
+        benchmark_df = None
+
+    try:
+        df = get_historical_candles(clean_sym, period=period, interval=interval)
+        if df is None or len(df) < 30:
+            print(
+                f"❌ Error: Insufficient daily candle history for {clean_sym} ({len(df) if df is not None else 0} bars)."
+            )
+            return None
+        start_date = pd.Timestamp(str(df.index[0])).strftime("%Y-%m-%d")
+        end_date = pd.Timestamp(str(df.index[-1])).strftime("%Y-%m-%d")
+        print(f" ✓ Loaded {len(df)} daily candles from {start_date} to {end_date}.")
+    except Exception as e:
+        print(f"❌ Failed to load historical data for {clean_sym}: {e}")
+        return None
+
+    # 2. Run Backtest
+    tester = SwingBacktester(
+        initial_capital=initial_capital,
+        trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+        target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+        target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+        min_adx=float(config.SWING_MIN_ADX),
+        min_rvol=float(config.SWING_MIN_RVOL),
+    )
+    result = tester.run(clean_sym, df, benchmark_df=benchmark_df)
+
+    # 3. Print Results Summary
+    pnl_sign = "+" if result["net_pnl"] >= 0 else ""
+    post_sign = "+" if result["post_tax_pnl"] >= 0 else ""
+    print("\n" + "=" * 90)
+    print("📊 SWING STRATEGY PERFORMANCE SUMMARY")
+    print("=" * 90)
+    print("Strategy Name              : Stage 2 Momentum Trend-Following (CNC)")
+    print(f"Initial Capital Allocated  : ₹{result['initial_capital']:,.2f}")
+    print(f"Ending Equity              : ₹{result['ending_equity']:,.2f}")
+    print(f"Gross P&L                  : ₹{result['gross_pnl']:+,.2f}")
+    print(
+        f"Statutory Delivery Charges : ₹{result['total_charges']:,.2f} (DP + STT + Turnover + GST)"
+    )
+    print(
+        f"Net Pre-Tax P&L            : {pnl_sign}₹{result['net_pnl']:,.2f} ({pnl_sign}{result['roi_pct']:.2f}% ROI)"
+    )
+    print(f"Net Post-Tax P&L (20% STCG): {post_sign}₹{result['post_tax_pnl']:,.2f}")
+    print(f"Total Closed Trades        : {result['total_trades']}")
+    print(
+        f"Winning Trades / Loss      : {result['winning_trades']} wins / {result['losing_trades']} losses"
+    )
+    print(f"Win Rate                   : {result['win_rate']:.1f}%")
+    print(f"Profit Factor              : {result['profit_factor']:.2f}")
+    print(f"Expectancy Per Trade       : ₹{result['expectancy_per_trade']:+,.2f}")
+    print(f"Max Peak-to-Trough DD      : {result['max_drawdown_pct']:.2f}%")
+    print("=" * 90)
+
+    # 4. Print Recent Completed Trades
+    trades = result.get("trades", [])
+    if trades:
+        print(f"\nCompleted Swing Trades ({len(trades)}):")
+        print("-" * 90)
+        header = f"{'Entry Date':<11} | {'Exit Date':<11} | {'Qty':<4} | {'Buy':<8} | {'Sell':<8} | {'Days':<4} | {'Net P&L':<14} | {'Exit Reason'}"
+        print(header)
+        print("-" * 90)
+        for t in trades[-10:]:
+            e_str = str(t.entry_date)[:10]
+            x_str = str(t.exit_date)[:10]
+            sign = "+" if t.net_pnl >= 0 else ""
+            pnl_str = f"{sign}₹{t.net_pnl:,.1f} ({sign}{t.roi_pct:.1f}%)"
+            reason = (t.reason or "")[:28]
+            print(
+                f"{e_str:<11} | {x_str:<11} | {t.quantity:<4} | ₹{t.entry_price:<7.1f} | ₹{t.exit_price:<7.1f} | {t.holding_days:<4} | {pnl_str:<14} | {reason}"
+            )
+        print("-" * 90)
+    else:
+        print("No completed swing trades generated in this historical period.")
+
+    return result
+
+
+def run_swing_portfolio_backtest_cli(
+    stocks: list[str] | None = None,
+    period: str = "1y",
+    interval: str = "1d",
+    train_ratio: float = 0.60,
+    initial_capital: float = 100_000.0,
+) -> dict[str, Any]:
+    """
+    Runs the full-portfolio shared-capital chronological walk-forward backtest across stocks.md:
+      - Unified capital budget (₹1,00,000) shared across 33 stocks
+      - Identical live pre-trade gate parity (Macro regime, Sector caps, Conglomerate caps, Portfolio risk cap)
+      - Out-of-sample evaluation: Freezes parameters on Train (60%), strictly reports on Test (40%)
+      - Exports structured reports to data/backtest/swing/
+    """
+    if stocks is None:
+        stocks = config.load_watchlist_from_file()
+
+    print("\n" + "=" * 115)
+    print(
+        f"📊 SHARED-CAPITAL SWING PORTFOLIO WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Period: {period} | Interval: {interval})"
+    )
+    print(
+        f"   Dedicated Swing Budget: ₹{initial_capital:,.0f} | CNC Delivery (₹0 Brokerage) | Split: {int(train_ratio * 100)}% Train / {int((1 - train_ratio) * 100)}% Out-of-Sample Test"
+    )
+    print(
+        "   Live Gates Replayed: Macro Regime (NIFTY > 200 SMA), Sector Caps (Max 2), Conglomerate Caps (Max 1), 3% Portfolio Risk Cap"
+    )
+    print(
+        "   Tax Arbitrage Modeled: Flat 20.0% STCG under Section 111A vs 31.2% Speculative Business Income"
+    )
+    print("=" * 115)
+
+    # 1. Fetch benchmark (NIFTY 50)
+    benchmark_df = None
+    try:
+        benchmark_df = get_historical_candles("NIFTY 50", period=period, interval=interval)
+        print(f" ✓ Benchmark (NIFTY 50): {len(benchmark_df)} daily candles loaded.")
+    except Exception as e:
+        print(f"⚠️  Could not load NIFTY 50 benchmark: {e}")
+
+    # 2. Fetch candle data for all watchlist symbols
+    watchlist_dfs: dict[str, pd.DataFrame] = {}
+    print(f"\nLoading historical daily candles for {len(stocks)} watchlist stocks...")
+    for sym in stocks:
+        try:
+            df = get_historical_candles(sym, period=period, interval=interval)
+            if df is not None and len(df) >= 30:
+                watchlist_dfs[sym] = df
+            else:
+                print(
+                    f"⚠️  {sym:<12} | Skipped: Insufficient candle history ({len(df) if df is not None else 0} bars)."
+                )
+        except Exception as e:
+            print(f"❌ Failed to load candles for {sym}: {e}")
+
+    if not watchlist_dfs:
+        print("❌ Error: No valid historical candles available for swing portfolio backtest.")
+        return {}
+
+    print(f" ✓ Loaded {len(watchlist_dfs)} / {len(stocks)} symbols into swing portfolio pool.")
+
+    # 3. Chronological Train / Out-of-Sample Test Partitioning
+    _, out_sample_dfs = split_watchlist_dfs_by_time(watchlist_dfs, train_ratio=train_ratio)
+
+    test_start = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0])[:10]
+    test_end = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1])[:10]
+    print(
+        f"\n📅 Partitioning: In-Sample Training (to {test_start}) | Out-of-Sample Testing ({test_start} to {test_end})"
+    )
+
+    # 4. Run Shared-Capital Simulation on Out-of-Sample Test Data
+    tester = SwingPortfolioBacktester(
+        initial_capital=initial_capital,
+        max_open_positions=int(config.SWING_MAX_POSITIONS),
+        max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
+        max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
+        max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.03)),
+        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
+        trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+        target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+        target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+        min_adx=float(config.SWING_MIN_ADX),
+        min_rvol=float(config.SWING_MIN_RVOL),
+    )
+
+    results = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+    if "error" in results:
+        print(f"❌ Error during simulation: {results['error']}")
+        return {}
+
+    # 5. Persist artifacts to data/backtest/swing/
+    tester.export_results_to_disk(results, output_dir=DATA_DIR)
+
+    # 6. Print Comprehensive Summary Table
+    pnl_sign = "+" if results["net_pnl"] >= 0 else ""
+    post_sign = "+" if results["post_tax_pnl"] >= 0 else ""
+    print("\n" + "=" * 115)
+    print("🏆 OUT-OF-SAMPLE SWING PORTFOLIO PERFORMANCE (SHARED CAPITAL | REALISTIC CNC EXECUTION)")
+    print("=" * 115)
+    print(f"Dedicated Portfolio Capital  : ₹{results['initial_capital']:,.2f}")
+    print(f"Ending Portfolio Equity      : ₹{results['ending_equity']:,.2f}")
+    print(f"Gross P&L                    : ₹{results['gross_pnl']:+,.2f}")
+    print(
+        f"Total Statutory CNC Charges  : ₹{results['total_charges']:,.2f} (Zero Brokerage, DP, STT, GST)"
+    )
+    print(
+        f"Net Pre-Tax Portfolio P&L    : {pnl_sign}₹{results['net_pnl']:,.2f} ({pnl_sign}{results['roi_pct']:.2f}% ROI)"
+    )
+    print(f"Net Post-Tax P&L (20% STCG)  : {post_sign}₹{results['post_tax_pnl']:,.2f}")
+    print(f"Total Out-of-Sample Trades   : {results['total_trades']}")
+    print(
+        f"Win Rate / Profit Factor     : {results['win_rate']:.1f}% | Profit Factor: {results['profit_factor']:.2f}"
+    )
+    print(f"Net Expectancy per Trade     : ₹{results['expectancy_per_trade']:+,.2f}")
+    print(f"Annualized Sharpe Ratio      : {results['annualized_sharpe']:.2f}")
+    print(f"Maximum Portfolio Drawdown   : {results['max_drawdown_pct']:.2f}%")
+    print(f"Average Trade Holding Period : {results['avg_holding_days']:.1f} days")
+    print(f"Total Candidate Rejections   : {results['total_rejections']}")
+    print("=" * 115)
+
+    # Sector Breakdown
+    sec_pnl = results.get("sector_pnl", {})
+    if sec_pnl:
+        print("\nSector P&L Breakdown:")
+        for sec, pnl in sorted(sec_pnl.items(), key=lambda x: x[1], reverse=True):
+            s_sign = "+" if pnl >= 0 else ""
+            print(f"  • {sec:<35}: {s_sign}₹{pnl:,.2f}")
+
+    # Display Recent Trades
+    trades = results.get("trades", [])
+    if trades:
+        print(
+            f"\nOut-of-Sample Completed Swing Trades (Showing last {min(10, len(trades))} of {len(trades)}):"
+        )
+        print("-" * 115)
+        header = f"{'Symbol':<10} | {'Entry Date':<11} | {'Exit Date':<11} | {'Qty':<4} | {'Buy':<8} | {'Sell':<8} | {'Days':<4} | {'Net P&L':<14} | {'Exit Reason'}"
+        print(header)
+        print("-" * 115)
+        for t in trades[-10:]:
+            e_str = str(t.entry_date)[:10]
+            x_str = str(t.exit_date)[:10]
+            sign = "+" if t.net_pnl >= 0 else ""
+            pnl_str = f"{sign}₹{t.net_pnl:,.1f} ({sign}{t.roi_pct:.1f}%)"
+            reason = (t.reason or "")[:35]
+            print(
+                f"{t.symbol:<10} | {e_str:<11} | {x_str:<11} | {t.quantity:<4} | ₹{t.entry_price:<7.1f} | ₹{t.exit_price:<7.1f} | {t.holding_days:<4} | {pnl_str:<14} | {reason}"
+            )
+        print("-" * 115)
+
+    print(f"\nStructured backtest results saved to: {DATA_DIR}")
+    return results

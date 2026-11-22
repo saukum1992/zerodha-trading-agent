@@ -81,6 +81,8 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py run` | Executes complete swing cycle (evaluates exits + allocates segregated CNC capital) |
 | `python trade.py portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
 | `python trade.py history` | Displays closed swing trade history with holding periods and statutory delivery fee breakdowns |
+| `python trade.py backtest` | Runs shared-capital chronological walk-forward portfolio backtest across 33 stocks (1y daily candles) |
+| `python trade.py backtest AXISBANK` | Runs deterministic single-stock Stage 2 swing backtest on historical daily candles |
 
 ### ⚡ Secondary Engine: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
 | Command | Action |
@@ -99,7 +101,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
-| `python -m unittest discover tests` | Runs the full automated test suite (77 tests: safety guards, RMS, and swing momentum engine) |
+| `python -m unittest discover tests` | Runs the full automated test suite (83 tests: safety guards, RMS, and swing momentum backtester) |
 
 ---
 

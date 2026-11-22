@@ -59,6 +59,8 @@ All settings are configured in: config.toml
   python trade.py run              Run swing execution cycle (manage exits + enter new buys)
   python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
   python trade.py history          View closed swing trade ledger & realized PnL
+  python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest
+  python trade.py backtest AXISBANK Run single-stock swing backtest on historical daily candles
 
 ⚡ SECONDARY COMMANDS (Intraday MIS Engine - 15m Candles | Max 1 Trade / Day):
   python trade.py intraday scan       Scan watchlist stocks (15m Ensemble + News)
@@ -66,14 +68,13 @@ All settings are configured in: config.toml
   python trade.py intraday test       Instant test trade cycle (works anytime/weekends)
   python trade.py intraday report     View 7-day intraday paper performance report
   python trade.py intraday portfolio  Check intraday active positions & Zerodha margin
-  python trade.py intraday backtest   Run walk-forward portfolio backtest across watchlist
+  python trade.py intraday backtest   Run intraday walk-forward portfolio backtest
 
 🌐 SHARED UTILITY & ANALYSIS COMMANDS:
   python trade.py account          Check Zerodha cash, margins & Demat stock holdings
   python trade.py news             View live macroeconomic market news & sentiment
   python trade.py disclosures      Scan live NSE regulatory filings & flag governance issues
   python trade.py alert            Check Telegram connection & send a test alert
-  python trade.py backtest         Run backtest on a stock (e.g. python trade.py backtest M&M)
 =============================================================================
 """)
 
@@ -309,17 +310,36 @@ def cmd_disclosures(symbol: str | None = None):
         print("-" * 80)
 
 
-def cmd_backtest(symbol: str = "ALL", period: str = "60d", interval: str = "15m"):
-    from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
+def cmd_backtest(symbol: str = "ALL", period: str | None = None, interval: str | None = None):
+    primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
 
-    if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-        print(
-            f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})..."
+    if primary == "swing":
+        from src.swing.run_backtest import (
+            run_swing_backtest_cli,
+            run_swing_portfolio_backtest_cli,
         )
-        run_batch_backtest_cli(period=period, interval=interval)
+
+        p = period or config.SWING_LOOKBACK_PERIOD  # "1y"
+        itv = interval or config.SWING_CANDLE_INTERVAL  # "1d"
+
+        if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+            run_swing_portfolio_backtest_cli(period=p, interval=itv)
+        else:
+            run_swing_backtest_cli(symbol=symbol, period=p, interval=itv)
     else:
-        print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")
-        run_backtest_cli(symbol=symbol, period=period, interval=interval)
+        from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
+
+        p = period or "60d"
+        itv = interval or "15m"
+
+        if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+            print(
+                f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({p}, {itv})..."
+            )
+            run_batch_backtest_cli(period=p, interval=itv)
+        else:
+            print(f"\nRunning 15-minute intraday backtest on {symbol} across {p}...")
+            run_backtest_cli(symbol=symbol, period=p, interval=itv)
 
 
 def cmd_swing(subcommand: str = "run", arg: str | None = None):
@@ -420,6 +440,17 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
             f"Total Closed Trades: {len(history)} | Realized Net Swing PnL: {total_sign}₹{total_net:,.2f}"
         )
         print(f"{'=' * 90}\n")
+    elif sub in ("backtest", "bt"):
+        from src.swing.run_backtest import (
+            run_swing_backtest_cli,
+            run_swing_portfolio_backtest_cli,
+        )
+
+        sym = arg or "ALL"
+        if sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+            run_swing_portfolio_backtest_cli(period="1y", interval="1d")
+        else:
+            run_swing_backtest_cli(symbol=sym, period="1y", interval="1d")
     else:
         print(f"\nUnknown swing command: '{sub}'")
         print("Available swing subcommands:")
@@ -427,6 +458,7 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
         print("  python trade.py swing run        - Run swing cycle (manage exits + new buys)")
         print("  python trade.py swing portfolio  - View open swing holdings & trailing stops")
         print("  python trade.py swing history    - View closed swing trades history")
+        print("  python trade.py swing backtest   - Run swing portfolio walk-forward backtest")
 
 
 def main():
@@ -499,7 +531,20 @@ def main():
         elif subcommand in ("portfolio", "holdings", "funds"):
             cmd_portfolio()
         elif subcommand in ("backtest", "bt"):
-            cmd_backtest(arg or "ALL")
+            from src.intraday.run_backtest import (
+                run_backtest_cli,
+                run_batch_backtest_cli,
+            )
+
+            sym = arg or "ALL"
+            if sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+                print(
+                    "\nRunning 15-minute intraday backtest across all stocks in stocks.md (60d, 15m)..."
+                )
+                run_batch_backtest_cli(period="60d", interval="15m")
+            else:
+                print(f"\nRunning 15-minute intraday backtest on {sym} across 60d...")
+                run_backtest_cli(symbol=sym, period="60d", interval="15m")
         else:
             print(f"\nUnknown intraday subcommand: '{subcommand}'")
             print("Available intraday subcommands: scan, live, test, report, portfolio, backtest")
