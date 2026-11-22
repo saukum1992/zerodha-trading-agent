@@ -16,7 +16,7 @@ The system architecture, decision tree, order execution sequence, and position l
 
 ```text
 zerodha-trading-agent/
-├── config.toml                 # Master config (2X leverage, risk caps, intervals, longterm budget)
+├── config.toml                 # Master config (2X leverage, risk caps, intervals, swing CNC budget)
 ├── stocks.md                   # Single source of truth for 33 watchlist symbols (<= ₹2,500 + portfolio)
 ├── .env                        # Private Zerodha API credentials (git-ignored)
 ├── .env.example                # Template for credentials
@@ -87,11 +87,12 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 
 ---
 
-## 📈 Long-Term / Swing Momentum Trend-Following Module (CNC Delivery)
+## 📈 Swing / Long-Term Momentum Trend-Following Module (CNC Delivery)
 
-The agent includes a dedicated Swing / Long-Term Momentum Trend-Following engine (`src/longterm/`) operating strictly on **NSE Cash Equity Delivery (CNC)** orders:
+The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swing/`) operating strictly on **NSE Cash Equity Delivery (CNC)** orders:
 
-* **Strict Capital Segregation**: Uses `[longterm]` `capital_budget` (e.g. ₹1,00,000) completely isolated from the intraday (`[risk]` `daily_budget`). The two engines never share or cross-consume funds.
+* **Naming & Architectural Consolidation**: The project unifies multi-day and multi-week trend-following under **`src/swing/`** and `[swing]` in `config.toml`. Both terms ("swing" and "longterm") refer to the exact same Cash & Carry (`CNC`) delivery momentum system.
+* **Strict Capital Segregation**: Uses `[swing]` `capital_budget` (e.g. ₹1,00,000) completely isolated from the intraday (`[risk]` `daily_budget`). The two engines never share or cross-consume funds.
 * **Zero Square-Off Interference**: Intraday 15:15 square-off specifically filters for `product == "MIS"`. Swing trades are tagged `product = "CNC"` and are **never** closed or modified by intraday square-off routines.
 * **Quantitative Stage 2 Filters**:
   * **Stage 2 Uptrend Alignment**: Daily Close $> 50\text{-day EMA} > 200\text{-day SMA}$.

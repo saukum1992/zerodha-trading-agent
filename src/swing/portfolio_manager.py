@@ -62,11 +62,11 @@ class SwingPortfolioManager:
     Guarantees strict segregation from the intraday risk budget.
     """
 
-    def __init__(self, mode: str = config.LONGTERM_MODE):
+    def __init__(self, mode: str = config.SWING_MODE):
         self.mode = mode.upper()
-        self.capital_budget = float(config.LONGTERM_CAPITAL_BUDGET)
-        self.max_positions = int(config.LONGTERM_MAX_POSITIONS)
-        self.max_allocation_per_stock = float(config.LONGTERM_MAX_ALLOCATION_PER_STOCK)
+        self.capital_budget = float(config.SWING_CAPITAL_BUDGET)
+        self.max_positions = int(config.SWING_MAX_POSITIONS)
+        self.max_allocation_per_stock = float(config.SWING_MAX_ALLOCATION_PER_STOCK)
 
         self.portfolio_file = DATA_DIR / f"swing_portfolio_{self.mode.lower()}.json"
         self.trades_file = DATA_DIR / f"swing_trades_{self.mode.lower()}.json"

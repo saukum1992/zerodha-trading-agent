@@ -114,7 +114,7 @@ def cmd_report():
 
 
 def cmd_portfolio():
-    from src.fetch_holdings import fetch_account_and_holdings
+    from src.common.fetch_holdings import fetch_account_and_holdings
 
     fetch_account_and_holdings()
 

@@ -147,8 +147,8 @@ vix_budget_reduction_pct = 0.50
 # Real-time Telegram alerts for trade executions, exits, and kill-switch
 telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env
 
-[longterm]
-# Long-Term / Swing Momentum Trend-Following Strategy
+[swing]
+# Swing Momentum Trend-Following Strategy
 # Operates independently with segregated capital and delivery orders (CNC).
 # Intraday 15:15 MIS square-off will NEVER touch CNC positions!
 enabled = true

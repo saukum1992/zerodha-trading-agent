@@ -39,7 +39,7 @@ class SwingTradingEngine:
 
     def __init__(
         self,
-        mode: str = config.LONGTERM_MODE,
+        mode: str = config.SWING_MODE,
         watchlist: list[str] | None = None,
         capital_budget: float | None = None,
     ):
@@ -51,14 +51,14 @@ class SwingTradingEngine:
         self.watchlist = watchlist or config.load_watchlist_from_file()
         self.order_mgr = OrderManager(mode=self.mode)
 
-        self.trail_ema_period = int(config.LONGTERM_TRAIL_EMA_PERIOD)
-        self.stop_loss_pct = float(config.LONGTERM_STOP_LOSS_PCT)
-        self.target_1_pct = float(config.LONGTERM_TAKE_PROFIT_TARGET_1)
-        self.target_2_pct = float(config.LONGTERM_TAKE_PROFIT_TARGET_2)
-        self.min_adx = float(config.LONGTERM_MIN_ADX)
-        self.min_rvol = float(config.LONGTERM_MIN_RVOL)
-        self.lookback_period = str(config.LONGTERM_LOOKBACK_PERIOD)
-        self.candle_interval = str(config.LONGTERM_CANDLE_INTERVAL)
+        self.trail_ema_period = int(config.SWING_TRAIL_EMA_PERIOD)
+        self.stop_loss_pct = float(config.SWING_STOP_LOSS_PCT)
+        self.target_1_pct = float(config.SWING_TAKE_PROFIT_TARGET_1)
+        self.target_2_pct = float(config.SWING_TAKE_PROFIT_TARGET_2)
+        self.min_adx = float(config.SWING_MIN_ADX)
+        self.min_rvol = float(config.SWING_MIN_RVOL)
+        self.lookback_period = str(config.SWING_LOOKBACK_PERIOD)
+        self.candle_interval = str(config.SWING_CANDLE_INTERVAL)
 
         self._benchmark_df: pd.DataFrame | None = None
 

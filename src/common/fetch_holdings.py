@@ -1,3 +1,10 @@
+"""
+Zerodha Trading Agent — Account & Holdings Fetcher Utility.
+
+Queries Zerodha Kite Connect to display user profile, available cash/margin balances,
+equity demat holdings, and active intraday positions.
+"""
+
 from typing import Any
 
 import pandas as pd

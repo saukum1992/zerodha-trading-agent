@@ -1,3 +1,9 @@
+"""
+Zerodha Trading Agent — Connection Test Utility.
+
+Validates API authentication, connection health, and account profile retrieval.
+"""
+
 from typing import Any
 
 from src.common import config

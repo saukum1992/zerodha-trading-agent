@@ -205,7 +205,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph SwingBudget ["0. Capital Segregation Engine"]
-        Budget["[longterm] capital_budget (₹100,000 CNC)"]
+        Budget["[swing] capital_budget (₹100,000 CNC)"]
         ActivePos["swing_portfolio_{mode}.json (Active Holdings)"]
         Budget --> Deployed["Deployed Capital = Sum(Qty * BuyPrice)"]
         Deployed --> FreeBudget["Available Swing Budget = Budget - Deployed"]

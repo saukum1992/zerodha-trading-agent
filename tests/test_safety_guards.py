@@ -26,14 +26,11 @@ import pytz
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
-import src.agent
+import src.common.events
 import src.common.order_manager
-import src.execution.order_manager
-import src.execution.risk_manager
 import src.intraday.agent
 import src.intraday.events
 import src.intraday.risk_manager
-import src.strategy.events
 from src.common.market_regime import MarketRegimeDetector
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -95,27 +92,21 @@ class TestSafetyGuards(unittest.TestCase):
         cls.orig_agent_data = src.intraday.agent.DATA_DIR
         cls.orig_om_data = src.common.order_manager.DATA_DIR
         cls.orig_rm_data = src.intraday.risk_manager.DATA_DIR
-        cls.orig_ev_data = src.intraday.events.DATA_DIR
+        cls.orig_ev_data = src.common.events.DATA_DIR
 
         src.intraday.agent.DATA_DIR = cls.temp_data_path
-        src.agent.DATA_DIR = cls.temp_data_path
         src.common.order_manager.DATA_DIR = cls.temp_data_path
-        src.execution.order_manager.DATA_DIR = cls.temp_data_path
         src.intraday.risk_manager.DATA_DIR = cls.temp_data_path
-        src.execution.risk_manager.DATA_DIR = cls.temp_data_path
+        src.common.events.DATA_DIR = cls.temp_data_path
         src.intraday.events.DATA_DIR = cls.temp_data_path
-        src.strategy.events.DATA_DIR = cls.temp_data_path
 
     @classmethod
     def tearDownClass(cls):
         src.intraday.agent.DATA_DIR = cls.orig_agent_data
-        src.agent.DATA_DIR = cls.orig_agent_data
         src.common.order_manager.DATA_DIR = cls.orig_om_data
-        src.execution.order_manager.DATA_DIR = cls.orig_om_data
         src.intraday.risk_manager.DATA_DIR = cls.orig_rm_data
-        src.execution.risk_manager.DATA_DIR = cls.orig_rm_data
+        src.common.events.DATA_DIR = cls.orig_ev_data
         src.intraday.events.DATA_DIR = cls.orig_ev_data
-        src.strategy.events.DATA_DIR = cls.orig_ev_data
         cls.test_dir.cleanup()
 
     def setUp(self):

@@ -24,7 +24,8 @@ trading_cfg = toml_config.get("trading", {})
 risk_cfg = toml_config.get("risk", {})
 alerts_cfg = toml_config.get("alerts", {})
 institutional_cfg = toml_config.get("institutional", {})
-longterm_cfg = toml_config.get("longterm", {})
+swing_cfg = toml_config.get("swing", toml_config.get("longterm", {}))
+longterm_cfg = swing_cfg
 
 
 def load_watchlist_from_file() -> list:
@@ -178,17 +179,32 @@ VIX_BUDGET_REDUCTION_PCT = float(institutional_cfg.get("vix_budget_reduction_pct
 # Alerts
 TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))
 
-# Long-Term / Swing Momentum Configuration
-LONGTERM_ENABLED = bool(longterm_cfg.get("enabled", True))
-LONGTERM_MODE = str(longterm_cfg.get("mode", "PAPER")).upper()
-LONGTERM_CAPITAL_BUDGET = float(longterm_cfg.get("capital_budget", 100000.0))
-LONGTERM_MAX_POSITIONS = int(longterm_cfg.get("max_positions", 5))
-LONGTERM_MAX_ALLOCATION_PER_STOCK = float(longterm_cfg.get("max_allocation_per_stock", 0.20))
-LONGTERM_STOP_LOSS_PCT = float(longterm_cfg.get("stop_loss_pct", 0.08))
-LONGTERM_TRAIL_EMA_PERIOD = int(longterm_cfg.get("trail_ema_period", 50))
-LONGTERM_TAKE_PROFIT_TARGET_1 = float(longterm_cfg.get("take_profit_target_1", 0.15))
-LONGTERM_TAKE_PROFIT_TARGET_2 = float(longterm_cfg.get("take_profit_target_2", 0.25))
-LONGTERM_MIN_ADX = float(longterm_cfg.get("min_adx", 20.0))
-LONGTERM_MIN_RVOL = float(longterm_cfg.get("min_rvol", 1.3))
-LONGTERM_CANDLE_INTERVAL = str(longterm_cfg.get("candle_interval", "1d"))
-LONGTERM_LOOKBACK_PERIOD = str(longterm_cfg.get("lookback_period", "1y"))
+# Swing Momentum Configuration (Segregated CNC Delivery Portfolio)
+SWING_ENABLED = bool(swing_cfg.get("enabled", True))
+SWING_MODE = str(swing_cfg.get("mode", "PAPER")).upper()
+SWING_CAPITAL_BUDGET = float(swing_cfg.get("capital_budget", 100000.0))
+SWING_MAX_POSITIONS = int(swing_cfg.get("max_positions", 5))
+SWING_MAX_ALLOCATION_PER_STOCK = float(swing_cfg.get("max_allocation_per_stock", 0.20))
+SWING_STOP_LOSS_PCT = float(swing_cfg.get("stop_loss_pct", 0.08))
+SWING_TRAIL_EMA_PERIOD = int(swing_cfg.get("trail_ema_period", 50))
+SWING_TAKE_PROFIT_TARGET_1 = float(swing_cfg.get("take_profit_target_1", 0.15))
+SWING_TAKE_PROFIT_TARGET_2 = float(swing_cfg.get("take_profit_target_2", 0.25))
+SWING_MIN_ADX = float(swing_cfg.get("min_adx", 20.0))
+SWING_MIN_RVOL = float(swing_cfg.get("min_rvol", 1.3))
+SWING_CANDLE_INTERVAL = str(swing_cfg.get("candle_interval", "1d"))
+SWING_LOOKBACK_PERIOD = str(swing_cfg.get("lookback_period", "1y"))
+
+# Backwards-compatibility aliases for legacy references
+LONGTERM_ENABLED = SWING_ENABLED
+LONGTERM_MODE = SWING_MODE
+LONGTERM_CAPITAL_BUDGET = SWING_CAPITAL_BUDGET
+LONGTERM_MAX_POSITIONS = SWING_MAX_POSITIONS
+LONGTERM_MAX_ALLOCATION_PER_STOCK = SWING_MAX_ALLOCATION_PER_STOCK
+LONGTERM_STOP_LOSS_PCT = SWING_STOP_LOSS_PCT
+LONGTERM_TRAIL_EMA_PERIOD = SWING_TRAIL_EMA_PERIOD
+LONGTERM_TAKE_PROFIT_TARGET_1 = SWING_TAKE_PROFIT_TARGET_1
+LONGTERM_TAKE_PROFIT_TARGET_2 = SWING_TAKE_PROFIT_TARGET_2
+LONGTERM_MIN_ADX = SWING_MIN_ADX
+LONGTERM_MIN_RVOL = SWING_MIN_RVOL
+LONGTERM_CANDLE_INTERVAL = SWING_CANDLE_INTERVAL
+LONGTERM_LOOKBACK_PERIOD = SWING_LOOKBACK_PERIOD

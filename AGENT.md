@@ -160,11 +160,11 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
 
 ### 8.1. Capital Segregation Contract
 * **Intraday Engine**: Operates exclusively with `product = "MIS"` using `[risk]` `daily_budget` (derived dynamically from Zerodha Net Equity Margin $\times 2.0\text{x}$ leverage).
-* **Swing / Long-Term Engine**: Operates exclusively with `product = "CNC"` using `[longterm]` `capital_budget` (default ₹1,00,000).
+* **Swing / Long-Term Engine**: Operates exclusively with `product = "CNC"` using `[swing]` `capital_budget` (default ₹1,00,000, alias `[longterm]`).
 * **Non-Interference Rule**: 
   1. The Intraday RMS and Swing Portfolio Manager maintain completely separate JSON ledgers (`active_positions_{mode}.json` vs `swing_portfolio_{mode}.json`).
   2. The 15:15 IST intraday emergency square-off routine strictly filters for `product == "MIS"` on the exchange; it **NEVER touches or modifies CNC positions**.
-  3. Deployed swing capital is deducted strictly from `[longterm]` `capital_budget` and does not diminish the intraday margin pool.
+  3. Deployed swing capital is deducted strictly from `[swing]` `capital_budget` and does not diminish the intraday margin pool.
 
 ### 8.2. Quantitative Stage 2 Swing Strategy
 * **Timeframe**: Daily candles (`1d`) with 1-year lookback (`1y`).
