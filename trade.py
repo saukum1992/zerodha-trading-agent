@@ -115,19 +115,29 @@ def cmd_live():
 
 
 def cmd_test():
-    print(
-        "\n[Config] Running instant evaluation cycle in TEST mode (bypasses market hours, writes to isolated test ledger)..."
-    )
-    stocks = config.load_watchlist_from_file()
-    agent = TradingAgent(
-        strategy_name=config.STRATEGY,
-        watchlist=stocks,
-        mode="TEST",
-        interval=config.CANDLE_INTERVAL,
-        period=config.LOOKBACK_PERIOD,
-        use_news_filter=config.USE_NEWS_FILTER,
-    )
-    agent.run_cycle(ignore_hours=True)
+    primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
+    if primary == "swing":
+        from src.swing.swing_engine import SwingTradingEngine
+
+        print(
+            f"\n[Config] Running instant SWING evaluation cycle in TEST mode (CNC Delivery | ₹{config.SWING_CAPITAL_BUDGET:,.2f} budget | max {config.SWING_MAX_POSITIONS} slots)..."
+        )
+        engine = SwingTradingEngine(mode="TEST")
+        engine.run_cycle(ignore_hours=True)
+    else:
+        print(
+            "\n[Config] Running instant INTRADAY evaluation cycle in TEST mode (bypasses market hours, writes to isolated test ledger)..."
+        )
+        stocks = config.load_watchlist_from_file()
+        agent = TradingAgent(
+            strategy_name=config.STRATEGY,
+            watchlist=stocks,
+            mode="TEST",
+            interval=config.CANDLE_INTERVAL,
+            period=config.LOOKBACK_PERIOD,
+            use_news_filter=config.USE_NEWS_FILTER,
+        )
+        agent.run_cycle(ignore_hours=True)
 
 
 def cmd_report():
@@ -440,6 +450,12 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
             f"Total Closed Trades: {len(history)} | Realized Net Swing PnL: {total_sign}₹{total_net:,.2f}"
         )
         print(f"{'=' * 90}\n")
+    elif sub in ("test", "now"):
+        print(
+            f"\n[Config] Running instant SWING evaluation cycle in TEST mode (CNC Delivery | ₹{config.SWING_CAPITAL_BUDGET:,.2f} budget | max {config.SWING_MAX_POSITIONS} slots)..."
+        )
+        engine = SwingTradingEngine(mode="TEST")
+        engine.run_cycle(ignore_hours=True)
     elif sub in ("backtest", "bt"):
         from src.swing.run_backtest import (
             run_swing_backtest_cli,

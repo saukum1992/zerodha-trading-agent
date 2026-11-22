@@ -268,7 +268,7 @@ class SwingTradingEngine:
         print(f"\n📊 Swing Scan Complete: Found {len(candidates)} high-conviction candidate(s).")
         return candidates
 
-    def manage_open_positions(self) -> list[dict[str, Any]]:
+    def manage_open_positions(self, ignore_hours: bool = False) -> list[dict[str, Any]]:
         """
         Evaluates active swing positions against daily candle closes:
           1. Checks for new Critical Regulatory Red Flags (Emergency Exit)
@@ -279,7 +279,7 @@ class SwingTradingEngine:
         Returns list of executed exit actions.
         """
         is_open, open_reason = is_market_open()
-        if not is_open:
+        if not is_open and not ignore_hours:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing exit management."
             )
@@ -392,7 +392,9 @@ class SwingTradingEngine:
 
         return exit_actions
 
-    def execute_new_entries(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def execute_new_entries(
+        self, candidates: list[dict[str, Any]], ignore_hours: bool = False
+    ) -> list[dict[str, Any]]:
         """
         Allocates segregated capital to top-ranked qualified swing candidates.
         Enforces market hours, regime validation, position limits, aggregate portfolio risk cap,
@@ -400,7 +402,7 @@ class SwingTradingEngine:
         """
         # 1. Market Hours Gate
         is_open, open_reason = is_market_open()
-        if not is_open:
+        if not is_open and not ignore_hours:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing entries."
             )
@@ -623,7 +625,7 @@ class SwingTradingEngine:
 
         return new_entries
 
-    def run_cycle(self) -> dict[str, Any]:
+    def run_cycle(self, ignore_hours: bool = False) -> dict[str, Any]:
         """
         Executes a complete Swing / Long-Term Momentum trading cycle:
           1. Evaluates & manages existing open positions (exits & trailing stop updates)
@@ -639,7 +641,7 @@ class SwingTradingEngine:
         print(f"{'#' * 75}")
 
         is_open, open_reason = is_market_open()
-        if not is_open:
+        if not is_open and not ignore_hours:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing cycle."
             )
@@ -656,13 +658,13 @@ class SwingTradingEngine:
             }
 
         # 1. Manage Active Positions
-        closed_trades = self.manage_open_positions()
+        closed_trades = self.manage_open_positions(ignore_hours=ignore_hours)
 
         # 2. Scan Watchlist
         candidates = self.scan_watchlist()
 
         # 3. Execute New Entries
-        new_entries = self.execute_new_entries(candidates)
+        new_entries = self.execute_new_entries(candidates, ignore_hours=ignore_hours)
 
         summary = {
             "timestamp": now_str,
