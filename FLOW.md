@@ -346,6 +346,13 @@ graph TD
         IAgent --> TradeCLI & MainRunner
         SEngine --> TradeCLI
     end
+
+    subgraph TestIsolation ["5. Test Isolation & Data Preservation Layer"]
+        TestRunner["Unittest Test Suite Discovery"] --> IsolationHook["tests/_isolation.py (Wraps Test Execution in TemporaryDirectory)"]
+        IsolationHook --> PatchData["Patches DATA_DIR across All src/ Modules"]
+        PatchData --> RunIsolated["Execute Test in Ephemeral Sandboxed Folder"]
+        RunIsolated --> DataGuard["tests/test_zz_data_unchanged.py (Verifies Real data/ Completely Untouched)"]
+    end
 ```
 
 

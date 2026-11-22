@@ -392,6 +392,13 @@
                         IAgent --> TradeCLI & MainRunner
                         SEngine --> TradeCLI
                     end
+
+                    subgraph TestIsolationLayer ["Test Isolation & Data Preservation"]
+                        TestRunner["Unittest Test Suite"] --> IsolationHook["tests/_isolation.py"]
+                        IsolationHook --> EphemeralEnv["Ephemeral TemporaryDirectory"]
+                        EphemeralEnv --> SafeExecution["Isolated Test Execution"]
+                        SafeExecution --> DataGuard["tests/test_zz_data_unchanged.py (Verifies Real data/ Untouched)"]
+                    end
             </div>
         </div>
     </div>

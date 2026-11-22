@@ -30,11 +30,10 @@ def _throttle_kite_request(min_interval: float = 0.35):
         _last_kite_request_time = time.time()
 
 
-CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "historical"
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+CACHE_DIR = DATA_DIR / "historical"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
-INSTRUMENTS_CACHE_FILE = (
-    Path(__file__).resolve().parent.parent.parent / "data" / "instruments_cache.json"
-)
+INSTRUMENTS_CACHE_FILE = DATA_DIR / "instruments_cache.json"
 
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)

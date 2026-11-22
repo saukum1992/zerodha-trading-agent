@@ -235,7 +235,11 @@ All simulation runs automatically persist granular, audit-ready artifacts to `da
 > 1. The agent enforces **`TRADING_MODE = "PAPER"`** by default.
 > 2. `report.py` strictly mandates a **Statistical Confidence Sample Gate of $\ge 30$ verified closed paper trades** before any live capital deployment is permissible.
 
-### 2. Multi-Day Swing / Delivery Momentum Backtests (Daily Lookback)
+### 3. Complete Test Isolation & Data Folder Protection
+Unit test execution is 100% isolated from the real filesystem:
+* **Automatic `tests/_isolation.py` Framework**: Every `unittest.TestCase` execution is automatically wrapped in a dynamic `tempfile.TemporaryDirectory` fixture that patches all `DATA_DIR` references across `src/` modules.
+* **Zero Real Data Mutation**: Real trade logs (`orders_*.json`, `rms_state_*.json`, `swing_portfolio_*.json`) and caches are never modified, created, or deleted during test runs.
+* **Integrity Guard (`test_zz_data_unchanged.py`)**: Runs last in the test discovery order, asserting that every file in `data/` has identical size, modification timestamp, and SHA-256 digest before and after the test run.
 Swing backtest simulations evaluate Stage 2 momentum breakout expectancy under dynamic 50-EMA trailing stops, profit targets (+15% and +25%), and statutory delivery costs.
 
 > [!IMPORTANT]
