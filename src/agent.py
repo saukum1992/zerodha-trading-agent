@@ -285,6 +285,9 @@ class TradingAgent:
             total_charges = charges_info["total_charges"]
             net_pnl = round(gross_pnl - total_charges, 2)
 
+            planned_risk = pos.get("planned_risk", round(abs(entry - pos.get("stop_loss", entry)) * qty, 2))
+            r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
+
             trade_record = {
                 "symbol": symbol,
                 "entry_time": pos.get("entry_time", now_str),
@@ -297,6 +300,9 @@ class TradingAgent:
                 "charges_breakdown": charges_info,
                 "pnl": net_pnl,
                 "net_pnl": net_pnl,
+                "planned_risk": planned_risk,
+                "r_multiple": r_multiple,
+                "conviction_score": pos.get("conviction_score", 0.0),
                 "return_pct": ret_pct,
                 "exit_reason": f"Square-Off ({reason})",
                 "mode": self.mode
@@ -674,32 +680,51 @@ class TradingAgent:
                 pos["peak_price"] = price
                 peak_price = price
 
-            # Dynamic Trailing Stop-Loss logic
-            if config.TRAILING_STOP_LOSS:
-                profit_pct = (peak_price - entry) / entry
-                if profit_pct >= config.TRAILING_TRIGGER_PCT:
-                    trailed_sl = round(peak_price * (1 - config.STOP_LOSS_PCT), 2)
-                    if trailed_sl > sl:
-                        pos["stop_loss"] = trailed_sl
-                        self._save_active_positions()
-                        print(f"📈 [Trailing SL Activated] {symbol}: Moved SL upwards from ₹{sl:,.2f} to ₹{trailed_sl:,.2f} (Peak Price: ₹{peak_price:,.2f})")
-                        self.notifier.alert_trailing_sl(symbol, trailed_sl, peak_price)
-                        if sl_order_id:
-                            self.order_manager.modify_stop_loss(sl_order_id, trailed_sl)
-                        sl = trailed_sl
+            atr_val = pos.get("atr", entry * 0.008)
+            is_runner = pos.get("is_runner", False)
+
+            # Lever #1: ATR-Based Trailing Stop & Breakeven Lock
+            # Engages once position achieves +1.0x ATR in profit (or ~0.8%), locking breakeven minimum
+            profit_in_atr = (peak_price - entry) / atr_val if atr_val > 0 else 0.0
+            if config.TRAILING_STOP_LOSS and profit_in_atr >= 1.0:
+                trailed_sl = max(entry, round(peak_price - (1.0 * atr_val), 2))
+                if trailed_sl > sl:
+                    pos["stop_loss"] = trailed_sl
+                    self._save_active_positions()
+                    print(f"📈 [ATR Trailing SL Active] {symbol}: Moved SL upwards to ₹{trailed_sl:,.2f} (Peak: ₹{peak_price:,.2f} | +{profit_in_atr:.1f}x ATR)")
+                    self.notifier.alert_trailing_sl(symbol, trailed_sl, peak_price)
+                    if sl_order_id:
+                        self.order_manager.modify_stop_loss(sl_order_id, trailed_sl)
+                    sl = trailed_sl
 
             should_exit = False
             exit_reason = ""
 
-            if price <= sl:
-                should_exit = True
-                exit_reason = f"Stop-Loss Hit (Price: ₹{price:,.2f} ≤ SL: ₹{sl:,.2f})"
-            elif price >= tp:
-                should_exit = True
-                exit_reason = f"Target Hit (Price: ₹{price:,.2f} ≥ TP: ₹{tp:,.2f})"
-            elif signal == -1:
-                should_exit = True
-                exit_reason = "Strategy Exit Signal (Bearish)"
+            # Lever #2: Time Stop (Stagnation Exit: 6 bars / 90 mins without +0.4x ATR progress)
+            entry_time_str = pos.get("entry_time")
+            if entry_time_str:
+                try:
+                    entry_dt = datetime.strptime(entry_time_str, "%Y-%m-%d %H:%M:%S")
+                    if entry_dt.tzinfo is None:
+                        entry_dt = IST.localize(entry_dt)
+                    elapsed_mins = (datetime.now(IST) - entry_dt).total_seconds() / 60.0
+                    if elapsed_mins >= 90.0 and (peak_price - entry) < (0.4 * atr_val):
+                        should_exit = True
+                        exit_reason = f"Time Stop (Stagnation: {int(elapsed_mins)}m without +0.4x ATR progress)"
+                except Exception:
+                    pass
+
+            if not should_exit:
+                if price <= sl:
+                    should_exit = True
+                    exit_reason = f"Stop-Loss Hit (Price: ₹{price:,.2f} ≤ SL: ₹{sl:,.2f})"
+                elif not is_runner and price >= tp:
+                    # Regular setups exit at target; A+ runners (Score >= 85) trail without cap!
+                    should_exit = True
+                    exit_reason = f"Target Hit (Price: ₹{price:,.2f} ≥ TP: ₹{tp:,.2f})"
+                elif signal == -1:
+                    should_exit = True
+                    exit_reason = "Strategy Exit Signal (Bearish)"
 
             if should_exit:
                 print(f"\n[Agent Action] Exiting {symbol}: {exit_reason}")
@@ -725,6 +750,9 @@ class TradingAgent:
                     total_charges = charges_info["total_charges"]
                     net_pnl = round(gross_pnl - total_charges, 2)
 
+                    planned_risk = pos.get("planned_risk", round(abs(entry - pos.get("stop_loss", entry)) * qty, 2))
+                    r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
+
                     trade_record = {
                         "symbol": symbol,
                         "entry_time": entry_date,
@@ -737,6 +765,9 @@ class TradingAgent:
                         "charges_breakdown": charges_info,
                         "pnl": net_pnl,  # PnL is recorded net of taxes & brokerage
                         "net_pnl": net_pnl,
+                        "planned_risk": planned_risk,
+                        "r_multiple": r_multiple,
+                        "conviction_score": pos.get("conviction_score", 0.0),
                         "return_pct": ret_pct,
                         "exit_reason": exit_reason,
                         "mode": self.mode
@@ -949,6 +980,16 @@ class TradingAgent:
                 risk_per_share = max(0.01, price - stop_loss)
                 sizing_label = f"Fixed Stop-Loss ({config.STOP_LOSS_PCT*100:.1f}%)"
 
+            # Lever #5: Sizing by Edge (Scale allocation by conviction score)
+            base_slot_budget = self.daily_budget / self.max_open_positions
+            if score >= 85.0:
+                conviction_mult = 1.00  # A+ Prime Momentum Setup
+            elif score >= 80.0:
+                conviction_mult = 0.85  # Strong Setup
+            else:
+                conviction_mult = 0.70  # Baseline Setup (Score 70-80)
+            max_capital_per_slot = round(base_slot_budget * conviction_mult, 2)
+
             # Dual-Constraint Position Sizing (Blocker #5 Fix: reject if budget or risk capacity is 0):
             qty_by_risk = int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
             qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
@@ -959,9 +1000,16 @@ class TradingAgent:
             qty = min(qty_by_risk, qty_by_capital)
             order_cost = round(price * qty, 2)
 
+            # Lever #4: Minimum Target vs Roundtrip Cost Ratio Check (Friction Gate)
+            expected_profit = round((target - price) * qty, 2)
+            est_friction = calculate_indian_market_charges(price, target, qty)["total_charges"]
+            if expected_profit < (5.0 * est_friction):
+                print(f"🚫 [FRICTION VETO] Skipping #{symbol}: Expected profit ₹{expected_profit:,.2f} is < 5x roundtrip friction ₹{est_friction:,.2f}.")
+                continue
+
             print(f"\n[Agent Action] Executing Top-Ranked #{symbol} (Score: {score:.1f} | Sector: {sector})...")
             print(f"               Risk Model : {sizing_label}")
-            print(f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f})")
+            print(f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f} [{int(conviction_mult*100)}% Conviction Scaling])")
 
             order_result = self.order_manager.place_order(
                 symbol=symbol,
@@ -974,6 +1022,7 @@ class TradingAgent:
             )
 
             if order_result.get("status") == "success":
+                planned_risk = round(risk_per_share * qty, 2)
                 self.active_positions[symbol] = {
                     "symbol": symbol,
                     "entry_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
@@ -983,6 +1032,10 @@ class TradingAgent:
                     "target": target,
                     "peak_price": price,
                     "sector": sector,
+                    "atr": cand.get("atr", risk_per_share),
+                    "conviction_score": score,
+                    "planned_risk": planned_risk,
+                    "is_runner": bool(score >= 85.0),
                     "order_id": order_result.get("order_id"),
                     "sl_order_id": order_result.get("sl_order_id")
                 }
