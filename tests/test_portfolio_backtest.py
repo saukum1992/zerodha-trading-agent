@@ -372,6 +372,37 @@ class TestPortfolioBacktester(unittest.TestCase):
         daily_vetoes = [r for r in res["rejections"] if "DAILY_TRADE_LIMIT_VETO" in r.reason]
         self.assertGreater(len(daily_vetoes), 0)
 
+    def test_single_stock_uses_whole_margin(self):
+        """
+        Verify that when max_open_positions == 1, the single stock position uses
+        the whole available margin budget rather than being constrained to a 1/3 fraction.
+        """
+        df = create_synthetic_intraday_df(bars_count=10, base_price=100.0)
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=100_000.0,
+            daily_budget=100_000.0,
+            max_open_positions=1,
+            max_daily_trades=1,
+            mis_leverage_multiplier=2.0,
+            max_risk_per_trade=1000.0,
+            max_daily_loss=2000.0,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+        res = backtester.run({"STOCK_1": df})
+        self.assertGreaterEqual(len(res["trades"]), 1)
+        first_trade = res["trades"][0]
+        self.assertGreater(first_trade.planned_risk, 300.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,8 +57,9 @@ daily_budget = 100000.0
 # Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR (calibrated 2x for ₹1.5L exposure)
 max_daily_loss = 2000.0
 
-# Maximum allowed capital loss on any single trade in INR (calibrated 2x for ₹50k slot sizing)
-max_risk_per_trade = 600.0
+# Maximum allowed capital loss on any single trade in INR
+# Calibrated to ₹1,000 for single-stock whole-margin deployment (allows deploying 100% cash margin while capping loss within ₹2,000 daily kill-switch)
+max_risk_per_trade = 1000.0
 
 # Pre-set Stop-Loss and Target percentages (Calibrated for 15m Intraday Reality)
 stop_loss_pct = 0.015       # 1.5% Stop-Loss below buy price

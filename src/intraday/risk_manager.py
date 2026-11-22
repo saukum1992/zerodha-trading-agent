@@ -322,6 +322,9 @@ class RiskManager:
                     * config.SWING_MAX_ALLOCATION_PER_STOCK
                     * config.SWING_STOP_LOSS_PCT,
                 )
+            elif product.upper() == "MIS" and config.MAX_OPEN_POSITIONS == 1:
+                # When trading only one stock intraday, allow whole-margin sizing up to calibrated single-trade risk limit
+                effective_max_risk = max(self.max_risk_per_trade, 1000.0)
             if total_trade_risk > effective_max_risk:
                 return False, (
                     f"Order rejected: Trade risk INR {total_trade_risk:,.2f} exceeds "

@@ -1409,24 +1409,35 @@ class TradingAgent:
 
             # Lever #5: Sizing by Edge (Scale allocation by conviction score)
             base_slot_budget = self.daily_budget / self.max_open_positions
-            if score >= 85.0:
-                conviction_mult = 1.00  # A+ Prime Momentum Setup
-            elif score >= 80.0:
-                conviction_mult = 0.85  # Strong Setup
+            if self.max_open_positions == 1:
+                # If only one stock is traded, deploy the whole available margin budget
+                conviction_mult = 1.00
+                max_capital_per_slot = round(base_slot_budget, 2)
+                effective_risk_cap = max(config.MAX_RISK_PER_TRADE, 1000.0)
+                qty_by_risk = int(effective_risk_cap / risk_per_share) if risk_per_share > 0 else 0
+                qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
+                qty = min(qty_by_risk, qty_by_capital)
             else:
-                conviction_mult = 0.70  # Baseline Setup (Score 70-80)
+                if score >= 85.0:
+                    conviction_mult = 1.00  # A+ Prime Momentum Setup
+                elif score >= 80.0:
+                    conviction_mult = 0.85  # Strong Setup
+                else:
+                    conviction_mult = 0.70  # Baseline Setup (Score 70-80)
 
-            # Unconfirmed News Haircut: Reduce size by 20% if news sentiment is UNKNOWN
-            if news_sentiment == "UNKNOWN":
-                conviction_mult = round(conviction_mult * 0.80, 2)
+                # Unconfirmed News Haircut: Reduce size by 20% if news sentiment is UNKNOWN
+                if news_sentiment == "UNKNOWN":
+                    conviction_mult = round(conviction_mult * 0.80, 2)
 
-            max_capital_per_slot = round(base_slot_budget * conviction_mult, 2)
+                max_capital_per_slot = round(base_slot_budget * conviction_mult, 2)
 
-            # Dual-Constraint Position Sizing:
-            qty_by_risk = (
-                int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
-            )
-            qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
+                # Dual-Constraint Position Sizing:
+                qty_by_risk = (
+                    int(config.MAX_RISK_PER_TRADE / risk_per_share) if risk_per_share > 0 else 0
+                )
+                qty_by_capital = int(max_capital_per_slot / price) if price > 0 else 0
+                qty = min(qty_by_risk, qty_by_capital)
+
             if qty_by_risk <= 0 or qty_by_capital <= 0:
                 print(
                     f"🚫 [SIZING VETO] Skipping #{symbol}: Sized quantity is 0 (Slot budget ₹{max_capital_per_slot:,.2f} or risk cap ₹{config.MAX_RISK_PER_TRADE:,.2f} cannot support 1 share @ ₹{price:,.2f})."

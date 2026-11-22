@@ -274,9 +274,9 @@ The simulation enforces complete **Live-Gate Parity** with the production `PreTr
 
 | Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Edge Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Ensemble Consensus** | 20 | **60.0%** | **1.69** | **+₹3.23** | **+₹1,195.75** | ₹1,131.10 | **+₹64.65** | **+0.06%** | **2.31%** | **Profitable (Net of Cost) ✅** |
-| **EMA Crossover (9, 21)** | 20 | **60.0%** | **1.69** | **+₹3.23** | **+₹1,195.75** | ₹1,131.10 | **+₹64.65** | **+0.06%** | **2.31%** | **Profitable (Net of Cost) ✅** |
-| **SuperTrend (10, 3.0)** | 20 | 55.0% | 1.28 | -₹20.57 | +₹605.30 | ₹1,016.61 | **-₹411.31** | -0.41% | 2.70% | Slight Friction Drag ⚠️ |
+| **Ensemble Consensus** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
+| **EMA Crossover (9, 21)** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
+| **SuperTrend (10, 3.0)** | 20 | 55.0% | 1.27 | -₹25.55 | +₹955.75 | ₹1,466.67 | **-₹510.92** | -0.51% | 4.36% | Slight Friction Drag ⚠️ |
 | **RSI Mean Reversion (14, 30, 70)** | 0 | N/A | N/A | N/A | ₹0.00 | ₹0.00 | **₹0.00** | 0.00% | 0.00% | Vetoed (0 trades) |
 
 #### Full Live-Gate Parity Diagnostic (Ensemble Out-of-Sample Veto Breakdown):

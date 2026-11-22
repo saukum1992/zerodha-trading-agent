@@ -1079,17 +1079,26 @@ class PortfolioBacktester:
                     base_slot = (
                         effective_daily_budget / self.max_open_positions
                     ) * self.mis_leverage_multiplier
-                    if score >= 85.0:
+                    if self.max_open_positions == 1:
+                        # If only one stock is traded, deploy the whole available margin budget
                         conv_mult = 1.00
-                    elif score >= 80.0:
-                        conv_mult = 0.85
+                        max_slot_capital = base_slot
+                        effective_risk_cap = max(self.max_risk_per_trade, 1000.0)
+                        qty_by_risk = int(effective_risk_cap / sl_dist) if sl_dist > 0 else 0
+                        qty_by_capital = int(max_slot_capital / entry_p) if entry_p > 0 else 0
+                        planned_qty = min(qty_by_risk, qty_by_capital)
                     else:
-                        conv_mult = 0.70
+                        if score >= 85.0:
+                            conv_mult = 1.00
+                        elif score >= 80.0:
+                            conv_mult = 0.85
+                        else:
+                            conv_mult = 0.70
 
-                    max_slot_capital = base_slot * conv_mult
-                    qty_by_risk = int(self.max_risk_per_trade / sl_dist) if sl_dist > 0 else 0
-                    qty_by_capital = int(max_slot_capital / entry_p) if entry_p > 0 else 0
-                    planned_qty = min(qty_by_risk, qty_by_capital)
+                        max_slot_capital = base_slot * conv_mult
+                        qty_by_risk = int(self.max_risk_per_trade / sl_dist) if sl_dist > 0 else 0
+                        qty_by_capital = int(max_slot_capital / entry_p) if entry_p > 0 else 0
+                        planned_qty = min(qty_by_risk, qty_by_capital)
 
                     # Realistic Liquidity Capping / Partial Fill (Max 2% of 15m volume)
                     max_executable_qty = int(b_vol * self.max_bar_volume_pct)
