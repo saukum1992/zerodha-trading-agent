@@ -37,6 +37,7 @@ Available Commands:
   python trade.py report       View 7-day performance report & trade ledger
   python trade.py portfolio    Check Zerodha cash, margins & stock holdings
   python trade.py news         View live macroeconomic market news & sentiment
+  python trade.py disclosures  Scan live NSE regulatory filings & flag governance issues
   python trade.py alert        Check Telegram connection & send a test alert
   python trade.py backtest     Run backtest on a stock (e.g. python trade.py backtest M&M)
 =============================================================================
@@ -218,6 +219,62 @@ def cmd_alert():
         print("❌ Failed to deliver message. Please verify your TELEGRAM_CHAT_ID in .env.")
 
 
+def cmd_disclosures(symbol: str | None = None):
+    from src.news.nse_disclosures import (
+        NSEDisclosureFetcher,
+        check_symbol_regulatory_flags,
+        scan_recent_market_disclosures,
+    )
+
+    if symbol:
+        clean_sym = symbol.upper().strip().replace(".NS", "").replace(".BO", "")
+        print("\n" + "=" * 80)
+        print(f"📑 NSE REGULATORY DISCLOSURES & RISK ANALYSIS: [{clean_sym}]")
+        print("=" * 80)
+        analysis = check_symbol_regulatory_flags(clean_sym, lookback_hours=72)
+        print(f"Risk Rating      : {analysis['risk_level']}")
+        print(f"Assessment       : {analysis['reason']}")
+        if analysis["flags"]:
+            print(f"Active Flags     : {', '.join(analysis['flags'])}")
+
+        fetcher = NSEDisclosureFetcher()
+        filings = fetcher.fetch_disclosures(symbol=clean_sym, limit=5)
+        print(f"\nRecent Exchange Filings ({len(filings)}):")
+        print("-" * 80)
+        for idx, f in enumerate(filings, 1):
+            print(f"{idx}. [{f['disseminated_time']}] {f['category']}")
+            print(f"   Subject: {f['headline']}")
+            if f["summary"]:
+                print(f"   Summary: {f['summary'][:160]}...")
+            if f["pdf_url"]:
+                print(f"   Filing Doc: {f['pdf_url']}")
+            print("-" * 80)
+    else:
+        print("\n" + "=" * 80)
+        print("📑 LIVE NSE REGULATORY DISCLOSURES STREAM (Watchlist & Market Filings)")
+        print("=" * 80)
+        stocks = config.load_watchlist_from_file()
+        disclosures = scan_recent_market_disclosures(watchlist=stocks, limit=25)
+        print(f"{'Time (IST)':<20} | {'Symbol':<12} | {'Risk':<10} | {'Filing Subject'}")
+        print("-" * 80)
+        for d in disclosures:
+            sym_tag = f"⭐ {d['symbol']}" if d.get("in_watchlist") else f"  {d['symbol']}"
+            risk_icon = (
+                "🚨"
+                if d["risk_level"] == "CRITICAL"
+                else (
+                    "⚠️"
+                    if d["risk_level"] == "CAUTION"
+                    else ("🎯" if d["risk_level"] == "POSITIVE" else "ℹ️")
+                )
+            )
+            headline_snippet = (d.get("headline") or "")[:42]
+            print(
+                f"{d.get('time', ''):<20} | {sym_tag:<12} | {risk_icon} {d['risk_level']:<7} | {headline_snippet}"
+            )
+        print("-" * 80)
+
+
 def cmd_backtest(symbol: str = "M&M"):
     from src.strategy.run_backtest import run_backtest_cli
 
@@ -245,6 +302,9 @@ def main():
         cmd_portfolio()
     elif command in ("news", "sentiment"):
         cmd_news()
+    elif command in ("disclosures", "filings", "nse"):
+        symbol = sys.argv[2] if len(sys.argv) > 2 else None
+        cmd_disclosures(symbol)
     elif command in ("alert", "alerts", "telegram"):
         cmd_alert()
     elif command in ("backtest", "bt"):

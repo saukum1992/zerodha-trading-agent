@@ -1063,6 +1063,19 @@ class TradingAgent:
                     )
                     continue
 
+            # Direct NSE Regulatory Disclosure / Red-Flag Veto (SEBI summons, raids, auditor resignations, CIRP)
+            try:
+                from src.news.nse_disclosures import check_symbol_regulatory_flags
+
+                reg_check = check_symbol_regulatory_flags(symbol, lookback_hours=48)
+                if reg_check.get("has_critical_issue"):
+                    print(
+                        f"🚫 [REGULATORY FILING VETO] Technical BUY for {symbol} BLOCKED: {reg_check.get('reason')} (Filing detected on NSE within last 48h)."
+                    )
+                    continue
+            except Exception:
+                pass
+
             score = self.calculate_conviction_score(item)
 
             # If news is UNKNOWN, require setup to score >= 75 on technicals alone
@@ -1198,6 +1211,19 @@ class TradingAgent:
                     f"\n🚫 [MECHANICS VETO] Skipping #{symbol}: Unable to verify circuit limits/spread from quote ({e}). Failing closed."
                 )
                 continue
+
+            # Direct NSE Regulatory Disclosure / Red-Flag Veto (Pre-trade execution check)
+            try:
+                from src.news.nse_disclosures import check_symbol_regulatory_flags
+
+                reg_check = check_symbol_regulatory_flags(symbol, lookback_hours=48)
+                if reg_check.get("has_critical_issue"):
+                    print(
+                        f"\n🚫 [REGULATORY FILING VETO] Skipping #{symbol}: {reg_check.get('reason')} (Filing detected on NSE within last 48h)."
+                    )
+                    continue
+            except Exception:
+                pass
 
             # Volatility Parity Stop-Loss & Target calculation
             if self.use_atr_volatility_sizing and cand.get("atr"):

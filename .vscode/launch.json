@@ -62,6 +62,16 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            "name": "Trade Agent: NSE Regulatory Disclosures",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["disclosures"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "Trade Agent: Safety Tests (Unit Tests)",
             "type": "debugpy",
             "request": "launch",
