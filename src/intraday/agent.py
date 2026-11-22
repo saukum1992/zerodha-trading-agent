@@ -9,7 +9,7 @@ from typing import Any
 import pytz
 
 from src.common import config
-from src.common.alerts.telegram_notifier import TelegramNotifier
+from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
 from src.common.auth import get_kite_client
 from src.common.data_loader import get_historical_candles
 from src.common.events import (
@@ -1823,8 +1823,13 @@ class TradingAgent:
         signals = self.scan_watchlist(with_news=self.use_news_filter)
         self.evaluate_and_trade(signals, allow_longs=allow_longs, ignore_hours=ignore_hours)
 
-    def run_continuous_loop(self, poll_interval_seconds: int = 60, ignore_hours: bool = False):
-        """Runs the agent in a continuous automated loop with real-time Telegram command listener."""
+    def run_continuous_loop(
+        self,
+        poll_interval_seconds: int = 60,
+        ignore_hours: bool = False,
+        max_cycles: int | None = None,
+    ):
+        """Runs the agent in a continuous automated loop with real-time Telegram command listener and loop supervision."""
         print("\n🚀 STARTING TRADING AGENT IN CONTINUOUS MODE")
         print(
             f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}"
@@ -1832,9 +1837,33 @@ class TradingAgent:
         print("Telegram Remote Controls Active: Send /kill to exit or /status to check.")
         print("Press Ctrl+C to stop.\n")
 
+        consecutive_errors = 0
+        cycles_run = 0
         try:
             while True:
-                self.run_cycle(ignore_hours=ignore_hours)
+                try:
+                    self.run_cycle(ignore_hours=ignore_hours)
+                    consecutive_errors = 0
+                except Exception as e:
+                    consecutive_errors += 1
+                    err_msg = (
+                        f"⚠️ [Supervisor Alert] Exception in agent cycle ({consecutive_errors}/3):\n"
+                        f"{e}"
+                    )
+                    print(f"\n🚨 [LOOP SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
+                    send_telegram_alert(err_msg)
+                    if consecutive_errors >= 3:
+                        print(
+                            "🔥 [LOOP SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Initiating emergency kill-switch..."
+                        )
+                        self.emergency_kill_and_square_off(
+                            reason="Supervisor: 3 consecutive loop exceptions"
+                        )
+                        return
+
+                cycles_run += 1
+                if max_cycles is not None and cycles_run >= max_cycles:
+                    break
 
                 # Check for Telegram remote commands every 2 seconds during the interval
                 steps = max(1, poll_interval_seconds // 2)

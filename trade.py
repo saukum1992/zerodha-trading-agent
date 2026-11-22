@@ -34,7 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Execution Gateway: Idempotent tags, side-aware partial fills & PreTradeValidator
+   Gateway: Idempotent tags, partial fills, loop supervisor & PreTradeValidator
 =============================================================================
 All settings are configured in: config.toml
 

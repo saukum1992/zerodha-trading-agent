@@ -122,6 +122,7 @@ sequenceDiagram
     participant RMS as Risk Manager
     participant Kite as Zerodha Kite API
     participant Telegram as Telegram Bot
+    participant Supervisor as Loop Supervisor
 
     User->>Agent: python trade.py live
     Agent->>KiteData: Fetch 15m Candles for Watchlist (33 Stocks)
@@ -164,6 +165,15 @@ sequenceDiagram
                 Agent->>Kite: Re-arm SL-Limit order for remaining quantity
             end
             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
+        end
+        alt Cycle Exception Occurs
+            Supervisor->>Supervisor: consecutive_errors += 1
+            Supervisor->>Telegram: ⚠️ Broadcast Cycle Exception Alert
+            alt 3 Consecutive Errors
+                Supervisor->>Agent: emergency_kill_and_square_off()
+            end
+        else Clean Cycle
+            Supervisor->>Supervisor: consecutive_errors = 0
         end
     end
 ```
