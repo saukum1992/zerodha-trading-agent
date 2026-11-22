@@ -112,7 +112,7 @@ min_conviction_score = 75.0
 max_daily_loss = 2000.0
 
 # Maximum risk allowed on any single trade in INR
-max_risk_per_trade = 600.0
+max_risk_per_trade = 1000.0
 
 # Dynamic Trailing Stop-Loss: locks open gains as price expands
 trailing_stop_loss = true
@@ -150,11 +150,11 @@ source_file = "stocks.md"
 
 [swing]
 mode = "PAPER"                     # "PAPER" or "LIVE"
-capital_budget = 100000.0          # Dedicated swing capital in INR
-max_positions = 5                  # Maximum concurrent swing positions (~₹20,000 / slot)
-max_allocation_per_stock = 0.20    # Max 20% capital to any single stock
-max_portfolio_risk_pct = 0.03       # Aggregate portfolio open risk cap (3% of budget)
-max_daily_loss = 3000.0             # Daily loss kill-switch threshold for swing trading
+capital_budget = 20000.0          # Dedicated swing capital in INR
+max_positions = 2                  # Maximum concurrent swing positions (~₹10,000 / slot)
+max_allocation_per_stock = 0.50    # Max 50% capital to any single stock
+max_portfolio_risk_pct = 0.08       # Aggregate portfolio open risk cap (8% of budget)
+max_daily_loss = 1000.0             # Daily loss kill-switch threshold for swing trading
 stop_loss_pct = 0.08               # Initial stop-loss: 8% below buy price
 trail_ema_period = 50              # Dynamic trailing stop: daily close < 50-EMA
 take_profit_target_1 = 0.15        # +15% First profit target (breakeven lock)

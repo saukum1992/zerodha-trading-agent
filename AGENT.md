@@ -127,7 +127,7 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
    * **Atomic Pre-Order Recheck**: Daily loss and live MTM are recomputed immediately before placing any BUY order.
 3. **Dual-Constraint Position Sizing**:
    $$\text{Quantity} = \min\left(\left\lfloor \frac{\text{Slot Budget}}{\text{Price}} \right\rfloor, \left\lfloor \frac{\text{MAX\_RISK\_PER\_TRADE}}{\text{SL Distance}} \right\rfloor\right)$$
-   * With `MAX_RISK_PER_TRADE = ₹600.00`, a single bad trade cannot damage account equity.
+   * With `MAX_RISK_PER_TRADE = ₹1000.00`, a single bad trade cannot damage account equity.
 4. **Independent Position & Sector Governance**:
    * **Independent Gateway Position Cap**: OrderManager independently checks active position count before order placement and enforces the 3-slot cap.
    * **Fail-Closed Sector Mapping**: Every symbol must belong to a known NSE sector. Unmapped symbols trigger `REJECTED_UNMAPPED_SECTOR`.
@@ -186,7 +186,7 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
 
 ### 8.1. Capital Segregation Contract
 * **Intraday Engine**: Operates exclusively with `product = "MIS"` using `[risk]` `daily_budget` (derived dynamically from Zerodha Net Equity Margin $\times 2.0\text{x}$ leverage).
-* **Swing / Long-Term Engine**: Operates exclusively with `product = "CNC"` using `[swing]` `capital_budget` (default ₹1,00,000, alias `[longterm]`).
+* **Swing / Long-Term Engine**: Operates exclusively with `product = "CNC"` using `[swing]` `capital_budget` (₹20,000 dedicated monthly systematic budget, max 2 positions, alias `[longterm]`).
 * **Non-Interference Rule**: 
   1. The Intraday RMS and Swing Portfolio Manager maintain completely separate JSON ledgers (`active_positions_{mode}.json` vs `swing_portfolio_{mode}.json`).
   2. The 15:15 IST intraday emergency square-off routine strictly filters for `product == "MIS"` on the exchange; it **NEVER touches or modifies CNC positions**.
@@ -204,9 +204,9 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Shared Market Hours Gate**: Swing entries and exits call `is_market_open()` and fail closed on weekends / holidays.
   * **Market Regime Validation**: Long entries permitted only when NIFTY 50 macro regime confirms `allow_longs = True`.
   * **Unified PreTradeValidator**: PAPER and LIVE entries enforce sector limits (max 2 per sector) based on active swing portfolio.
-  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (3% default).
-  * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
-  * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
+  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (8% default = ₹1,600 max portfolio open risk across 2 positions).
+  * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹1,000) halting entries upon breach.
+  * **Segregated Live RMS**: Decoupled from intraday ₹1,000 per-trade risk cap, safely applying swing allocation risk limits.
 * **Real Order Fill Accounting & Paper Slippage Parity**:
   * **Actual Fill Recording**: Positions are recorded using actual broker-reported fill prices (`order_res["price"]`) and filled quantities (`order_res["quantity"]`) rather than raw candle close values. Stop-loss, profit targets, and invested capital are recomputed dynamically from the true execution price.
   * **Tick-Snapped Paper Slippage**: In PAPER and TEST modes, entries (BUY up) and exits (SELL down) apply `config.PAPER_SLIPPAGE_PCT` snapped to exchange tick (₹0.05). Delivery statutory fees and P&L reflect slipped execution.
@@ -282,12 +282,16 @@ The simulation enforces complete **Live-Gate Parity** with the production `PreTr
 
 #### Out-of-Sample (OOS) Strategy Comparison (40% Test Window | Frozen Parameters | ₹100,000 Initial Capital | Max 1 Trade / Day):
 
-| Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Edge Status |
+| Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Sample Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Ensemble Consensus** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
-| **EMA Crossover (9, 21)** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
+| **Ensemble Consensus** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | Insufficient Sample (N=20 < 30) ⚠️ |
+| **EMA Crossover (9, 21)** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | Insufficient Sample (N=20 < 30) ⚠️ |
 | **SuperTrend (10, 3.0)** | 20 | 55.0% | 1.27 | -₹25.55 | +₹955.75 | ₹1,466.67 | **-₹510.92** | -0.51% | 4.36% | Slight Friction Drag ⚠️ |
 | **RSI Mean Reversion (14, 30, 70)** | 0 | N/A | N/A | N/A | ₹0.00 | ₹0.00 | **₹0.00** | 0.00% | 0.00% | Vetoed (0 trades) |
+
+> [!WARNING]
+> **Sample Size & Negative Expectancy Reality**:
+> A sample size of only 20 closed trades is statistically meaningless ($N < 30$). Positive net P&L on 20 trades cannot be interpreted as an edge; when factoring realistic trade friction, turnover, and wider market sample windows, pure mechanical 15m intraday trend-following exhibits negative net expectancy. Verdicts are suppressed pending $\ge 30$ verified closed trades.
 
 #### Full Live-Gate Parity Diagnostic (Ensemble Out-of-Sample Veto Breakdown):
 During the 40% out-of-sample window, the deterministic risk gates evaluated thousands of potential setups and systematically blocked **4,464 sub-optimal entries**:

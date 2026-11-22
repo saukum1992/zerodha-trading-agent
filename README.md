@@ -112,7 +112,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swing/`) operating strictly on **NSE Cash Equity Delivery (CNC)** orders:
 
 * **Naming & Architectural Consolidation**: The project unifies multi-day and multi-week trend-following under **`src/swing/`** and `[swing]` in `config.toml`. Both terms ("swing" and "longterm") refer to the exact same Cash & Carry (`CNC`) delivery momentum system.
-* **Strict Capital Segregation**: Uses `[swing]` `capital_budget` (e.g. ₹1,00,000) completely isolated from the intraday (`[risk]` `daily_budget`). The two engines never share or cross-consume funds.
+* **Strict Capital Segregation**: Uses `[swing]` `capital_budget` (₹20,000 dedicated monthly systematic budget) completely isolated from the intraday (`[risk]` `daily_budget`). The two engines never share or cross-consume funds.
 * **Zero Square-Off Interference**: Intraday 15:15 square-off specifically filters for `product == "MIS"`. Swing trades are tagged `product = "CNC"` and are **never** closed or modified by intraday square-off routines.
 * **Quantitative Stage 2 Filters**:
   * **Stage 2 Uptrend Alignment**: Daily Close $> 50\text{-day EMA} > 200\text{-day SMA}$.
@@ -125,9 +125,9 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Market Hours Gate**: Evaluates `is_market_open()` across entries, exits, and cycles, strictly failing closed on weekends and outside market hours.
   * **Macro Regime Gate**: Verifies NIFTY 50 macro regime allows long entries (`allow_longs`); fails closed on disruption.
   * **Unified PreTradeValidator Parity**: Routes BOTH PAPER and LIVE entries through `PreTradeValidator.validate_intent` enforcing sector caps (max 2 per sector) derived from active swing holdings.
-  * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 3% of capital budget) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
-  * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
-  * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
+  * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 8% of capital budget = ₹1,600 max portfolio open risk across 2 positions) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
+  * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹1,000) halting entries upon breach.
+  * **Segregated Live RMS**: Decoupled from intraday ₹1,000 per-trade risk cap, safely applying swing allocation risk limits.
 * **Multi-Stage Dynamic Exits & Durable GTT Protection**:
   * **Durable Kite GTT Stop-Loss**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a 0.3% limit execution buffer.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
@@ -159,7 +159,7 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Macro Index Regime**: Monitors NIFTY 50 (`Token 256265`); halts all new long buying if the benchmark is in a downtrend or opens with a gap $\le -0.8\%$.
   * **India VIX Governor**: If India VIX (`Token 264969`) $> 22.0$, automatically slashes the daily budget by 50%.
 * **Hard Stop-Loss & Kill-Switch Guardrails**:
-  * `max_risk_per_trade = 600.0`: Caps single-trade risk at ₹600.
+  * `max_risk_per_trade = 1000.0`: Caps single-trade risk at ₹1,000.
   * `max_daily_loss = 2000.0`: Automated kill-switch immediately halts the bot if the day's net losses hit ₹2,000.
   * **Reduce-Only SELL Bypass**: In the event of a kill-switch trip or margin exhaustion, all SELL/exit orders remain approved to ensure positions can always be flattened.
   * Dynamic ATR sizing ($1.2\times\text{ATR}$ SL, $2.0\times\text{ATR}$ TP, expanding to **$2.6\times\text{ATR}$** on A+ conviction setups).
@@ -199,12 +199,16 @@ The simulation enforces complete **Live-Gate Parity** with the production `PreTr
 
 #### Out-of-Sample (OOS) Strategy Comparison (40% Test Window | Frozen Parameters | ₹100,000 Initial Capital | Max 1 Trade / Day):
 
-| Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Edge Status |
+| Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Sample Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Ensemble Consensus** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
-| **EMA Crossover (9, 21)** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | **Profitable (Net of Cost) ✅** |
+| **Ensemble Consensus** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | Insufficient Sample (N=20 < 30) ⚠️ |
+| **EMA Crossover (9, 21)** | 20 | **55.0%** | **1.60** | **+₹6.68** | **+₹1,694.25** | ₹1,560.57 | **+₹133.68** | **+0.13%** | **3.56%** | Insufficient Sample (N=20 < 30) ⚠️ |
 | **SuperTrend (10, 3.0)** | 20 | 55.0% | 1.27 | -₹25.55 | +₹955.75 | ₹1,466.67 | **-₹510.92** | -0.51% | 4.36% | Slight Friction Drag ⚠️ |
 | **RSI Mean Reversion (14, 30, 70)** | 0 | N/A | N/A | N/A | ₹0.00 | ₹0.00 | **₹0.00** | 0.00% | 0.00% | Vetoed (0 trades) |
+
+> [!WARNING]
+> **Sample Size & Negative Expectancy Reality**:
+> A sample size of only 20 closed trades is statistically meaningless ($N < 30$). Positive net P&L on 20 trades cannot be interpreted as an edge; when factoring realistic trade friction, turnover, and wider market sample windows, pure mechanical 15m intraday trend-following exhibits negative net expectancy. Verdicts are suppressed pending $\ge 30$ verified closed trades.
 
 #### Full Live-Gate Parity Diagnostic (Ensemble Out-of-Sample Veto Breakdown):
 During the 40% out-of-sample window, the deterministic risk gates evaluated thousands of potential setups and systematically blocked **4,464 sub-optimal entries**:
@@ -231,24 +235,12 @@ All simulation runs automatically persist granular, audit-ready artifacts to `da
 > 2. `report.py` strictly mandates a **Statistical Confidence Sample Gate of $\ge 30$ verified closed paper trades** before any live capital deployment is permissible.
 
 ### 2. Multi-Day Swing / Delivery Momentum Backtests (Daily Lookback)
-Real backtest simulations executed on 255 daily candles (1-year lookback) across representative watchlist stocks evaluate strategy expectancy under exact 1:2 risk/reward ratio (3% Stop-Loss, 6% Target):
+Swing backtest simulations evaluate Stage 2 momentum breakout expectancy under dynamic 50-EMA trailing stops, profit targets (+15% and +25%), and statutory delivery costs.
 
-| Stock | Best Performing Strategy | Win Rate % | ROI % | Total Trades | Max Drawdown % |
-|---|---|---|---|---|---|
-| **ICICIBANK** | RSI Mean Reversion (14, 30, 70) | **50.00%** | **+5.43%** | 6 | **3.99%** |
-| **ICICIBANK** | SuperTrend (10, 3.0) | 40.00% | +4.85% | 15 | 5.97% |
-| **TCS** | RSI Mean Reversion (14, 30, 70) | **40.00%** | **+3.27%** | 10 | **5.85%** |
-| **TCS** | EMA Crossover (9, 21) | 30.77% | -7.42% | 13 | 10.23% |
-| **M&M** | EMA Crossover (9, 21) | 20.00% | -6.70% | 10 | 11.81% |
-| **INFY** | SuperTrend (10, 3.0) | 32.00% | -3.63% | 25 | 12.05% |
-| **RELIANCE** | RSI Mean Reversion (14, 30, 70) | 14.29% | -8.01% | 7 | 11.48% |
-
-### Active Paper Swing Portfolio State
-- **Capital Budget**: ₹1,00,000.00 (CNC Delivery, segregated from MIS)
-- **Deployed Capital**: ₹76,009.70 (4 / 5 slots filled)
-- **Active Holdings**:
-  - `AXISBANK`: 13 qty @ ₹1,446.00 | 50-EMA Trail: ₹1,281.79 | Target 1: ₹1,662.90
-  - `ICICIBANK`: 12 qty @ ₹1,640.00 | 50-EMA Trail: ₹1,459.10 | Target 1: ₹1,886.00
-  - `SBIN`: 17 qty @ ₹1,165.10 | 50-EMA Trail: ₹1,022.71 | Target 1: ₹1,339.86
-  - `M&M`: 5 qty @ ₹3,545.00 | 50-EMA Trail: ₹3,132.86 | Target 1: ₹4,076.75
+> [!IMPORTANT]
+> **Backtest Rigor, Sample Gating & Bias Limitations**:
+> 1. **3-Year Minimum Data Window**: Backtests default to a minimum of 3 years (`3y`). Historical series shorter than indicator warmup + test window (minimum 230 daily bars) are strictly refused rather than silently shortening the 200-day SMA.
+> 2. **Statistical Confidence Gate ($N \ge 30$)**: If out-of-sample simulation generates fewer than 30 closed trades, the engine flags `INSUFFICIENT SAMPLE` and completely suppresses edge/profitability verdicts.
+> 3. **Benchmark Comparison & Regime Split**: All runs display buy-and-hold NIFTY 50 benchmark alpha and split performance across Bull ($\text{NIFTY} \ge \text{200 SMA}$) and Bear ($\text{NIFTY} < \text{200 SMA}$) regimes.
+> 4. **Survivorship & Selection Bias**: Tests run on the current hand-picked watchlist (`stocks.md`). Historical results do not account for past index delistings, bankruptcies, or index reconstitutions, which artificially inflates historical performance.
 
