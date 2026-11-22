@@ -207,6 +207,10 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (3% default).
   * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹3,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹600 per-trade risk cap, safely applying swing allocation risk limits.
+* **Real Order Fill Accounting & Paper Slippage Parity**:
+  * **Actual Fill Recording**: Positions are recorded using actual broker-reported fill prices (`order_res["price"]`) and filled quantities (`order_res["quantity"]`) rather than raw candle close values. Stop-loss, profit targets, and invested capital are recomputed dynamically from the true execution price.
+  * **Tick-Snapped Paper Slippage**: In PAPER and TEST modes, entries (BUY up) and exits (SELL down) apply `config.PAPER_SLIPPAGE_PCT` snapped to exchange tick (₹0.05). Delivery statutory fees and P&L reflect slipped execution.
+  * **Partial Fill & Partial Exit Handling**: Partial LIVE fills record only confirmed filled shares; partial exits reduce held quantity, record closed trade statistics for the closed portion, update GTT quantity, and leave the remainder in the active portfolio for subsequent cycle retry.
 * **Exact Statutory Fee & DP Modeling**: Delivery trades incorporate ₹0 Zerodha brokerage, 0.1% STT buy + sell, 0.00297% NSE exchange turnover fee, SEBI turnover fees ₹10/crore, GST 18% on (Exchange + SEBI charges), 0.015% stamp duty, and ₹13.50 + 18% GST (₹15.93) DP charges debited on sell.
 * **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
 * **Dynamic Multi-Tier Exits & Durable GTT Protection**:

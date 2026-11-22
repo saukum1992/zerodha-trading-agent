@@ -329,7 +329,7 @@
 
                     subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
                         RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
-                        PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC')"]
+                        PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC', Record Real Fill Price/Qty & Paper Slippage)"]
                         PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
                         PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]

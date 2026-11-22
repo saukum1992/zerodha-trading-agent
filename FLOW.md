@@ -279,8 +279,8 @@ flowchart TD
         PreTradeGate -->|No| BlockPTV["🚫 BLOCK: Sector / RMS Veto"]
         PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
-        ExecMode -->|PAPER| SimCNC["Record to data/swing_portfolio_paper.json (Simulated GTT)"]
-        ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET'"]
+        ExecMode -->|PAPER| SimCNC["Simulate Fill with Tick-Snapped Slippage (BUY up) & Simulated GTT"]
+        ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET' (Record Real Fill Price & Qty)"]
         LiveCNC --> GTTStop["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
         BudgetCheck -->|No| SkipCap["Skip: Swing Capital Exhausted"]
     end

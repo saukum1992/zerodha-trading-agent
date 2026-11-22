@@ -251,6 +251,7 @@ class SwingPortfolioManager:
             else total_quantity
         )
         remaining_qty = total_quantity - close_qty
+        closed_invested = round(entry_price * close_qty, 2)
 
         if remaining_qty > 0:
             pos["quantity"] = remaining_qty
@@ -275,7 +276,7 @@ class SwingPortfolioManager:
             buy_price=entry_price, sell_price=exit_price, quantity=quantity
         )
         net_pnl = round(gross_pnl - charges_info["total_charges"], 2)
-        roi_pct = round((net_pnl / pos["invested_capital"]) * 100.0, 2)
+        roi_pct = round((net_pnl / closed_invested) * 100.0, 2) if closed_invested > 0 else 0.0
 
         trade_record = {
             "symbol": clean_sym,
@@ -284,7 +285,7 @@ class SwingPortfolioManager:
             "entry_price": entry_price,
             "exit_price": round(exit_price, 2),
             "quantity": quantity,
-            "invested_capital": pos["invested_capital"],
+            "invested_capital": closed_invested,
             "holding_days": holding_days,
             "gross_pnl": round(gross_pnl, 2),
             "charges": charges_info,

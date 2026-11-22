@@ -50,16 +50,27 @@ class MockSwingKite:
     def orders(self):
         return list(self.orders_list)
 
-    def order_history(self, order_id):
-        return [{"status": "COMPLETE", "filled_quantity": 10, "average_price": 1000.0}]
-
     def place_order(self, **kwargs):
         self.placed_calls.append(kwargs)
         order_id = f"KITE_SWING_{len(self.placed_calls)}"
         self.orders_list.append(
-            {"order_id": order_id, "tag": kwargs.get("tag"), "status": "COMPLETE"}
+            {
+                "order_id": order_id,
+                "tag": kwargs.get("tag"),
+                "status": "COMPLETE",
+                "quantity": kwargs.get("quantity") or 10,
+                "price": kwargs.get("price") or 2500.0,
+            }
         )
         return order_id
+
+    def order_history(self, order_id):
+        matching = [o for o in self.orders_list if o.get("order_id") == order_id]
+        if matching:
+            qty = matching[-1].get("quantity", 10)
+            p = matching[-1].get("price", 1000.0)
+            return [{"status": "COMPLETE", "filled_quantity": qty, "average_price": p}]
+        return [{"status": "COMPLETE", "filled_quantity": 10, "average_price": 1000.0}]
 
     def place_gtt(self, trigger_type, tradingsymbol, exchange, trigger_values, last_price, orders):
         gtt_id = len(self.gtts_list) + 1

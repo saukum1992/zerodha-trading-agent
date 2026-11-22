@@ -6,8 +6,9 @@ SECONDARY ENGINE: Intraday Scalper (MIS | 15-Minute Timeframe | Max 1 Trade / Da
 
 Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes,
 timeout recovery, pre-trade risk controls, rate-limited order accounting, durable Kite GTT stop-loss orders
-for multi-day CNC delivery positions with automatic cycle reconciliation, data-feed failure protection
-(fails closed on entries, protects holdings against liquidation on feed error), and swing portfolio guardrails
+for multi-day CNC delivery positions with automatic cycle reconciliation, real order fill price and quantity recording,
+realistic tick-snapped paper slippage on swing entries/exits, partial fill/exit portfolio accounting, data-feed failure
+protection (fails closed on entries, protects holdings against liquidation on feed error), and swing portfolio guardrails
 with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:

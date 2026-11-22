@@ -740,22 +740,48 @@ class OrderManager:
                 )
                 if partial_qty > 0:
                     if transaction_type.upper() == "BUY":
-                        print(
-                            f"⚠️ [Partial Fill on BUY] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately..."
-                        )
-                        try:
-                            self.kite.place_order(
-                                variety=self.kite.VARIETY_REGULAR,
-                                exchange=sdk_exchange,
-                                tradingsymbol=trading_symbol,
-                                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
-                                quantity=partial_qty,
-                                product=sdk_product,
-                                order_type=self.kite.ORDER_TYPE_MARKET,
-                                validity=self.kite.VALIDITY_DAY,
+                        if product.upper() == "CNC":
+                            print(
+                                f"⚠️ [Partial Fill on CNC BUY] {partial_qty} shares filled for {trading_symbol}. Placing GTT for filled quantity..."
                             )
-                        except Exception as fe:
-                            print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
+                            gtt_id = None
+                            if stop_loss_price:
+                                try:
+                                    gtt_id = self.place_gtt_stop_loss(
+                                        symbol=trading_symbol,
+                                        quantity=partial_qty,
+                                        trigger_price=stop_loss_price,
+                                        last_price=partial_avg_price,
+                                        exchange=exchange,
+                                    )
+                                except Exception as e:
+                                    print(f"🚨 [GTT Placement Failed on partial fill]: {e}")
+                            self.trades_today_count += 1
+                            return {
+                                "status": "partial",
+                                "order_id": order_id,
+                                "gtt_id": gtt_id,
+                                "price": partial_avg_price,
+                                "quantity": partial_qty,
+                                "mode": "LIVE",
+                            }
+                        else:
+                            print(
+                                f"⚠️ [Partial Fill on BUY] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately..."
+                            )
+                            try:
+                                self.kite.place_order(
+                                    variety=self.kite.VARIETY_REGULAR,
+                                    exchange=sdk_exchange,
+                                    tradingsymbol=trading_symbol,
+                                    transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                                    quantity=partial_qty,
+                                    product=sdk_product,
+                                    order_type=self.kite.ORDER_TYPE_MARKET,
+                                    validity=self.kite.VALIDITY_DAY,
+                                )
+                            except Exception as fe:
+                                print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
                     elif transaction_type.upper() == "SELL":
                         print(
                             f"⚠️ [Partial Fill on SELL] {partial_qty} shares exited for {trading_symbol}. Not selling again to prevent shorting."
@@ -776,8 +802,8 @@ class OrderManager:
                     "mode": "LIVE",
                 }
 
-            filled_qty = int(last_order.get("filled_quantity", quantity))
-            avg_price = float(last_order.get("average_price", exec_price or price or 0.0))
+            filled_qty = int(last_order.get("filled_quantity") or quantity)
+            avg_price = float(last_order.get("average_price") or exec_price or price or 0.0)
             if filled_qty <= 0:
                 print(f"❌ [LIVE Order Zero Fills] Order {order_id} reported 0 filled quantity.")
                 return {
@@ -919,8 +945,9 @@ class OrderManager:
             if transaction_type.upper() == "BUY":
                 self.trades_today_count += 1
 
+            status_res = "partial" if filled_qty < quantity else "success"
             return {
-                "status": "success",
+                "status": status_res,
                 "order_id": order_id,
                 "sl_order_id": sl_order_id,
                 "gtt_id": gtt_id,
