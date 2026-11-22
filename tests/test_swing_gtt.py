@@ -37,7 +37,17 @@ class TestSwingGTT(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.temp_path = Path(self.temp_dir.name)
 
+        self.p_om = patch("src.common.order_manager.DATA_DIR", self.temp_path)
+        self.p_pm = patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path)
+        self.p_reg = patch("src.common.gtt_registry.DATA_DIR", self.temp_path)
+        self.p_om.start()
+        self.p_pm.start()
+        self.p_reg.start()
+
     def tearDown(self):
+        self.p_reg.stop()
+        self.p_pm.stop()
+        self.p_om.stop()
         self.temp_dir.cleanup()
 
     def test_constructor_has_no_broker_gtt_side_effects(self):
@@ -170,9 +180,20 @@ class TestSwingGTT(unittest.TestCase):
         with (
             patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
             patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
         ):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
             engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            # Register orphan GTT in agent registry for INFY
+            om.gtt_registry.add_gtt(
+                gtt_id="88812",
+                symbol="INFY",
+                quantity=5,
+                trigger_price=1400.0,
+                limit_price=1395.0,
+                status="active",
+            )
 
             # Add held position with NO active GTT
             engine.portfolio_mgr.add_position(
@@ -187,7 +208,7 @@ class TestSwingGTT(unittest.TestCase):
                 gtt_id=None,
             )
 
-            # Broker reports active GTT for INFY (not in portfolio -> orphan)
+            # Broker reports active GTT for INFY (registered orphan)
             self.mock_kite.get_gtts.return_value = [
                 {
                     "id": 88812,
@@ -200,7 +221,7 @@ class TestSwingGTT(unittest.TestCase):
 
             res = engine.reconcile_gtts()
 
-            # Verify orphan INFY GTT was cancelled
+            # Verify registered orphan INFY GTT was cancelled
             self.assertEqual(len(res["cancelled"]), 1)
             self.assertEqual(res["cancelled"][0]["id"], "88812")
             self.mock_kite.delete_gtt.assert_called_with(trigger_id=88812)
@@ -213,6 +234,110 @@ class TestSwingGTT(unittest.TestCase):
             # Check portfolio was updated with new GTT ID
             updated_port = engine.portfolio_mgr.load_portfolio()
             self.assertEqual(updated_port["RELIANCE"]["gtt_id"], "99977")
+            # Verify new GTT was added to registry
+            self.assertTrue(om.gtt_registry.is_registered("99977"))
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    def test_foreign_gtt_is_never_deleted_and_alerts(self, mock_tg):
+        """Active GTTs not created by this agent must be ignored and left untouched."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            # Foreign manual GTT for TCS on user's Kite account
+            self.mock_kite.get_gtts.return_value = [
+                {
+                    "id": 77777,
+                    "status": "active",
+                    "condition": {"tradingsymbol": "TCS", "trigger_values": [3200.0]},
+                    "orders": [{"tradingsymbol": "TCS", "quantity": 50, "price": 3190.0}],
+                }
+            ]
+
+            res = engine.reconcile_gtts()
+
+            # Foreign GTT must NOT be cancelled
+            self.assertEqual(len(res["cancelled"]), 0)
+            self.mock_kite.delete_gtt.assert_not_called()
+            # Telegram alert must be dispatched for foreign GTT
+            mock_tg.assert_called()
+            alert_text = mock_tg.call_args[0][0]
+            self.assertIn("Foreign GTT Detected", alert_text)
+            self.assertIn("77777", alert_text)
+
+    def test_gtt_registry_persistence_survives_restart(self):
+        """Registry entries written to disk survive agent restart."""
+        with patch("src.common.gtt_registry.DATA_DIR", self.temp_path):
+            from src.common.gtt_registry import GTTRegistry
+
+            reg1 = GTTRegistry(mode="LIVE")
+            reg1.add_gtt(
+                gtt_id="12345",
+                symbol="WIPRO",
+                quantity=100,
+                trigger_price=450.0,
+                limit_price=448.65,
+                status="active",
+            )
+            self.assertTrue(reg1.is_registered("12345"))
+
+            # Simulate agent restart by constructing a new GTTRegistry instance
+            reg2 = GTTRegistry(mode="LIVE")
+            self.assertTrue(reg2.is_registered("12345"))
+            entry = reg2.get_gtt("12345")
+            self.assertIsNotNone(entry)
+            assert entry is not None
+            self.assertEqual(entry["symbol"], "WIPRO")
+            self.assertEqual(entry["quantity"], 100)
+            self.assertEqual(entry["trigger_price"], 450.0)
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    def test_inactive_gtt_verifies_broker_holdings(self, mock_tg):
+        """When an agent GTT is no longer active at broker, check broker holdings before acting."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            # Holding INFY with active GTT 55555 in portfolio and registry
+            engine.portfolio_mgr.add_position(
+                symbol="INFY",
+                entry_price=1000.0,
+                quantity=10,
+                stop_loss=920.0,
+                trail_ema=950.0,
+                target_1=1150.0,
+                target_2=1250.0,
+                gtt_id="55555",
+            )
+            om.gtt_registry.add_gtt(
+                gtt_id="55555",
+                symbol="INFY",
+                quantity=10,
+                trigger_price=920.0,
+                limit_price=917.24,
+                status="active",
+            )
+
+            # Broker reports 0 active GTTs (55555 triggered or cancelled)
+            self.mock_kite.get_gtts.return_value = []
+            # Broker reports 0 CNC shares held (position was filled at SL and closed)
+            self.mock_kite.positions.return_value = {"net": []}
+            self.mock_kite.holdings.return_value = []
+
+            engine.reconcile_gtts()
+
+            # Position should be cleanly removed from swing portfolio
+            self.assertNotIn("INFY", engine.portfolio_mgr.load_portfolio())
+            # Registry should remove the triggered GTT
+            self.assertFalse(om.gtt_registry.is_registered("55555"))
 
     def test_gtt_placement_failure_auto_flattens_position(self):
         with patch("src.common.order_manager.DATA_DIR", self.temp_path):

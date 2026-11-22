@@ -333,7 +333,7 @@
                         PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
                         PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
-                        ActivePos -.->|Reconciliation| ReconcileGTT["Per-Cycle GTT Reconciliation in run_cycle (Re-arms Missing, Cancels Orphans; Init Side-Effect Free)"]
+                        ActivePos -.->|Reconciliation| ReconcileGTT["Per-Cycle GTT Reconciliation (Agent Registry Isolated, Verifies Broker Holdings, Protects Foreign GTTs; Init Side-Effect Free)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
                         DailyMonitor -->|Close < 50-day EMA (gated by trail_requires_profit_pct)| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
                         DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]

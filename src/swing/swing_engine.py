@@ -73,6 +73,7 @@ class SwingTradingEngine:
         self.kill_switch_triggered = False
         self.kill_reason = ""
         self._reg_feed_alert_timestamps: dict[str, float] = {}
+        self._foreign_gtt_alert_dates: dict[str, str] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
 
@@ -275,47 +276,147 @@ class SwingTradingEngine:
     def reconcile_gtts(self) -> dict[str, Any]:
         """
         Reconciles exchange GTT stop-loss orders with the active swing portfolio:
-          - Held position with missing or inactive GTT: re-arms GTT stop and alerts via Telegram.
-          - Active GTT with no matching held position: cancels orphan GTT and alerts via Telegram.
+          - Only manages GTTs created by this agent (tracked in data/gtt_registry_{mode}.json).
+          - Foreign GTTs (not in registry) are NEVER modified or deleted; alerts once per day.
+          - Inactive registry GTTs: checks broker holdings/positions first before re-arming.
+            If position is gone, removes portfolio record and alerts.
+            If position is still held, re-arms GTT stop and alerts.
+          - Orphan agent GTTs (in registry but no portfolio position) are cancelled.
+          - Held swing positions with missing GTTs are re-armed and registry is updated.
         """
         if self.mode != "LIVE" or not self.order_mgr.kite:
             return {"rearmed": [], "cancelled": []}
 
         portfolio = self.portfolio_mgr.load_portfolio()
         active_gtts = self.order_mgr.get_active_gtts()
+        registry = self.order_mgr.gtt_registry
 
-        gtt_by_id: dict[str, dict[str, Any]] = {}
-        gtts_by_symbol: dict[str, list[dict[str, Any]]] = {}
-
+        broker_active_by_id: dict[str, dict[str, Any]] = {}
         for g in active_gtts:
             raw_id = str(g.get("id", g.get("trigger_id", "")))
-            gtt_by_id[raw_id] = g
+            if raw_id:
+                broker_active_by_id[raw_id] = g
+
+        rearmed: list[dict[str, Any]] = []
+        cancelled: list[dict[str, Any]] = []
+        matched_gtt_ids: set[str] = set()
+        today_str = datetime.now(IST).strftime("%Y-%m-%d")
+
+        # 1. Inspect all active GTTs reported by broker
+        for raw_id, g in broker_active_by_id.items():
             sym = g.get("condition", {}).get("tradingsymbol", "")
             if not sym and g.get("orders"):
                 sym = g["orders"][0].get("tradingsymbol", "")
-            if sym:
-                gtts_by_symbol.setdefault(sym.upper().strip(), []).append(g)
 
-        rearmed = []
-        cancelled = []
-        matched_gtt_ids = set()
+            # Check if this GTT belongs to this agent
+            if not registry.is_registered(raw_id):
+                # Foreign GTT: Never modify or delete!
+                print(
+                    f"🛡️ [Foreign GTT Ignored] GTT ID {raw_id} for {sym} is not registered by this agent. Retaining untouched."
+                )
+                last_alert_date = self._foreign_gtt_alert_dates.get(raw_id)
+                if last_alert_date != today_str:
+                    self._foreign_gtt_alert_dates[raw_id] = today_str
+                    alert_msg = (
+                        f"⚠️ *[Foreign GTT Detected — {self.mode}]*\n"
+                        f"Active exchange GTT ID `{raw_id}` ({sym}) was not created by this agent.\n"
+                        f"Foreign GTT is protected and will NEVER be modified or cancelled."
+                    )
+                    send_telegram_alert(alert_msg)
+                continue
 
-        # 1. Check all held positions
+            # It is an agent-created GTT: check if it matches an active swing holding
+            matched = False
+            for p_sym, pos in portfolio.items():
+                if str(pos.get("gtt_id", "")) == raw_id:
+                    matched = True
+                    matched_gtt_ids.add(raw_id)
+                    break
+                if not pos.get("gtt_id") and p_sym.upper().strip() == sym.upper().strip():
+                    self.portfolio_mgr.update_position(p_sym, {"gtt_id": raw_id})
+                    matched = True
+                    matched_gtt_ids.add(raw_id)
+                    break
+
+            if not matched:
+                # Orphan GTT created by this agent! Cancel it.
+                print(
+                    f"🚨 [Orphan Agent GTT] Registered GTT ID {raw_id} for {sym} has no matching open swing position. Cancelling..."
+                )
+                self.order_mgr.delete_gtt_order(raw_id)
+                cancelled.append({"id": raw_id, "symbol": sym})
+                alert_msg = (
+                    f"🚨 *[ORPHAN GTT CANCELLED — {self.mode}]*\n"
+                    f"Agent GTT ID `{raw_id}` ({sym}) had no matching position in swing portfolio.\n"
+                    f"Successfully deleted orphan GTT from exchange and updated registry."
+                )
+                send_telegram_alert(alert_msg)
+
+        # 2. Check registered GTTs that are no longer active at the broker
+        reg_data = registry.load()
+        for reg_id, reg_entry in list(reg_data.items()):
+            if reg_id not in broker_active_by_id and reg_entry.get("status") == "active":
+                sym = reg_entry.get("symbol", "")
+                registry.update_gtt(reg_id, status="triggered_or_cancelled")
+                print(
+                    f"⚠️ [Inactive GTT] Registered GTT {reg_id} ({sym}) is no longer active at broker. Verifying holdings..."
+                )
+                broker_qty = self.order_mgr.get_broker_cnc_quantity(sym)
+                if broker_qty <= 0:
+                    if sym in portfolio:
+                        print(
+                            f"🛡️ [GTT Trigger Confirmed] Broker holds 0 shares of {sym}. Removing position from portfolio..."
+                        )
+                        self.portfolio_mgr.remove_position(sym)
+                        portfolio = self.portfolio_mgr.load_portfolio()
+                    registry.remove_gtt(reg_id)
+                    alert_msg = (
+                        f"🛡️ *[GTT STOP TRIGGERED — {self.mode}]*\n"
+                        f"GTT ID `{reg_id}` for `{sym}` is no longer active and broker confirms 0 shares held.\n"
+                        f"Position successfully closed and removed from portfolio state."
+                    )
+                    send_telegram_alert(alert_msg)
+                else:
+                    if sym in portfolio:
+                        pos = portfolio[sym]
+                        sl_price = float(
+                            pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0))
+                        )
+                        qty = int(pos.get("quantity", broker_qty))
+                        print(
+                            f"⚠️ [GTT Inactive But Held] {sym} ({qty} qty) still held but GTT {reg_id} is inactive. Re-arming SL @ ₹{sl_price:,.2f}..."
+                        )
+                        try:
+                            new_gtt_id = self.order_mgr.place_gtt_stop_loss(
+                                symbol=sym,
+                                quantity=qty,
+                                trigger_price=sl_price,
+                            )
+                            if new_gtt_id:
+                                self.portfolio_mgr.update_position(sym, {"gtt_id": str(new_gtt_id)})
+                                matched_gtt_ids.add(str(new_gtt_id))
+                                rearmed.append(
+                                    {
+                                        "symbol": sym,
+                                        "gtt_id": str(new_gtt_id),
+                                        "trigger_price": sl_price,
+                                    }
+                                )
+                                alert_msg = (
+                                    f"🛡️ *[GTT RE-ARMED — {self.mode}]*\n"
+                                    f"Position `{sym}` still held ({qty} qty) after GTT `{reg_id}` became inactive.\n"
+                                    f"Re-armed new GTT ID: `{new_gtt_id}` @ Trigger: ₹{sl_price:,.2f}"
+                                )
+                                send_telegram_alert(alert_msg)
+                        except Exception as ge:
+                            print(f"🚨 [GTT Re-Arming Failed] Failed to re-arm GTT for {sym}: {ge}")
+
+        # 3. Check held swing positions that have no active GTT
         for symbol, pos in portfolio.items():
-            clean_sym = symbol.upper().strip()
             pos_gtt_id = str(pos.get("gtt_id", "")) if pos.get("gtt_id") else None
-            active_gtt = gtt_by_id.get(pos_gtt_id) if pos_gtt_id else None
-
-            if not active_gtt and clean_sym in gtts_by_symbol and gtts_by_symbol[clean_sym]:
-                candidate = gtts_by_symbol[clean_sym][0]
-                cand_id = str(candidate.get("id", candidate.get("trigger_id", "")))
-                active_gtt = candidate
-                pos_gtt_id = cand_id
-                self.portfolio_mgr.update_position(symbol, {"gtt_id": cand_id})
-
-            if active_gtt and pos_gtt_id:
-                matched_gtt_ids.add(pos_gtt_id)
-            else:
+            if not pos_gtt_id or pos_gtt_id not in broker_active_by_id:
+                if pos_gtt_id in matched_gtt_ids:
+                    continue
                 sl_price = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
                 qty = int(pos.get("quantity", 0))
                 if sl_price > 0 and qty > 0:
@@ -346,25 +447,6 @@ class SwingTradingEngine:
                             send_telegram_alert(alert_msg)
                     except Exception as ge:
                         print(f"🚨 [GTT Re-Arming Failed] Failed to re-arm GTT for {symbol}: {ge}")
-
-        # 2. Check for orphan GTTs
-        for g in active_gtts:
-            raw_id = str(g.get("id", g.get("trigger_id", "")))
-            if raw_id not in matched_gtt_ids:
-                sym = g.get("condition", {}).get("tradingsymbol", "")
-                if not sym and g.get("orders"):
-                    sym = g["orders"][0].get("tradingsymbol", "")
-                print(
-                    f"🚨 [Orphan GTT] GTT ID {raw_id} for {sym} has no matching open swing position. Cancelling..."
-                )
-                self.order_mgr.delete_gtt_order(raw_id)
-                cancelled.append({"id": raw_id, "symbol": sym})
-                alert_msg = (
-                    f"🚨 *[ORPHAN GTT CANCELLED — {self.mode}]*\n"
-                    f"Active exchange GTT ID `{raw_id}` ({sym}) had no matching position in swing portfolio.\n"
-                    f"Successfully deleted orphan GTT from exchange."
-                )
-                send_telegram_alert(alert_msg)
 
         return {"rearmed": rearmed, "cancelled": cancelled}
 

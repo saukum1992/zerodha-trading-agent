@@ -287,7 +287,7 @@ flowchart TD
 
     subgraph SwingLifecycle ["4. Active Position Monitoring & Exits"]
         SimCNC & GTTStop --> ActiveHolding["Active Swing Holding (CNC Delivery with GTT Protection)"]
-        ActiveHolding -.->|Reconcile| ReconcileGTT["Per-Cycle GTT Reconciliation in run_cycle (Re-arms Missing, Deletes Orphans; Engine Init Side-Effect Free)"]
+        ActiveHolding -.->|Reconcile| ReconcileGTT["Per-Cycle GTT Reconciliation (Manages Registered GTTs, Verifies Broker Holdings, Protects Foreign GTTs; Init Side-Effect Free)"]
         ActiveHolding -.->|Daily Check| Exits{"Exit Evaluation"}
         Exits -->|Daily Close < 50-day EMA (gated by trail_requires_profit_pct)| ExitTrail["Dynamic 50-EMA Breakdown -> SELL CNC"]
         Exits -->|Price <= Entry - 8%| ExitSL["Initial Hard Stop-Loss (-8%) -> SELL CNC"]

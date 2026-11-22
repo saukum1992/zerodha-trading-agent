@@ -224,6 +224,16 @@ class SwingPortfolioManager:
         self.save_portfolio(portfolio)
         return True
 
+    def remove_position(self, symbol: str) -> bool:
+        """Removes an active swing position directly from the portfolio."""
+        clean_sym = symbol.upper().strip()
+        portfolio = self.load_portfolio()
+        if clean_sym in portfolio:
+            del portfolio[clean_sym]
+            self.save_portfolio(portfolio)
+            return True
+        return False
+
     def close_position(
         self,
         symbol: str,

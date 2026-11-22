@@ -90,6 +90,9 @@ class OrderManager:
                 self.risk_manager = None
         self.orders_log_file = DATA_DIR / f"orders_{self.mode.lower()}.json"
         self.positions_log_file = DATA_DIR / f"active_positions_{self.mode.lower()}.json"
+        from src.common.gtt_registry import GTTRegistry
+
+        self.gtt_registry = GTTRegistry(mode=self.mode)
         self._load_orders()
 
         # Operational Execution Guardrails
@@ -1066,6 +1069,14 @@ class OrderManager:
                 )
                 raw_id = res.get("trigger_id", res) if isinstance(res, dict) else res
                 gtt_id = str(raw_id)
+                self.gtt_registry.add_gtt(
+                    gtt_id=gtt_id,
+                    symbol=trading_symbol,
+                    quantity=quantity,
+                    trigger_price=trig,
+                    limit_price=limit_p,
+                    status="active",
+                )
                 print(
                     f"🛡️ [Exchange GTT Registered] GTT ID: {gtt_id} for {quantity}x {trading_symbol} @ Trigger: ₹{trig:,.2f}, Limit: ₹{limit_p:,.2f}"
                 )
@@ -1075,6 +1086,16 @@ class OrderManager:
                 raise
         elif self.mode in ("PAPER", "TEST"):
             sim_id = f"GTT_SIM_{int(time.time() * 1000)}"
+            trig = snap_to_tick(trigger_price)
+            limit_p = snap_to_tick(trig * 0.997)
+            self.gtt_registry.add_gtt(
+                gtt_id=sim_id,
+                symbol=symbol,
+                quantity=quantity,
+                trigger_price=trig,
+                limit_price=limit_p,
+                status="active",
+            )
             return sim_id
         return None
 
@@ -1128,6 +1149,12 @@ class OrderManager:
                     last_price=lp,
                     orders=orders,
                 )
+                self.gtt_registry.update_gtt(
+                    gtt_id=str(gtt_id),
+                    trigger_price=trig,
+                    limit_price=limit_p,
+                    quantity=quantity,
+                )
                 print(
                     f"🛡️ [Exchange GTT Modified] GTT {gtt_id} for {trading_symbol} updated: Trigger ₹{trig:,.2f}, Limit ₹{limit_p:,.2f}"
                 )
@@ -1135,6 +1162,16 @@ class OrderManager:
             except Exception as e:
                 print(f"[Warning] Failed to modify GTT {gtt_id} for {symbol}: {e}")
                 return False
+        elif self.mode in ("PAPER", "TEST"):
+            trig = snap_to_tick(new_trigger_price)
+            limit_p = snap_to_tick(trig * 0.997)
+            self.gtt_registry.update_gtt(
+                gtt_id=str(gtt_id),
+                trigger_price=trig,
+                limit_price=limit_p,
+                quantity=quantity,
+            )
+            return True
         return True
 
     def delete_gtt_order(self, gtt_id: str) -> bool:
@@ -1148,11 +1185,15 @@ class OrderManager:
             trigger_id = int(gtt_id) if gtt_id.isdigit() else gtt_id
             try:
                 self.kite.delete_gtt(trigger_id=trigger_id)
+                self.gtt_registry.remove_gtt(str(gtt_id))
                 print(f"🛡️ [Exchange GTT Cancelled] GTT ID: {gtt_id}")
                 return True
             except Exception as e:
                 print(f"[Warning] Failed to cancel GTT {gtt_id}: {e}")
                 return False
+        elif self.mode in ("PAPER", "TEST"):
+            self.gtt_registry.remove_gtt(str(gtt_id))
+            return True
         return True
 
     def get_active_gtts(self) -> list[dict[str, Any]]:
@@ -1167,6 +1208,36 @@ class OrderManager:
                 print(f"[Warning] Failed to fetch active GTT orders: {e}")
                 return []
         return []
+
+    def get_broker_cnc_quantity(self, symbol: str) -> int:
+        """Returns net quantity of symbol held at broker across positions and holdings."""
+        if self.mode != "LIVE" or not self.kite:
+            return 0
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        clean_sym = symbol.upper().strip()
+        trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+        total_qty = 0
+        try:
+            positions = self.kite.positions().get("net", [])
+            for pos in positions:
+                p_sym = pos.get("tradingsymbol", "").upper().strip()
+                if (p_sym == clean_sym or p_sym == trading_symbol) and pos.get("product") == "CNC":
+                    total_qty += int(pos.get("quantity", 0))
+        except Exception as e:
+            print(f"[Warning] Failed to fetch broker positions for {symbol}: {e}")
+
+        try:
+            holdings = self.kite.holdings()
+            if isinstance(holdings, list):
+                for h in holdings:
+                    h_sym = h.get("tradingsymbol", "").upper().strip()
+                    if h_sym == clean_sym or h_sym == trading_symbol:
+                        total_qty += int(h.get("quantity", 0)) + int(h.get("t1_quantity", 0))
+        except Exception as e:
+            print(f"[Warning] Failed to fetch broker holdings for {symbol}: {e}")
+
+        return total_qty
 
     def place_stop_loss_order(
         self,
