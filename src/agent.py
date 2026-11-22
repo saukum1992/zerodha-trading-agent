@@ -171,6 +171,10 @@ class TradingAgent:
         # Persistent tracking of active positions opened by this agent
         self.active_positions: Dict[str, Dict[str, Any]] = self._load_active_positions()
 
+        # Broker State Reconciliation on startup (Broker is single source of truth in LIVE mode)
+        self.active_positions = self.order_manager.reconcile_with_broker(self.active_positions)
+        self._save_active_positions()
+
     def _load_active_positions(self) -> Dict[str, Any]:
         if self.positions_log_file.exists():
             try:
@@ -437,13 +441,20 @@ class TradingAgent:
                 else:
                     votes_tag = f"[{bv} Buy, {sv} Sell: HOLD]"
 
-            news_sentiment = "N/A"
+            news_sentiment = "UNKNOWN"
+            news_headline = ""
+            news_score = 0.0
             if with_news:
                 try:
                     news_data = fetch_stock_news(symbol, limit=2)
-                    news_sentiment = news_data["sentiment_summary"]["overall_label"]
+                    summary = news_data.get("sentiment_summary", {})
+                    news_sentiment = summary.get("overall_label", "UNKNOWN")
+                    news_score = float(summary.get("overall_score", 0.0))
+                    articles = news_data.get("articles", [])
+                    if articles:
+                        news_headline = articles[0].get("title", "")
                 except Exception:
-                    news_sentiment = "ERROR"
+                    news_sentiment = "UNKNOWN"
 
             buy_votes = int(signal_candle.get("buy_votes", 0)) if "buy_votes" in signal_candle else 0
             sell_votes = int(signal_candle.get("sell_votes", 0)) if "sell_votes" in signal_candle else 0
@@ -456,6 +467,8 @@ class TradingAgent:
                 "signal": latest_signal,
                 "action": action,
                 "news_sentiment": news_sentiment,
+                "news_headline": news_headline,
+                "news_score": news_score,
                 "votes_tag": votes_tag,
                 "buy_votes": buy_votes,
                 "sell_votes": sell_votes,
@@ -503,6 +516,13 @@ class TradingAgent:
                     results[sym] = res
                 except Exception as e:
                     results[sym] = {"symbol": sym, "error": str(e)}
+
+        # Data integrity check: abort cycle if too many symbols fail data retrieval
+        error_count = sum(1 for r in results.values() if "error" in r)
+        if error_count > 5:
+            print(f"\n🚨 [DATA FEED INTEGRITY HALT] {error_count} symbols failed data retrieval (Threshold: 5).")
+            print("   Aborting cycle to prevent trading on a corrupted or disrupted exchange feed.")
+            return []
 
         # Output results in original watchlist order
         for symbol in self.watchlist:
@@ -560,7 +580,7 @@ class TradingAgent:
         if buy_votes >= 3:
             score += 25.0
         elif buy_votes == 2:
-            score += 18.0
+            score += 20.0
         else:
             score += 8.0
 
@@ -597,13 +617,14 @@ class TradingAgent:
         else:
             score += 0.0
 
-        # 6. News Sentiment (10 pts max)
-        news = str(item.get("news_sentiment", "NEUTRAL")).upper()
+        # 6. News Sentiment (10 pts max) - Only verified news receives points!
+        news = str(item.get("news_sentiment", "UNKNOWN")).upper()
         if news == "BULLISH":
             score += 10.0
         elif news == "NEUTRAL":
-            score += 7.0
+            score += 5.0
         else:
+            # UNKNOWN, ERROR, BEARISH get strictly 0 points
             score += 0.0
 
         # 7. RSI Momentum Runway (5 pts max)
@@ -616,7 +637,7 @@ class TradingAgent:
             else:
                 score += 0.0
         else:
-            score += 3.0
+            score += 0.0
 
         return round(score, 1)
 
@@ -726,6 +747,8 @@ class TradingAgent:
 
                     # Update Risk Manager with net PnL for realistic kill-switch tracking
                     self.order_manager.risk_manager.record_trade_result(net_pnl)
+                    # Activate post-exit cooldown on this symbol (prevents immediate whipsaw re-entry)
+                    self.order_manager.set_cooldown(symbol)
 
                     # Calculate remaining daily budget after this position is closed
                     deployed = sum(p.get("quantity", 0) * p.get("entry_price", 0.0) for p in self.active_positions.values())
@@ -768,10 +791,19 @@ class TradingAgent:
             if symbol in self.active_positions:
                 continue
 
-            # News sentiment filter gate
-            news_sentiment = item.get("news_sentiment", "NEUTRAL")
+            # News sentiment filter gate (Logs exact headline and score behind veto)
+            news_sentiment = item.get("news_sentiment", "UNKNOWN")
             if self.use_news_filter and news_sentiment == "BEARISH":
-                print(f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED (Bearish news sentiment).")
+                headline = item.get("news_headline", "Negative market sentiment")
+                score_val = item.get("news_score", 0.0)
+                print(f"\n🚫 [NEWS FILTER VETO] Technical BUY for {symbol} BLOCKED: Bearish news (Score: {score_val:.2f} | Headline: '{headline}').")
+                continue
+
+            # Corporate Actions & Earnings Blackout Check (T-1 to T+1)
+            from src.strategy.events import is_corporate_action_blackout, get_conglomerate_group
+            is_corp_blackout, corp_reason = is_corporate_action_blackout(symbol)
+            if is_corp_blackout:
+                print(f"\n🚫 [EVENT BLACKOUT] Technical BUY for {symbol} BLOCKED: {corp_reason}.")
                 continue
 
             # Institutional VWAP Filter Gate
@@ -852,6 +884,51 @@ class TradingAgent:
             if sec_count >= self.max_sector_allocation:
                 print(f"\n🚫 [SECTOR LIMIT] Skipping #{symbol}: Sector '{sector}' already has {sec_count} active trades (Max: {self.max_sector_allocation}).")
                 continue
+
+            # Conglomerate Correlation Cluster Check (Max 1 Tata, Max 1 Reliance)
+            from src.strategy.events import get_conglomerate_group
+            group_name = get_conglomerate_group(symbol)
+            if group_name:
+                active_group_count = sum(
+                    1 for p in self.active_positions.values() 
+                    if get_conglomerate_group(p.get("symbol", "")) == group_name
+                )
+                if active_group_count >= 1:
+                    print(f"\n🚫 [GROUP CORRELATION CAP] Skipping #{symbol}: Conglomerate '{group_name}' already has an active trade (Max 1 per group).")
+                    continue
+
+            # Market Depth, Price Band & Circuit Breaker Check
+            try:
+                from src.strategy.data_loader import SYMBOL_ALIASES
+                trading_symbol = SYMBOL_ALIASES.get(symbol, symbol)
+                quote_data = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
+                q_info = quote_data.get(f"NSE:{trading_symbol}", {})
+
+                lower_circuit = float(q_info.get("lower_circuit_limit", 0.0))
+                upper_circuit = float(q_info.get("upper_circuit_limit", 0.0))
+                depth = q_info.get("depth", {})
+                buy_depth = depth.get("buy", [])
+                sell_depth = depth.get("sell", [])
+
+                # Circuit Limit Proximity Veto (Within 2% of price band limits)
+                if lower_circuit > 0 and price <= lower_circuit * 1.02:
+                    print(f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Lower Circuit ₹{lower_circuit:,.2f} (Lockup exit risk).")
+                    continue
+                if upper_circuit > 0 and price >= upper_circuit * 0.98:
+                    print(f"\n🚫 [CIRCUIT VETO] Skipping #{symbol}: Price ₹{price:,.2f} is within 2% of Upper Circuit ₹{upper_circuit:,.2f} (Overextended band risk).")
+                    continue
+
+                # Bid-Ask Spread Veto (Skip if spread > 0.15% of price)
+                if buy_depth and sell_depth:
+                    best_bid = float(buy_depth[0].get("price", 0.0))
+                    best_ask = float(sell_depth[0].get("price", 0.0))
+                    if best_bid > 0 and best_ask > 0:
+                        spread_pct = ((best_ask - best_bid) / price) * 100
+                        if spread_pct > 0.15:
+                            print(f"\n🚫 [SPREAD VETO] Skipping #{symbol}: Bid-Ask Spread {spread_pct:.2f}% > 0.15% limit (Bid: ₹{best_bid:,.2f}, Ask: ₹{best_ask:,.2f}).")
+                            continue
+            except Exception:
+                pass
 
             # Volatility Parity Stop-Loss & Target calculation
             if self.use_atr_volatility_sizing and cand.get("atr"):
@@ -1042,6 +1119,10 @@ class TradingAgent:
             print("        Operating Hours: Monday-Friday 9:15 AM to 3:30 PM IST.")
             return
 
+        # Broker State Reconciliation every cycle (Broker is source of truth in LIVE mode)
+        self.active_positions = self.order_manager.reconcile_with_broker(self.active_positions)
+        self._save_active_positions()
+
         # Blocker #1: Check intraday square-off time (3:15 PM IST cutoff)
         if not ignore_hours and self.should_square_off():
             print("[Clock] 3:15 PM reached. Squaring off all open intraday positions...")
@@ -1071,9 +1152,17 @@ class TradingAgent:
             regime = regime_info.get("regime", "NEUTRAL")
             nifty_p = regime_info.get("price", 0.0)
             nifty_chg = regime_info.get("change_pct", 0.0)
+            gap_pct = regime_info.get("gap_pct", 0.0)
             allow_longs = regime_info.get("allow_longs", True)
             reason = regime_info.get("reason", "")
             chg_sign = "+" if nifty_chg >= 0 else ""
+            gap_note = f" | Gap: {gap_pct:+.2f}%" if gap_pct != 0.0 else ""
+
+            # Event / Volatility Sizing Governor (RBI, Budget, Monthly Expiry)
+            ev_mult = regime_info.get("event_multiplier", 1.0)
+            if ev_mult < 1.0:
+                self.base_daily_budget = round(self.base_daily_budget * ev_mult, 2)
+                margin_status_desc += f" [Event Sizing: {int(ev_mult*100)}%]"
 
             # India VIX Volatility Governor:
             # If VIX > 22.0, reduce daily budget by 50% to shield capital during wild swings
@@ -1090,7 +1179,7 @@ class TradingAgent:
                 vix_note = f"Normal ({vix_str} <= {self.vix_threshold:.1f}) ➔ Full Budget (₹{self.daily_budget:,.2f})"
 
             print("\n" + "-" * 80)
-            print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%)")
+            print(f"🌐 MACRO MARKET REGIME: NIFTY 50 is {regime} (₹{nifty_p:,.2f} | {chg_sign}{nifty_chg:.2f}%{gap_note})")
             print(f"   Trend Context     : {reason}")
             print(f"   Portfolio Margin  : {margin_status_desc}")
             print(f"   India VIX Governor: {vix_note}")

@@ -71,8 +71,9 @@ trailing_trigger_pct = 0.015 # Trail activates once position reaches +1.5% profi
 max_open_positions = 3
 
 # Minimum Composite Conviction Hurdle (0 to 100):
-# Only pristine A+ setups crossing this score trigger execution, drastically lowering turnover fee drag
-min_conviction_score = 75.0
+# Calibrated to 70.0 so setups with 2/3 consensus, institutional volume, VWAP support,
+# and strong ADX can qualify even when benchmark alpha is neutral.
+min_conviction_score = 70.0
 
 # Maximum allowed concurrent positions from the same industry sector
 # Prevents overexposure to a single sector (e.g., max 2 Auto or max 2 IT stocks)
@@ -102,10 +103,10 @@ use_volume_filter = true
 volume_multiplier = 1.25
 
 # Macro Market Regime Gatekeeper:
-# Analyzes the benchmark index (^NSEI - NIFTY 50) before individual stock execution.
-# Halts new long buys if the broader index is in a sharp intraday downtrend.
+# Analyzes the benchmark index (NIFTY 50 via Zerodha Kite) before individual stock execution.
+# Halts new long buys if the broader index is in a sharp intraday downtrend or severe opening gap-down.
 use_market_regime = true
-benchmark_index = "^NSEI"
+benchmark_index = "NIFTY 50"
 
 # Volatility Parity Sizing (ATR Dynamic Risk):
 # Dynamically adjusts Stop-Loss and position size based on Average True Range (ATR).
@@ -135,10 +136,10 @@ midday_blackout_start = "11:30"
 midday_blackout_end = "13:15"
 
 # India VIX Volatility Governor:
-# Checks India VIX (^INDIAVIX). If VIX > 22.0 (high market fear / volatile whipsaws),
+# Checks India VIX (INDIA VIX via Zerodha Kite). If VIX > 22.0 (high market fear / volatile whipsaws),
 # automatically cuts daily_budget by 50% to shield capital from oversized drawdowns.
 use_vix_governor = true
-vix_symbol = "^INDIAVIX"
+vix_symbol = "INDIA VIX"
 vix_threshold = 22.0
 vix_budget_reduction_pct = 0.50
 

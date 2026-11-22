@@ -12,12 +12,12 @@ This document contains native Mermaid.js diagrams mapping the architecture, orde
 ```mermaid
 flowchart TD
     subgraph MacroRegime ["0. Macro Market Regime Gatekeeper"]
-        Nifty["NIFTY 50 (^NSEI)"] --> RegimeCalc["EMA 9 & 21 Trend Classifier"]
-        VIX["India VIX (^INDIAVIX)"] --> VIXCheck{"VIX > 22.0?"}
+        Nifty["NIFTY 50 (Zerodha Token 256265)"] --> RegimeCalc["EMA 9 & 21 Trend & Opening Gap Classifier"]
+        VIX["India VIX (Zerodha Token 264969)"] --> VIXCheck{"VIX > 22.0?"}
         VIXCheck -->|Yes| VIXCut["Cut Daily Budget by 50%"]
         VIXCheck -->|No| FullBudget["Deploy Full Budget (2X MIS)"]
         RegimeCalc --> RegimeCheck{"NIFTY 50 Regime?"}
-        RegimeCheck -->|BEARISH Downtrend| HaltLongs["🚨 HALT: Block Long Buys"]
+        RegimeCheck -->|BEARISH or Severe Gap-Down| HaltLongs["🚨 HALT: Block Long Buys"]
         RegimeCheck -->|BULLISH or NEUTRAL| AllowLongs["✅ Macro Clear: Trading Permitted"]
     end
 
@@ -61,17 +61,21 @@ flowchart TD
 
     subgraph RankingEngine ["5. Quantitative Conviction Ranking (100 Pts)"]
         Candidate --> Scorer["Score = Consensus (25) + RS Alpha (20) + VWAP (15) + ADX (15) + RVol (10) + News (10) + RSI (5)"]
-        Scorer --> Hurdle{"Conviction Score >= min_conviction_score (75)?"}
+        Scorer --> Hurdle{"Conviction Score >= min_conviction_score (70)?"}
         Hurdle -->|No| LowScore["🚫 CONVICTION GATE: Skip Setup"]
         Hurdle -->|Yes| Leaderboard["Sort Leaderboard: Descending Conviction"]
         Leaderboard --> SectorCheck{"Sector Count >= max_sector_allocation (2)?"}
         SectorCheck -->|Yes| SecBlock["🚫 SECTOR LIMIT: Skip Candidate"]
-        SectorCheck -->|No| Slicing["2X MIS Sizing (3 Slots ~ ₹51,400 each):<br/>qty = min(slot_budget // price, 600 // sl_dist)"]
+        SectorCheck -->|No| GroupCheck{"Conglomerate Group (Tata/Reliance) >= 1?"}
+        GroupCheck -->|Yes| GroupBlock["🚫 GROUP CLUSTER CAP: Skip Candidate"]
+        GroupCheck -->|No| CircuitCheck{"Within 2% of Circuit Limit or Spread > 0.15%?"}
+        CircuitCheck -->|Yes| CircuitBlock["🚫 MECHANICS VETO: Skip Candidate"]
+        CircuitCheck -->|No| Slicing["2X MIS Sizing (3 Slots ~ ₹51,400 each):<br/>qty = min(slot_budget // price, 600 // sl_dist)"]
     end
 
     subgraph RMS ["6. Risk Management System"]
         Slicing --> R1{"Daily Net Loss >= MAX_DAILY_LOSS (₹2,000)?"}
-        R1 -->|Yes| KillSwitch["🚨 KILL-SWITCH: Block Orders"]
+        R1 -->|Yes| KillSwitch["🚨 KILL-SWITCH: Flatten All MIS & Halt"]
         R1 -->|No| R2{"Active Slots >= max_open_positions (3)?"}
         R2 -->|Yes| SlotsFull["💼 Portfolio Full: 3 Active Positions"]
         R2 -->|No| Approved["✅ APPROVED FOR ROUTING"]
@@ -81,14 +85,15 @@ flowchart TD
         Approved --> Mode{"Mode: PAPER or LIVE?"}
         Mode -->|PAPER| Sim["Simulate Fill with Exact NSE Taxes (paper_trades.json)"]
         Mode -->|LIVE| Kite["kite.place_order (NSE Regular MIS)"]
-        Kite --> SL["Register Exchange SL-M Order"]
+        Kite --> SL["Register Exchange Stop-Loss Limit (ORDER_TYPE_SL)"]
     end
 
     subgraph PostTrade ["8. Active Position Management"]
         Sim & SL --> Monitor["Track Peak Price & Trailing SL"]
         Monitor -->|Profit >= 1.5%| Trail["Move SL Upward Behind Peak (+1.5%)"]
         Monitor -->|Score >= 80| Runner["Expand Target to 2.6x ATR (~4.0% - 4.5%)"]
-        Monitor -->|Target or SL Hit| Exit["Execute Sell Exit Order"]
+        Monitor -->|Target or SL Hit| CancelSL["Cancel Open Exchange SL Order"]
+        CancelSL --> Exit["Execute Market Exit Order (SELL)"]
         Exit --> DeductFriction["Deduct Zerodha Brokerage, STT, GST, Stamp Duty"]
         DeductFriction --> Telegram["📲 Telegram Alert with Net PnL"]
     end
@@ -120,24 +125,26 @@ sequenceDiagram
     Agent->>RMS: Verify Capital (₹51.4k Slot, Max Risk ₹600, Kill-Switch ₹2,000)
     RMS-->>Agent: RMS Checks PASSED
     alt LIVE Mode
-        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty)
+        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGYXXXXX")
         Kite-->>Agent: Entry Order ID = 10001
-        Agent->>Kite: place_order(SELL, SL-M, Trigger = SL)
-        Kite-->>Agent: Exchange SL-M Order ID = 10002
+        Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
+        Kite-->>Agent: Exchange SL-Limit Order ID = 10002
     else PAPER Mode
-        Agent->>Agent: Record in data/active_positions.json
+        Agent->>Agent: Record in data/active_positions_paper.json
     end
     Agent->>Telegram: 🔔 Send "BUY Order Placed" Alert
-    loop Every 60s
+    loop Every 60s (With Broker Reconciliation)
+        Agent->>Kite: reconcile_with_broker() (Broker state wins!)
         Agent->>Agent: Update Peak Price & Trailing SL (+1.5% Trigger)
         alt Trailing SL Moves Up
-            Agent->>Kite: modify_order(10002, New Trigger)
+            Agent->>Kite: modify_order(10002, New Trigger & Snapped Limit)
             Agent->>Telegram: 📈 Send "Trailing SL Updated" Alert
         end
-        alt Target (2.0x ATR or 2.6x ATR) or SL Hit
-            Agent->>Kite: place_order(SELL, MARKET)
-            Agent->>Kite: cancel_order(10002)
+        alt Target (2.0x ATR or 2.6x ATR) or SL Hit / Watchdog Triggered
+            Agent->>Kite: cancel_order(10002) (Cancel open SL order FIRST)
+            Agent->>Kite: place_order(SELL, MARKET, MIS)
             Agent->>Agent: Deduct Brokerage, STT, GST, Stamp Duty, SEBI Fees
+            Agent->>Agent: set_cooldown(symbol, 30 mins)
             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
         end
     end

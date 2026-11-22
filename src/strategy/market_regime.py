@@ -1,28 +1,49 @@
 import pandas as pd
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from datetime import date
 from src.strategy.data_loader import get_historical_candles
+from src.strategy.events import check_macro_event_regime
+from src.auth import get_kite_client
 from src import config
 
 class MarketRegimeDetector:
     """
     Macro Market Regime Detector & Volatility Governor.
-    Analyzes:
-      1. Benchmark index (^NSEI - NIFTY 50) on 15m candles to classify trend regime:
-         - BULLISH: Nifty above EMA 9 & EMA 21 (Full risk allowed, long trades active)
-         - NEUTRAL / SIDEWAYS: Nifty consolidating (Selective stock picking allowed)
-         - BEARISH: Nifty trending down below EMA 9 & EMA 21 (Blocks long buying to prevent drawdown)
-      2. India VIX (^INDIAVIX):
-         - If VIX > VIX_THRESHOLD (e.g. 22.0), signals high market fear/volatility
-           which prompts the agent to reduce daily budget by 50%.
+    Sourced directly from Zerodha Kite Connect:
+      1. NIFTY 50 (Token: 256265) on 15m candles:
+         - EMA 9 & EMA 21 Trend alignment
+         - Opening Gap-% analysis (vetoes aggressive longs on severe gap-down days)
+         - Macro events blackout / scaling (RBI MPC, Budget, Monthly Expiry)
+      2. India VIX (Token: 264969):
+         - Volatility governor scaling budget when VIX > 22.0
     """
-    def __init__(self, benchmark_symbol: str = "^NSEI", vix_symbol: str = config.VIX_SYMBOL):
+    def __init__(self, benchmark_symbol: str = "NIFTY 50", vix_symbol: str = "INDIA VIX"):
         self.benchmark_symbol = benchmark_symbol
         self.vix_symbol = vix_symbol
+        self._kite = None
+
+    def _get_kite(self):
+        if self._kite is None:
+            try:
+                self._kite = get_kite_client()
+            except Exception:
+                pass
+        return self._kite
 
     def get_vix(self) -> float:
         """
-        Fetches latest India VIX (^INDIAVIX) value.
+        Fetches latest India VIX value directly from Zerodha Kite quote or candles.
         """
+        kite = self._get_kite()
+        if kite:
+            try:
+                q = kite.quote(["NSE:INDIA VIX"])
+                vix_quote = q.get("NSE:INDIA VIX", {}).get("last_price", 0.0)
+                if vix_quote > 0:
+                    return round(float(vix_quote), 2)
+            except Exception:
+                pass
+
         try:
             vix_df = get_historical_candles(self.vix_symbol, period="5d", interval="15m")
             if not vix_df.empty:
@@ -33,10 +54,25 @@ class MarketRegimeDetector:
 
     def detect_regime(self) -> Dict[str, Any]:
         """
-        Evaluates the current macro trend of Nifty 50 and India VIX.
+        Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
         """
         vix_val = self.get_vix() if config.USE_VIX_GOVERNOR else 0.0
         vix_high = bool(vix_val > config.VIX_THRESHOLD) if vix_val > 0 else False
+
+        # Macro event check (RBI MPC, Union Budget, Monthly F&O Expiry)
+        event_info = check_macro_event_regime()
+        if event_info["is_blackout"]:
+            return {
+                "regime": "BLACKOUT",
+                "price": 0.0,
+                "change_pct": 0.0,
+                "gap_pct": 0.0,
+                "allow_longs": False,
+                "vix": vix_val,
+                "vix_high": vix_high,
+                "event_multiplier": 0.0,
+                "reason": f"🛑 {event_info['reason']}"
+            }
 
         try:
             df = get_historical_candles(self.benchmark_symbol, period="5d", interval="15m")
@@ -45,31 +81,51 @@ class MarketRegimeDetector:
                     "regime": "NEUTRAL",
                     "price": 0.0,
                     "change_pct": 0.0,
-                    "allow_longs": True,
+                    "gap_pct": 0.0,
+                    "allow_longs": not event_info["is_blackout"],
                     "vix": vix_val,
                     "vix_high": vix_high,
+                    "event_multiplier": event_info["event_multiplier"],
                     "reason": "Insufficient index data for regime calculation"
                 }
 
             latest_close = float(df["Close"].iloc[-1])
             prev_close = float(df["Close"].iloc[-2])
-            day_open = float(df["Open"].iloc[-1])
 
-            # Calculate fast (9) and slow (21) EMAs on Nifty
+            # Calculate fast (9) and slow (21) EMAs on NIFTY
             ema9 = df["Close"].ewm(span=9, adjust=False).mean().iloc[-1]
             ema21 = df["Close"].ewm(span=21, adjust=False).mean().iloc[-1]
 
             # 1-day change %
             change_pct = round(((latest_close - prev_close) / prev_close) * 100, 2)
 
+            # Opening Gap Calculation: Compare today's open vs yesterday's last bar close
+            gap_pct = 0.0
+            dates = df.index.date
+            today = date.today()
+            today_bars = df[dates == today] if today in dates else pd.DataFrame()
+            if not today_bars.empty:
+                today_open = float(today_bars["Open"].iloc[0])
+                prev_bars = df[dates < today]
+                if not prev_bars.empty:
+                    prev_day_close = float(prev_bars["Close"].iloc[-1])
+                    gap_pct = round(((today_open - prev_day_close) / prev_day_close) * 100, 2)
+
             # Determine regime
-            if latest_close >= ema9 and ema9 >= ema21:
+            allow_longs = True
+            reason = ""
+
+            # Check Severe Gap-Down Breakout Risk
+            if gap_pct <= -0.8 and latest_close < ema9:
+                regime = "BEARISH (Gap Down)"
+                allow_longs = False
+                reason = f"Severe NIFTY opening gap-down ({gap_pct:+.2f}%) below EMA 9. Long entries vetoed."
+            elif latest_close >= ema9 and ema9 >= ema21:
                 regime = "BULLISH"
                 allow_longs = True
                 reason = "NIFTY 50 in sustained uptrend (Close > EMA 9 > EMA 21)"
             elif latest_close <= ema9 and ema9 <= ema21:
                 regime = "BEARISH"
-                # If market is down more than -0.5% and below both EMAs, halt long buys
                 allow_longs = False
                 reason = "NIFTY 50 in intraday downtrend (Close < EMA 9 < EMA 21)"
             else:
@@ -77,15 +133,20 @@ class MarketRegimeDetector:
                 allow_longs = True
                 reason = "NIFTY 50 in sideways consolidation / range"
 
+            if event_info["is_elevated_vol"]:
+                reason += f" | ⚡ {event_info['reason']}"
+
             return {
                 "regime": regime,
                 "price": round(latest_close, 2),
                 "change_pct": change_pct,
+                "gap_pct": gap_pct,
                 "ema9": round(ema9, 2),
                 "ema21": round(ema21, 2),
                 "allow_longs": allow_longs,
                 "vix": vix_val,
                 "vix_high": vix_high,
+                "event_multiplier": event_info["event_multiplier"],
                 "reason": reason
             }
         except Exception as e:
@@ -93,8 +154,10 @@ class MarketRegimeDetector:
                 "regime": "NEUTRAL",
                 "price": 0.0,
                 "change_pct": 0.0,
+                "gap_pct": 0.0,
                 "allow_longs": True,
                 "vix": vix_val,
                 "vix_high": vix_high,
+                "event_multiplier": event_info["event_multiplier"],
                 "reason": f"Regime detection fallback: {e}"
             }

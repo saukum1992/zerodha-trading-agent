@@ -185,6 +185,19 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     df.dropna(inplace=True)
 
+    if df.empty or len(df) < 5:
+        raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
+
+    # Data Integrity Checks:
+    # 1. Zero-volume check on latest completed bar (Equities only; indices like NIFTY 50 and INDIA VIX report 0 volume by definition)
+    is_index = any(idx_name in clean_sym for idx_name in ("NIFTY", "VIX", "SENSEX", "BANKNIFTY", "^"))
+    if not is_index and df["Volume"].iloc[-1] <= 0 and df["Volume"].iloc[-2] <= 0:
+        raise ValueError(f"Zero traded volume detected across recent candles for equity {symbol} (Illiquid feed)")
+
+    # 2. Check for NaN or inf values in OHLC
+    if df[["Open", "High", "Low", "Close"]].isna().any().any():
+        raise ValueError(f"Corrupt candle data containing NaN values detected for {symbol}")
+
     # Persist historical candles to CSV cache for offline inspection and backtesting
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"

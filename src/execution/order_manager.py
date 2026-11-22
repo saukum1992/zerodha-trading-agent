@@ -4,7 +4,7 @@ import uuid
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
 from src.auth import get_kite_client
 from src import config
@@ -22,7 +22,8 @@ def snap_to_tick(price: float, tick_size: float = 0.05) -> float:
 class OrderManager:
     """
     Unified Order Management System supporting both PAPER and LIVE execution.
-    Complies with NSE Cash Equity regulations (SL-Limit, ₹0.05 tick snapping, order polling).
+    Complies with NSE Cash Equity regulations (SL-Limit, ₹0.05 tick snapping, order polling,
+    broker state reconciliation, idempotent client order tags, and post-exit cooldowns).
     """
     def __init__(self, mode: str = config.TRADING_MODE):
         self.mode = mode.upper()
@@ -31,6 +32,78 @@ class OrderManager:
         self.orders_log_file = DATA_DIR / f"orders_{self.mode.lower()}.json"
         self.positions_log_file = DATA_DIR / f"active_positions_{self.mode.lower()}.json"
         self._load_orders()
+
+        # Operational Execution Guardrails
+        self.max_daily_orders = 30
+        self.orders_today_count = 0
+        self.cooldown_tracker: Dict[str, datetime] = {}
+        self.cooldown_duration_minutes = 30
+
+    def is_in_cooldown(self, symbol: str) -> Tuple[bool, str]:
+        """Checks if a symbol is in post-exit cooldown to prevent immediate re-entry whipsaws."""
+        clean_sym = symbol.upper().strip()
+        last_exit = self.cooldown_tracker.get(clean_sym)
+        if last_exit:
+            elapsed = (datetime.now() - last_exit).total_seconds() / 60.0
+            if elapsed < self.cooldown_duration_minutes:
+                remaining = int(self.cooldown_duration_minutes - elapsed)
+                return True, f"In post-exit cooldown ({remaining}m remaining)"
+        return False, "Not in cooldown"
+
+    def set_cooldown(self, symbol: str):
+        """Sets post-exit cooldown timestamp."""
+        self.cooldown_tracker[symbol.upper().strip()] = datetime.now()
+
+    def reconcile_with_broker(self, active_positions: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Reconciles local active_positions dictionary against Zerodha Kite's live net positions.
+        The broker's order/position state is the ground truth (broker wins!).
+        """
+        if self.mode != "LIVE" or not self.kite:
+            return active_positions
+
+        try:
+            broker_positions = self.kite.positions().get("net", [])
+            live_net_map = {
+                pos["tradingsymbol"]: pos 
+                for pos in broker_positions 
+                if pos.get("product") == "MIS" and pos.get("quantity", 0) != 0
+            }
+
+            reconciled = dict(active_positions)
+            from src.strategy.data_loader import SYMBOL_ALIASES
+
+            # 1. If local state tracks a position that Zerodha shows closed (qty == 0), purge it
+            for symbol in list(reconciled.keys()):
+                tsym = SYMBOL_ALIASES.get(symbol, symbol)
+                if tsym not in live_net_map and symbol not in live_net_map:
+                    print(f"⚠️ [Broker Reconciliation] Local position {symbol} is closed on Zerodha. Syncing state.")
+                    del reconciled[symbol]
+
+            # 2. If Zerodha has an open MIS position that local state missed (manual trade or crash recovery):
+            for tsym, b_pos in live_net_map.items():
+                qty = b_pos.get("quantity", 0)
+                buy_price = float(b_pos.get("average_price", 0.0))
+                clean_sym = tsym.replace("-BE", "").replace("-BZ", "")
+                if clean_sym not in reconciled and tsym not in reconciled:
+                    print(f"⚠️ [Broker Reconciliation] Detected unmanaged open position on Zerodha: {tsym} ({qty} shares @ ₹{buy_price:,.2f}). Importing to active positions.")
+                    reconciled[clean_sym] = {
+                        "symbol": clean_sym,
+                        "entry_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "entry_price": buy_price,
+                        "quantity": qty,
+                        "stop_loss": round(buy_price * 0.985, 2),
+                        "target": round(buy_price * 1.03, 2),
+                        "peak_price": buy_price,
+                        "sector": "General",
+                        "order_id": None,
+                        "sl_order_id": None
+                    }
+
+            return reconciled
+        except Exception as e:
+            print(f"[Warning] Broker reconciliation failed: {e}")
+            return active_positions
 
     def _load_orders(self):
         if self.orders_log_file.exists():
@@ -112,6 +185,19 @@ class OrderManager:
         except Exception:
             deployed_capital = 0.0
 
+        # Daily Order Count Guardrail
+        if self.orders_today_count >= self.max_daily_orders:
+            msg = f"Order rejected: Daily order limit reached ({self.orders_today_count}/{self.max_daily_orders})."
+            print(f"[RMS BLOCKED] {msg}")
+            return {"status": "rejected", "reason": msg}
+
+        # Symbol Cooldown Guardrail
+        if transaction_type.upper() == "BUY":
+            in_cooldown, cd_msg = self.is_in_cooldown(symbol)
+            if in_cooldown:
+                print(f"[RMS BLOCKED] Order rejected for {symbol}: {cd_msg}")
+                return {"status": "rejected", "reason": cd_msg}
+
         # 1. Run RMS checks
         allowed, msg = self.risk_manager.validate_new_order(
             symbol=symbol,
@@ -146,6 +232,7 @@ class OrderManager:
             }
             self.orders.append(simulated_order)
             self._save_orders()
+            self.orders_today_count += 1
 
             print("\n" + "=" * 55)
             print(f"📝 [PAPER TRADE EXECUTED] Order ID: {order_id}")
@@ -163,6 +250,7 @@ class OrderManager:
             sdk_order_type = getattr(self.kite, f"ORDER_TYPE_{order_type.upper()}")
 
             limit_price = snap_to_tick(price) if (order_type.upper() == "LIMIT" and price) else None
+            client_tag = f"AGY{uuid.uuid4().hex[:5].upper()}"
 
             order_id = self.kite.place_order(
                 variety=sdk_variety,
@@ -173,9 +261,11 @@ class OrderManager:
                 product=sdk_product,
                 order_type=sdk_order_type,
                 price=limit_price,
-                validity=self.kite.VALIDITY_DAY
+                validity=self.kite.VALIDITY_DAY,
+                tag=client_tag
             )
-            print(f"✅ Real order placed! Zerodha Order ID: {order_id}")
+            self.orders_today_count += 1
+            print(f"✅ Real order placed! Zerodha Order ID: {order_id} (Tag: {client_tag})")
 
             # Verify order status via polling
             time.sleep(0.5)
