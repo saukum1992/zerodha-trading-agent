@@ -147,13 +147,23 @@ class MarketRegimeDetector:
          - Volatility governor scaling budget when VIX > 22.0
     """
 
-    def __init__(self, benchmark_symbol: str = "NIFTY 50", vix_symbol: str = "INDIA VIX"):
+    def __init__(
+        self,
+        benchmark_symbol: str = "NIFTY 50",
+        vix_symbol: str = "INDIA VIX",
+        mode: str | None = None,
+    ):
         self.benchmark_symbol = benchmark_symbol
         self.vix_symbol = vix_symbol
+        self.mode = (
+            str(mode).upper()
+            if mode is not None
+            else getattr(config, "TRADING_MODE", "PAPER").upper()
+        )
         self._kite = None
 
     def _get_kite(self):
-        if self._kite is None and getattr(config, "TRADING_MODE", "PAPER").upper() == "LIVE":
+        if self._kite is None and self.mode == "LIVE":
             try:
                 self._kite = get_kite_client()
             except Exception:
@@ -187,17 +197,18 @@ class MarketRegimeDetector:
             pass
         return 0.0
 
-    def detect_regime(self, mode: str = "LIVE") -> dict[str, Any]:
+    def detect_regime(self, mode: str | None = None) -> dict[str, Any]:
         """
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
         Enforces strict fail-closed policy on unknown VIX or stale index data in LIVE mode.
         """
+        target_mode = (str(mode) if mode is not None else self.mode).upper()
         vix_val = self.get_vix() if config.USE_VIX_GOVERNOR else 0.0
         vix_unknown = bool(vix_val <= 0.0 and config.USE_VIX_GOVERNOR)
         vix_high = bool(vix_val > config.VIX_THRESHOLD) if vix_val > 0 else False
 
         # Fail-closed policy for unknown VIX in LIVE mode
-        if vix_unknown and mode.upper() == "LIVE":
+        if vix_unknown and target_mode == "LIVE":
             return {
                 "regime": "UNKNOWN VIX (FAIL-CLOSED)",
                 "price": 0.0,
@@ -229,7 +240,7 @@ class MarketRegimeDetector:
 
         # Authoritative FII/DII Institutional Flow Gatekeeper
         flows = get_fii_dii_flows()
-        if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and mode.upper() == "LIVE":
+        if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and target_mode == "LIVE":
             return {
                 "regime": "FAILED FLOW REGIME (FAIL-CLOSED)",
                 "price": 0.0,

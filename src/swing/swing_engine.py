@@ -416,7 +416,9 @@ class SwingTradingEngine:
 
         # 3. Market Regime Gate (Longs must be permitted; fails closed on error)
         try:
-            regime_detector = MarketRegimeDetector(mode=self.mode)
+            regime_detector = MarketRegimeDetector(
+                benchmark_symbol=config.BENCHMARK_INDEX, mode=self.mode
+            )
             regime = regime_detector.detect_regime()
             if not regime.get("allow_longs", False):
                 print(
