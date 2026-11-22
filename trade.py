@@ -67,12 +67,12 @@ def cmd_live():
     agent.run_continuous_loop(poll_interval_seconds=config.POLL_INTERVAL_SEC, ignore_hours=False)
 
 def cmd_test():
-    print(f"\n[Config] Running instant evaluation cycle in {config.TRADING_MODE} mode (bypasses market hours)...")
+    print(f"\n[Config] Running instant evaluation cycle in TEST mode (bypasses market hours, writes to isolated test ledger)...")
     stocks = config.load_watchlist_from_file()
     agent = TradingAgent(
         strategy_name=config.STRATEGY,
         watchlist=stocks,
-        mode=config.TRADING_MODE,
+        mode="TEST",
         interval=config.CANDLE_INTERVAL,
         period=config.LOOKBACK_PERIOD,
         use_news_filter=config.USE_NEWS_FILTER

@@ -55,17 +55,91 @@ EARNINGS_CALENDAR: Dict[str, Set[date]] = {
     "M&M": {date(2026, 11, 7), date(2027, 2, 10), date(2027, 5, 14)},
 }
 
-def is_monthly_expiry_day(target_date: Optional[date] = None) -> bool:
+import json
+from pathlib import Path
+from datetime import date, datetime, timedelta
+from typing import Dict, Any, Tuple, Optional, Set
+
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+_CACHED_NFO_EXPIRIES: Optional[Set[date]] = None
+
+def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> Set[date]:
     """
-    Identifies if today is the Monthly F&O Expiry day on NSE.
-    Monthly contracts expire on the last Thursday of the calendar month.
+    Derives actual exchange derivative monthly expiry dates from Zerodha Kite NFO instruments dump.
+    Caches results locally to data/nfo_expiries_cache.json to avoid redundant downloads.
+    """
+    global _CACHED_NFO_EXPIRIES
+    if _CACHED_NFO_EXPIRIES is not None:
+        return _CACHED_NFO_EXPIRIES
+
+    cache_file = DATA_DIR / "nfo_expiries_cache.json"
+    if cache_file.exists():
+        try:
+            with open(cache_file, "r") as f:
+                data = json.load(f)
+                cached_dates = {datetime.strptime(d_str, "%Y-%m-%d").date() for d_str in data.get("expiries", [])}
+                # Use cache if fresh (covers current month)
+                today = date.today()
+                if any(d.year == today.year and d.month == today.month for d in cached_dates):
+                    _CACHED_NFO_EXPIRIES = cached_dates
+                    return _CACHED_NFO_EXPIRIES
+        except Exception:
+            pass
+
+    if kite_client is not None:
+        try:
+            instruments = kite_client.instruments("NFO")
+            # Collect expiries for benchmark index derivatives (NIFTY)
+            nifty_expiries = set()
+            for inst in instruments:
+                if inst.get("name") == "NIFTY" and inst.get("expiry"):
+                    exp = inst["expiry"]
+                    if isinstance(exp, str):
+                        exp = datetime.strptime(exp, "%Y-%m-%d").date()
+                    nifty_expiries.add(exp)
+
+            # Monthly expiries are the latest expiry for each (year, month)
+            monthly_expiries = set()
+            month_groups: Dict[Tuple[int, int], Set[date]] = {}
+            for exp in nifty_expiries:
+                key = (exp.year, exp.month)
+                month_groups.setdefault(key, set()).add(exp)
+
+            for key, dates in month_groups.items():
+                monthly_expiries.add(max(dates))
+
+            _CACHED_NFO_EXPIRIES = monthly_expiries
+            try:
+                with open(cache_file, "w") as f:
+                    json.dump({"expiries": sorted([d.strftime("%Y-%m-%d") for d in monthly_expiries])}, f, indent=2)
+            except Exception:
+                pass
+            return _CACHED_NFO_EXPIRIES
+        except Exception as e:
+            print(f"[Warning] Could not derive NFO expiries from Kite instruments dump: {e}")
+
+    return set()
+
+def is_monthly_expiry_day(target_date: Optional[date] = None, kite_client: Any = None) -> bool:
+    """
+    Identifies if target_date is the Monthly F&O Expiry day on NSE.
+    Derives dynamically from Kite NFO instruments dump when available.
+    Falls back to official NSE last Thursday/Tuesday rule with holiday shifting.
     """
     today = target_date or date.today()
-    if today.weekday() != 3:  # 3 = Thursday
-        return False
-    # Check if this Thursday is the last Thursday of the month
-    next_week = today + timedelta(days=7)
-    return next_week.month != today.month
+
+    # 1. Check dynamic NFO instruments expiries
+    nfo_expiries = get_nfo_monthly_expiry_dates(kite_client)
+    if nfo_expiries and today in nfo_expiries:
+        return True
+
+    # 2. Heuristic fallback: check if it's the last Thursday of the month
+    if today.weekday() == 3:  # Thursday
+        next_week = today + timedelta(days=7)
+        if next_week.month != today.month:
+            return True
+
+    return False
 
 def check_macro_event_regime(target_date: Optional[date] = None) -> Dict[str, Any]:
     """

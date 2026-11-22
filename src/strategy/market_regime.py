@@ -57,6 +57,7 @@ class MarketRegimeDetector:
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
         """
         vix_val = self.get_vix() if config.USE_VIX_GOVERNOR else 0.0
+        vix_unknown = bool(vix_val <= 0.0 and config.USE_VIX_GOVERNOR)
         vix_high = bool(vix_val > config.VIX_THRESHOLD) if vix_val > 0 else False
 
         # Macro event check (RBI MPC, Union Budget, Monthly F&O Expiry)
@@ -70,6 +71,7 @@ class MarketRegimeDetector:
                 "allow_longs": False,
                 "vix": vix_val,
                 "vix_high": vix_high,
+                "vix_unknown": vix_unknown,
                 "event_multiplier": 0.0,
                 "reason": f"🛑 {event_info['reason']}"
             }
@@ -78,15 +80,16 @@ class MarketRegimeDetector:
             df = get_historical_candles(self.benchmark_symbol, period="5d", interval="15m")
             if df.empty or len(df) < 25:
                 return {
-                    "regime": "NEUTRAL",
+                    "regime": "UNKNOWN (FAIL-CLOSED)",
                     "price": 0.0,
                     "change_pct": 0.0,
                     "gap_pct": 0.0,
-                    "allow_longs": not event_info["is_blackout"],
+                    "allow_longs": False,
                     "vix": vix_val,
                     "vix_high": vix_high,
-                    "event_multiplier": event_info["event_multiplier"],
-                    "reason": "Insufficient index data for regime calculation"
+                    "vix_unknown": vix_unknown,
+                    "event_multiplier": 0.0,
+                    "reason": "Insufficient index data for regime calculation (Failing Closed)"
                 }
 
             latest_close = float(df["Close"].iloc[-1])
@@ -146,18 +149,21 @@ class MarketRegimeDetector:
                 "allow_longs": allow_longs,
                 "vix": vix_val,
                 "vix_high": vix_high,
+                "vix_unknown": vix_unknown,
                 "event_multiplier": event_info["event_multiplier"],
                 "reason": reason
             }
         except Exception as e:
+            # Strictly FAIL CLOSED if index regime cannot be verified
             return {
-                "regime": "NEUTRAL",
+                "regime": "UNKNOWN (FAIL-CLOSED)",
                 "price": 0.0,
                 "change_pct": 0.0,
                 "gap_pct": 0.0,
-                "allow_longs": True,
+                "allow_longs": False,
                 "vix": vix_val,
                 "vix_high": vix_high,
-                "event_multiplier": event_info["event_multiplier"],
-                "reason": f"Regime detection fallback: {e}"
+                "vix_unknown": True,
+                "event_multiplier": 0.0,
+                "reason": f"Regime detection failed: {e}. Failing closed to protect capital."
             }

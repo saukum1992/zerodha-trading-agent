@@ -4,7 +4,7 @@ import threading
 import time
 from pathlib import Path
 from datetime import datetime, timedelta, date
-from typing import Optional, Dict
+from typing import Optional, Dict, Tuple, List, Any
 import pandas as pd
 import yfinance as yf
 
@@ -157,10 +157,11 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     _throttle_kite_request()
 
     kite = _get_kite()
+    # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
     raw_data = kite.historical_data(
         instrument_token=token,
         from_date=from_dt.strftime("%Y-%m-%d"),
-        to_date=to_dt.strftime("%Y-%m-%d"),
+        to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
         interval=kite_interval
     )
 
@@ -189,7 +190,7 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
         raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
 
     # Data Integrity Checks:
-    # 1. Zero-volume check on latest completed bar (Equities only; indices like NIFTY 50 and INDIA VIX report 0 volume by definition)
+    # 1. Zero-volume check on latest completed bar (Equities only; indices report 0 volume)
     is_index = any(idx_name in clean_sym for idx_name in ("NIFTY", "VIX", "SENSEX", "BANKNIFTY", "^"))
     if not is_index and df["Volume"].iloc[-1] <= 0 and df["Volume"].iloc[-2] <= 0:
         raise ValueError(f"Zero traded volume detected across recent candles for equity {symbol} (Illiquid feed)")
@@ -197,6 +198,22 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     # 2. Check for NaN or inf values in OHLC
     if df[["Open", "High", "Low", "Close"]].isna().any().any():
         raise ValueError(f"Corrupt candle data containing NaN values detected for {symbol}")
+
+    # 3. Candle Freshness Check:
+    # During live market hours (9:15 - 15:30 IST, Mon-Fri), ensure latest completed bar is fresh
+    now_ist = datetime.now(pytz.timezone("Asia/Kolkata"))
+    is_weekday = now_ist.weekday() < 5
+    market_start = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
+    market_end = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+    if is_weekday and (market_start <= now_ist <= market_end):
+        last_candle_time = df.index[-1]
+        elapsed_mins = (now_ist - last_candle_time).total_seconds() / 60.0
+        max_allowed_delay = 35.0 if "15" in interval else 15.0
+        if elapsed_mins > max_allowed_delay:
+            raise ValueError(
+                f"Stale candle data detected for {symbol}: latest candle is from "
+                f"{last_candle_time.strftime('%H:%M')} IST ({elapsed_mins:.0f}m old). Feed delayed."
+            )
 
     # Persist historical candles to CSV cache for offline inspection and backtesting
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
@@ -237,6 +254,24 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
         df.index = df.index.tz_convert("Asia/Kolkata")
     df.to_csv(cache_file)
     return df
+
+def check_unexplained_corporate_action_gap(df: pd.DataFrame, max_gap_pct: float = 0.10) -> Tuple[bool, str]:
+    """
+    Detects artificial price gaps caused by unadjusted stock splits, bonus issues,
+    or corporate actions in historical candles that distort ATR, SuperTrend, and indicators.
+    """
+    if df is None or len(df) < 5 or "Close" not in df.columns or "Open" not in df.columns:
+        return False, "Insufficient data"
+
+    closes = df["Close"].values
+    opens = df["Open"].values
+    for i in range(1, len(df)):
+        if closes[i-1] <= 0:
+            continue
+        gap = abs(opens[i] - closes[i-1]) / closes[i-1]
+        if gap >= max_gap_pct:
+            return True, f"Unadjusted corporate action gap detected ({gap*100:.1f}% jump between bars)"
+    return False, "No artificial gaps"
 
 def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15m") -> pd.DataFrame:
     """

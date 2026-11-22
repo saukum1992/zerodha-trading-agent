@@ -5,6 +5,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
+import pytz
+
+IST = pytz.timezone("Asia/Kolkata")
 
 from src.auth import get_kite_client
 from src import config
@@ -44,6 +47,7 @@ class OrderManager:
         # Operational Execution Guardrails
         self.max_daily_orders = 30
         self.orders_today_count = 0
+        self.orders_today_date = datetime.now(IST).date()
         self.cooldown_tracker: Dict[str, datetime] = {}
         self.cooldown_duration_minutes = 30
 
@@ -62,37 +66,56 @@ class OrderManager:
         """Sets post-exit cooldown timestamp."""
         self.cooldown_tracker[symbol.upper().strip()] = datetime.now()
 
-    def reconcile_with_broker(self, active_positions: Dict[str, Any]) -> Dict[str, Any]:
+    def reconcile_with_broker(self, active_positions: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """
         Reconciles local active_positions dictionary against Zerodha Kite's live net positions.
         The broker's order/position state is the ground truth (broker wins!).
+        Returns (reconciled_positions, closed_detected_list).
         """
         if self.mode != "LIVE" or not self.kite:
-            return active_positions
+            return active_positions, []
 
         try:
             broker_positions = self.kite.positions().get("net", [])
             live_net_map = {
                 pos["tradingsymbol"]: pos 
                 for pos in broker_positions 
-                if pos.get("product") == "MIS" and pos.get("quantity", 0) != 0
+                if pos.get("product") == "MIS" and pos.get("quantity", 0) > 0 # Long-only agent
             }
 
             reconciled = dict(active_positions)
+            closed_detected = []
             from src.strategy.data_loader import SYMBOL_ALIASES
 
-            # 1. If local state tracks a position that Zerodha shows closed (qty == 0), purge it
+            # 1. If local state tracks a position that Zerodha shows closed (qty == 0), extract exit fill
             for symbol in list(reconciled.keys()):
                 tsym = SYMBOL_ALIASES.get(symbol, symbol)
                 if tsym not in live_net_map and symbol not in live_net_map:
-                    print(f"⚠️ [Broker Reconciliation] Local position {symbol} is closed on Zerodha. Syncing state.")
+                    print(f"⚠️ [Broker Reconciliation] Local position {symbol} was closed on Zerodha (Exchange SL or external fill). Syncing state.")
+                    closed_info = dict(reconciled[symbol])
+                    exit_price = closed_info.get("stop_loss", closed_info.get("entry_price", 0.0))
+                    sl_id = closed_info.get("sl_order_id")
+                    if sl_id:
+                        try:
+                            hist = self.kite.order_history(sl_id)
+                            if hist and hist[-1].get("status") == "COMPLETE":
+                                exit_price = float(hist[-1].get("average_price", exit_price))
+                        except Exception:
+                            pass
+                    closed_info["exit_price"] = exit_price
+                    closed_info["exit_reason"] = "Exchange Stop-Loss / Broker Square-Off"
+                    closed_detected.append(closed_info)
                     del reconciled[symbol]
 
             # 2. If Zerodha has an open MIS position that local state missed (manual trade or crash recovery):
             for tsym, b_pos in live_net_map.items():
                 qty = b_pos.get("quantity", 0)
+                if qty <= 0:
+                    print(f"🚨 [UNMANAGED SHORT DETECTED] Broker reports non-positive quantity ({qty}) for {tsym}. Ignoring.")
+                    continue
+
                 buy_price = float(b_pos.get("average_price", 0.0))
-                clean_sym = tsym.replace("-BE", "").replace("-BZ", "")
+                clean_sym = tsym.replace("-BE", "").replace("-BZ", "").replace("-SM", "")
                 if clean_sym not in reconciled and tsym not in reconciled:
                     print(f"⚠️ [Broker Reconciliation] Detected unmanaged open position on Zerodha: {tsym} ({qty} shares @ ₹{buy_price:,.2f}). Importing to active positions.")
                     reconciled[clean_sym] = {
@@ -108,10 +131,10 @@ class OrderManager:
                         "sl_order_id": None
                     }
 
-            return reconciled
+            return reconciled, closed_detected
         except Exception as e:
             print(f"[Warning] Broker reconciliation failed: {e}")
-            return active_positions
+            return active_positions, []
 
     def _load_orders(self):
         if self.orders_log_file.exists():
@@ -193,9 +216,15 @@ class OrderManager:
         except Exception:
             deployed_capital = 0.0
 
-        # Daily Order Count Guardrail
-        if self.orders_today_count >= self.max_daily_orders:
-            msg = f"Order rejected: Daily order limit reached ({self.orders_today_count}/{self.max_daily_orders})."
+        # Date rollover check for daily order count
+        now_date = datetime.now(IST).date()
+        if now_date > self.orders_today_date:
+            self.orders_today_count = 0
+            self.orders_today_date = now_date
+
+        # Daily Order Count Guardrail (Applies ONLY to BUY entries; SELL exits are strictly exempt)
+        if transaction_type.upper() == "BUY" and self.orders_today_count >= self.max_daily_orders:
+            msg = f"Order rejected: Daily BUY order limit reached ({self.orders_today_count}/{self.max_daily_orders}) for {self.orders_today_date}."
             print(f"[RMS BLOCKED] {msg}")
             return {"status": "rejected", "reason": msg}
 
@@ -222,12 +251,12 @@ class OrderManager:
             return {"status": "rejected", "reason": msg}
 
         # 2. Execution Routing
-        if self.mode == "PAPER":
-            order_id = f"PAPER_{uuid.uuid4().hex[:10].upper()}"
+        if self.mode in ("PAPER", "TEST"):
+            order_id = f"{self.mode}_{uuid.uuid4().hex[:10].upper()}"
             simulated_order = {
                 "order_id": order_id,
                 "timestamp": datetime.now().isoformat(),
-                "mode": "PAPER",
+                "mode": self.mode,
                 "symbol": symbol,
                 "exchange": exchange,
                 "transaction_type": transaction_type.upper(),
@@ -240,13 +269,14 @@ class OrderManager:
             }
             self.orders.append(simulated_order)
             self._save_orders()
-            self.orders_today_count += 1
+            if transaction_type.upper() == "BUY":
+                self.orders_today_count += 1
 
             print("\n" + "=" * 55)
-            print(f"📝 [PAPER TRADE EXECUTED] Order ID: {order_id}")
+            print(f"📝 [{self.mode} TRADE EXECUTED] Order ID: {order_id}")
             print(f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{exec_price:,.2f} ({product})")
             print("=" * 55)
-            return {"status": "success", "order_id": order_id, "mode": "PAPER", "price": exec_price}
+            return {"status": "success", "order_id": order_id, "mode": self.mode, "price": exec_price}
 
         elif self.mode == "LIVE":
             print(f"\n⚠️ [LIVE ORDER] Submitting REAL ORDER to Zerodha {exchange}...")
@@ -256,6 +286,29 @@ class OrderManager:
             sdk_trans_type = getattr(self.kite, f"TRANSACTION_TYPE_{transaction_type.upper()}")
             sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}")
             sdk_order_type = getattr(self.kite, f"ORDER_TYPE_{order_type.upper()}")
+
+            # Exit Race Guard: Check live net position on broker before dispatching SELL
+            if transaction_type.upper() == "SELL":
+                try:
+                    positions = self.kite.positions().get("net", [])
+                    matching_pos = [
+                        p for p in positions 
+                        if p.get("tradingsymbol") == trading_symbol and p.get("product") == sdk_product
+                    ]
+                    broker_net_qty = matching_pos[0].get("quantity", 0) if matching_pos else 0
+                    if broker_net_qty <= 0:
+                        print(f"🛡️ [Exit Race Guard] Net position for {trading_symbol} is already {broker_net_qty} on broker. Aborting SELL to prevent accidental short position.")
+                        return {
+                            "status": "success",
+                            "reason": "Position already closed on exchange (Zero net quantity)",
+                            "price": exec_price,
+                            "quantity": 0,
+                            "mode": "LIVE"
+                        }
+                    # Cap quantity to actual net position on broker
+                    quantity = min(quantity, broker_net_qty)
+                except Exception as pe:
+                    print(f"[Warning] Could not verify broker net position before SELL: {pe}")
 
             limit_price = snap_to_tick(price) if (order_type.upper() == "LIMIT" and price) else None
             client_tag = f"AGY{uuid.uuid4().hex[:5].upper()}"
@@ -272,7 +325,8 @@ class OrderManager:
                 validity=self.kite.VALIDITY_DAY,
                 tag=client_tag
             )
-            self.orders_today_count += 1
+            if transaction_type.upper() == "BUY":
+                self.orders_today_count += 1
             print(f"✅ Real order placed! Zerodha Order ID: {order_id} (Tag: {client_tag})")
 
             # Verify order status via polling
@@ -281,10 +335,35 @@ class OrderManager:
             print(f"🔍 Order {order_id} status: {status}")
 
             if status != "COMPLETE":
-                print(f"❌ [LIVE Order Unfilled] Order {order_id} did not complete (status: {status}). Aborting execution without placing SL.")
+                print(f"❌ [LIVE Order Unfilled] Order {order_id} status is {status}. Cancelling working order...")
+                try:
+                    self.kite.cancel_order(variety=sdk_variety, order_id=order_id)
+                except Exception as ce:
+                    print(f"[Warning] Order cancel request returned: {ce}")
+
+                time.sleep(0.5)
+                # Re-check in case partial fill occurred right before cancel confirmation
+                post_cancel_status, post_order = self._poll_order_status(order_id, max_retries=2)
+                partial_qty = int(post_order.get("filled_quantity", 0))
+                if partial_qty > 0:
+                    print(f"⚠️ [Partial Fill Detected] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately...")
+                    try:
+                        self.kite.place_order(
+                            variety=self.kite.VARIETY_REGULAR,
+                            exchange=sdk_exchange,
+                            tradingsymbol=trading_symbol,
+                            transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                            quantity=partial_qty,
+                            product=sdk_product,
+                            order_type=self.kite.ORDER_TYPE_MARKET,
+                            validity=self.kite.VALIDITY_DAY
+                        )
+                    except Exception as fe:
+                        print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
+
                 return {
                     "status": "rejected",
-                    "reason": f"Order {order_id} status is {status} (not COMPLETE)",
+                    "reason": f"Order {order_id} timed out / cancelled on exchange (status: {status})",
                     "order_id": order_id,
                     "mode": "LIVE"
                 }
@@ -409,7 +488,7 @@ class OrderManager:
 
     def get_orders(self) -> list:
         """Retrieves daily order book."""
-        if self.mode == "PAPER":
+        if self.mode in ("PAPER", "TEST"):
             return self.orders
         else:
             try:
@@ -422,7 +501,7 @@ class OrderManager:
         Emergency square-off for all open intraday (MIS) positions on the exchange.
         """
         print(f"[{self.mode}] Squaring off all open intraday positions on exchange...")
-        if self.mode == "PAPER":
+        if self.mode in ("PAPER", "TEST"):
             return []
 
         closed_orders = []
