@@ -287,11 +287,15 @@ def cmd_disclosures(symbol: str | None = None):
         print("-" * 80)
 
 
-def cmd_backtest(symbol: str = "M&M", period: str = "60d", interval: str = "15m"):
-    from src.intraday.run_backtest import run_backtest_cli
+def cmd_backtest(symbol: str = "ALL", period: str = "60d", interval: str = "15m"):
+    from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
 
-    print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")
-    run_backtest_cli(symbol=symbol, period=period, interval=interval)
+    if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+        print(f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})...")
+        run_batch_backtest_cli(period=period, interval=interval)
+    else:
+        print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")
+        run_backtest_cli(symbol=symbol, period=period, interval=interval)
 
 
 def cmd_swing(subcommand: str = "run", arg: str | None = None):
@@ -427,7 +431,7 @@ def main():
     elif command in ("alert", "alerts", "telegram"):
         cmd_alert()
     elif command in ("backtest", "bt"):
-        symbol = sys.argv[2] if len(sys.argv) > 2 else "M&M"
+        symbol = sys.argv[2] if len(sys.argv) > 2 else "ALL"
         cmd_backtest(symbol)
     elif command in ("swing", "longterm", "cnc"):
         subcommand = sys.argv[2] if len(sys.argv) > 2 else "run"

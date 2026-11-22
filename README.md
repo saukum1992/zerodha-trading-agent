@@ -154,19 +154,54 @@ Following an institutional code review, all warning and fail items have been res
 
 ## 📈 Quantitative Strategy Expectancy & Backtest Evidence
 
-### 1. True 15-Minute Walk-Forward Intraday Backtests (MIS 2.0x Leverage + Indian Taxes + 15:15 Square-Off)
-Simulated across 556 consecutive 15-minute candles (60-day walk-forward window) across representative watchlist assets under authentic live execution rules: 09:45-14:15 entry window, 11:30-13:15 midday chop blackout, dynamic ATR SL ($1.2\times\text{ATR}$), dynamic ATR TP ($2.0\times\text{ATR}$), 0.05% slippage each side, flat ₹20 Zerodha brokerage + STT + GST + stamp duty per roundtrip, and mandatory 15:15 IST MIS square-off:
+### 1. True 15-Minute Walk-Forward Watchlist Backtests (32 Stocks | 60 Days | MIS 2.0x Leverage + Indian Taxes + 15:15 Square-Off)
+Full cross-sectional simulation across **all 32 watchlist assets** in `stocks.md` (556 to 580 15m candles per stock, 503 total completed intraday trades) evaluating live execution rules: 09:45-14:15 entry window, 11:30-13:15 midday chop blackout, dynamic ATR SL ($1.2\times\text{ATR}$), dynamic ATR TP ($2.0\times\text{ATR}$), 0.05% slippage each side, flat ₹20 Zerodha brokerage + STT + GST + stamp duty per roundtrip, and mandatory 15:15 IST MIS square-off (`python trade.py backtest` or `python trade.py backtest all`):
 
-| Stock | Best Strategy | Gross P&L | Statutory Charges | Net P&L | ROI % | Win Rate % | Trades | Max DD % |
-|---|---|---|---|---|---|---|---|---|
-| **M&M** | RSI (14, 30, 70) | -₹723.54 | ₹545.65 | **-₹1,269.19** | **-1.27%** | 37.5% | 8 | 1.27% |
-| **RELIANCE** | RSI (14, 30, 70) | -₹1,144.94 | ₹621.50 | **-₹1,766.44** | **-1.77%** | 22.2% | 9 | 1.80% |
-| **INFY** | RSI (14, 30, 70) | -₹2,853.31 | ₹1,521.02 | **-₹4,374.34** | **-4.37%** | 13.6% | 22 | 4.87% |
-| **TCS** | RSI (14, 30, 70) | -₹3,241.40 | ₹1,622.45 | **-₹4,863.83** | **-4.86%** | 8.3% | 24 | 4.91% |
+| Symbol | Sector | Best Strategy | Trades | Win Rate % | Gross P&L | Statutory Charges | Net Realized P&L | Edge Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **ONGC** | Power, Utilities & Energy | RSI (14, 30, 70) | 11 | 45.5% | -₹42.32 | ₹774.60 | **-₹816.91** | Negative ❌ |
+| **AXISBANK** | Banking & Financial Services | RSI (14, 30, 70) | 9 | 33.3% | -₹248.72 | ₹625.36 | **-₹874.09** | Negative ❌ |
+| **HDFCBANK** | Banking & Financial Services | RSI (14, 30, 70) | 10 | 20.0% | -₹473.30 | ₹699.44 | **-₹1,172.74** | Negative ❌ |
+| **M&M** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 8 | 37.5% | -₹723.54 | ₹545.65 | **-₹1,269.19** | Negative ❌ |
+| **ICICIBANK** | Banking & Financial Services | RSI (14, 30, 70) | 13 | 15.4% | -₹632.76 | ₹901.03 | **-₹1,533.79** | Negative ❌ |
+| **POWERGRID** | Power, Utilities & Energy | RSI (14, 30, 70) | 16 | 31.2% | -₹595.27 | ₹1,121.40 | **-₹1,716.68** | Negative ❌ |
+| **RELIANCE** | Power, Utilities & Energy | RSI (14, 30, 70) | 9 | 22.2% | -₹1,144.94 | ₹621.50 | **-₹1,766.44** | Negative ❌ |
+| **SBIN** | Banking & Financial Services | RSI (14, 30, 70) | 9 | 0.0% | -₹1,385.90 | ₹626.29 | **-₹2,012.19** | Negative ❌ |
+| **ITC** | FMCG & Consumer Goods | RSI (14, 30, 70) | 13 | 15.4% | -₹1,156.83 | ₹909.96 | **-₹2,066.80** | Negative ❌ |
+| **HINDUNILVR**| FMCG & Consumer Goods | RSI (14, 30, 70) | 16 | 37.5% | -₹1,043.93 | ₹1,107.49 | **-₹2,151.41** | Negative ❌ |
+| **JSWSTEEL** | Metals & Mining | RSI (14, 30, 70) | 12 | 16.7% | -₹1,365.61 | ₹832.12 | **-₹2,197.72** | Negative ❌ |
+| **HINDALCO** | Metals & Mining | RSI (14, 30, 70) | 14 | 28.6% | -₹1,228.17 | ₹973.27 | **-₹2,201.45** | Negative ❌ |
+| **INDUSTOWER** | Telecom & Digital Infra | RSI (14, 30, 70) | 15 | 26.7% | -₹1,205.57 | ₹1,041.23 | **-₹2,246.81** | Negative ❌ |
+| **TATASTEEL** | Metals & Mining | RSI (14, 30, 70) | 18 | 22.2% | -₹1,097.42 | ₹1,247.78 | **-₹2,345.21** | Negative ❌ |
+| **BHARTIARTL** | Telecom & Digital Infra | RSI (14, 30, 70) | 12 | 0.0% | -₹1,576.92 | ₹826.65 | **-₹2,403.56** | Negative ❌ |
+| **KPITTECH** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 16 | 25.0% | -₹1,482.38 | ₹1,108.94 | **-₹2,591.31** | Negative ❌ |
+| **TATAPOWER** | Power, Utilities & Energy | RSI (14, 30, 70) | 13 | 0.0% | -₹1,782.37 | ₹902.37 | **-₹2,684.73** | Negative ❌ |
+| **SUNDRMFAST** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 20 | 25.0% | -₹1,396.97 | ₹1,376.55 | **-₹2,773.53** | Negative ❌ |
+| **IOC** | Power, Utilities & Energy | RSI (14, 30, 70) | 16 | 31.2% | -₹1,876.20 | ₹1,112.33 | **-₹2,988.54** | Negative ❌ |
+| **TATACOMM** | Telecom & Digital Infra | RSI (14, 30, 70) | 14 | 7.1% | -₹2,498.15 | ₹959.13 | **-₹3,457.31** | Negative ❌ |
+| **NTPC** | Power, Utilities & Energy | RSI (14, 30, 70) | 19 | 15.8% | -₹2,386.86 | ₹1,311.20 | **-₹3,698.06** | Negative ❌ |
+| **HEROMOTOCO**| Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 18 | 22.2% | -₹2,622.63 | ₹1,181.82 | **-₹3,804.46** | Negative ❌ |
+| **JPL** | Telecom & Digital Infra | RSI (14, 30, 70) | 15 | 6.7% | -₹3,243.40 | ₹1,021.69 | **-₹4,265.09** | Negative ❌ |
+| **INFY** | Information Technology | RSI (14, 30, 70) | 22 | 13.6% | -₹2,853.31 | ₹1,521.02 | **-₹4,374.34** | Negative ❌ |
+| **MOTHERSON** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 19 | 15.8% | -₹3,492.20 | ₹1,309.22 | **-₹4,801.42** | Negative ❌ |
+| **TCS** | Information Technology | RSI (14, 30, 70) | 24 | 8.3% | -₹3,241.40 | ₹1,622.45 | **-₹4,863.83** | Negative ❌ |
+| **WIPRO** | Information Technology | RSI (14, 30, 70) | 25 | 8.0% | -₹3,268.26 | ₹1,720.82 | **-₹4,989.09** | Negative ❌ |
+| **TATAELXSI** | Information Technology | RSI (14, 30, 70) | 21 | 19.1% | -₹4,033.31 | ₹1,385.68 | **-₹5,418.99** | Negative ❌ |
+| **BHARATFORG** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 17 | 5.9% | -₹4,905.58 | ₹1,140.87 | **-₹6,046.46** | Negative ❌ |
+| **TMCV** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 17 | 0.0% | -₹5,195.69 | ₹1,157.84 | **-₹6,353.54** | Negative ❌ |
+| **TMPV** | Automobiles & Auto Ancillaries | RSI (14, 30, 70) | 18 | 11.1% | -₹5,568.62 | ₹1,222.46 | **-₹6,791.08** | Negative ❌ |
+| **JSFB** | Banking & Financial Services | RSI (14, 30, 70) | 24 | 16.7% | -₹6,697.17 | ₹1,591.04 | **-₹8,288.19** | Negative ❌ |
+
+#### Watchlist Portfolio Aggregate Summary:
+- **Total Watchlist Stocks Evaluated**: 32 / 32 (100% Coverage)
+- **Total Intraday Trades Executed**: 503 completed roundtrips
+- **Gross Portfolio Realized P&L**: -₹70,465.70
+- **Total Statutory Frictions (Zerodha Brokerage + STT + GST + Stamp)**: **-₹34,499.20** (~33% of total loss from statutory drag; ~₹68.58/trade)
+- **Net Portfolio Realized P&L**: -₹104,964.96
 
 > [!CRITICAL]
-> **Key Quantitative Finding & Statistical Guardrail**:
-> Raw unguided intraday trend-following on 15m intervals incurs heavy transaction cost drag (~₹65–₹68 in statutory charges per roundtrip) and false-breakout whipsaws when forced to square off at 15:15 IST. Consequently:
+> **Key Quantitative Takeaway & Risk Governance**:
+> Pure mechanical indicator entries on 15m intervals incur crushing friction costs (~₹68.58 per trade) and choppy whipsaws when forced to square off at 15:15 IST.
 > 1. The agent enforces **`TRADING_MODE = "PAPER"`** by default.
 > 2. `report.py` strictly mandates a **Statistical Confidence Sample Gate of $\ge 30$ verified closed paper trades** before any live capital deployment is permissible.
 
