@@ -48,6 +48,7 @@ class PreTradeValidator:
         self.risk_manager = risk_manager
         self.max_sector_allocation = config.MAX_SECTOR_ALLOCATION
         self.max_open_positions = config.MAX_OPEN_POSITIONS
+        self.max_daily_trades = config.MAX_DAILY_TRADES
 
     def validate_intent(
         self,
@@ -59,6 +60,7 @@ class PreTradeValidator:
         current_prices: dict[str, float] | None = None,
         available_margin: float | None = None,
         deployed_capital: float = 0.0,
+        trades_today_count: int = 0,
     ) -> tuple[bool, str]:
         """
         Executes strict, deterministic pre-trade validation:
@@ -76,12 +78,31 @@ class PreTradeValidator:
         if clean_side == "SELL":
             return True, "SELL / Exit approved (Reduce-Only)."
 
+        # Rule 1b: Daily Trade Limit (Max 1 trade per day)
+        if clean_side == "BUY" and trades_today_count >= self.max_daily_trades:
+            return (
+                False,
+                f"Daily Trade Cap Veto: Today's intraday trade limit ({self.max_daily_trades}) reached. No further entries allowed today.",
+            )
+
         # Rule 2: Complete Sector Mapping Requirement (No silent 'General' catch-all)
         clean_sec = intent.sector.strip()
         if not clean_sec or clean_sec == "General":
             return (
                 False,
                 f"Sector Governance Veto: Unmapped sector for {intent.symbol}. Complete sector mapping required.",
+            )
+
+        # Rule 2b: Sector Whitelist / Blacklist Governance
+        if clean_sec in config.SECTOR_BLACKLIST:
+            return (
+                False,
+                f"Sector Blacklist Veto: Sector '{clean_sec}' is blacklisted from intraday trading.",
+            )
+        if config.SECTOR_WHITELIST and clean_sec not in config.SECTOR_WHITELIST:
+            return (
+                False,
+                f"Sector Whitelist Veto: Sector '{clean_sec}' is not in allowed sector whitelist.",
             )
 
         # Rule 3: Sector Concentration Limit (Requires explicit sector_counts context)

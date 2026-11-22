@@ -70,8 +70,13 @@ trailing_stop_loss = true   # Set to true to activate dynamic trailing stop-loss
 trailing_trigger_pct = 0.015 # Trail activates once position reaches +1.5% profit (allows intraday breathing room)
 
 # Maximum concurrent open positions (guarantees equal capital slicing)
-# Capital concentrated into 3 slots (e.g. ₹76k / 3 = ~₹25k per slot) to cut flat ₹20 Zerodha brokerage drag by 40%
-max_open_positions = 3
+# Capital concentrated into 1 slot for high-conviction sniper execution (only 1 trade at a time)
+max_open_positions = 1
+
+# Maximum intraday trades per day:
+# Strictly enforces the "1 trade per day" rule: after 1 entry is taken,
+# no further BUY orders are allowed for the rest of the day to eliminate overtrading and brokerage drag.
+max_daily_trades = 1
 
 # Minimum Composite Conviction Hurdle (0 to 100):
 # Calibrated to 70.0 so setups with 2/3 consensus, institutional volume, VWAP support,
@@ -81,6 +86,12 @@ min_conviction_score = 70.0
 # Maximum allowed concurrent positions from the same industry sector
 # Prevents overexposure to a single sector (e.g., max 2 Auto or max 2 IT stocks)
 max_sector_allocation = 2
+
+# Sector Whitelist / Blacklist Governance:
+# Excludes chronic high-drag / whipsaw sectors from intraday trend following
+# Out-of-sample backtest evidence proved Telecom incurred 55% of all losses (-₹3,315 net P&L, 9.1% WR)
+sector_blacklist = ["Telecommunications & Digital Infrastructure"]
+sector_whitelist = []
 
 # Conviction Ranking Engine:
 # When true, candidate BUY signals are evaluated and sorted by Composite Conviction Score
@@ -118,6 +129,22 @@ benchmark_index = "NIFTY 50"
 use_atr_volatility_sizing = true
 atr_sl_multiplier = 1.2        # SL distance = entry - (1.2 * ATR)
 atr_tp_multiplier = 2.0        # Target distance = entry + (2.0 * ATR)
+
+# Dynamic Breakeven Lock & Partial Profit Taking:
+# Takes 50% profit at Target 1 (+1.0x ATR) and raises Stop-Loss to Breakeven (+0.1% buffer)
+use_partial_profit = true
+partial_tp_ratio = 0.50
+atr_partial_tp_multiplier = 1.0
+use_breakeven_lock = true
+breakeven_trigger_atr = 0.8
+breakeven_buffer_pct = 0.001
+
+# Volatility-Adjusted Target Sizing:
+# 1. Afternoon time-of-day decay: scales target distance down after 13:00 IST to match remaining session runway
+# 2. Upper Volatility Band Cap: caps Target 2 at 20-period Upper Bollinger Band (2.0 sigma) to prevent aiming beyond statistical exhaustion
+use_volatility_adjusted_targets = true
+volatility_target_band_cap = true
+time_of_day_target_decay = true
 
 # Closed-Candle Signal Integrity:
 # Evaluates technical consensus signals on closed candles (iloc[-2]) to prevent

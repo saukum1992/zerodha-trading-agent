@@ -210,3 +210,18 @@ def calculate_indian_market_charges(
         "stamp_duty": stamp_duty,
         "total_charges": total_charges,
     }
+
+
+def calculate_bollinger_bands(
+    df: pd.DataFrame, period: int = 20, num_std: float = 2.0
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """
+    Calculates 20-period Bollinger Bands (Upper, Middle, Lower).
+    Used for statistical session exhaustion and volatility-adjusted target boundaries.
+    """
+    close = df["Close"]
+    mid = close.rolling(window=period, min_periods=1).mean()
+    std = close.rolling(window=period, min_periods=1).std().fillna(0.0)
+    upper = mid + (num_std * std)
+    lower = mid - (num_std * std)
+    return upper, mid, lower

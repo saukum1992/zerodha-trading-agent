@@ -22,6 +22,7 @@ from src.common.events import (
 from src.common.indicators import (
     calculate_adx,
     calculate_atr,
+    calculate_bollinger_bands,
     calculate_indian_market_charges,
     calculate_relative_strength,
     calculate_relative_volume,
@@ -435,6 +436,10 @@ class TradingAgent:
             analyzed_df["vwap"] = calculate_vwap(analyzed_df)
             analyzed_df["atr"] = calculate_atr(analyzed_df, period=14)
             analyzed_df["adx"] = calculate_adx(analyzed_df, period=14)
+            upper_bb, mid_bb, lower_bb = calculate_bollinger_bands(
+                analyzed_df, period=20, num_std=2.0
+            )
+            analyzed_df["upper_bb"] = upper_bb
             rvol = calculate_relative_volume(analyzed_df, window=20)
 
             # Closed-Candle Signal Integrity:
@@ -525,6 +530,7 @@ class TradingAgent:
                 "rsi": rsi_val,
                 "vwap": latest_vwap,
                 "atr": latest_atr,
+                "upper_bb": round(float(latest_candle.get("upper_bb", latest_close * 1.05)), 2),
                 "above_vwap": above_vwap,
                 "relative_strength": relative_strength,
                 "adx": latest_adx,
@@ -797,6 +803,59 @@ class TradingAgent:
 
             # Lever #1: ATR-Based Trailing Stop & Breakeven Lock
             profit_in_atr = (peak_price - entry) / atr_val if atr_val > 0 else 0.0
+            if (
+                config.USE_BREAKEVEN_LOCK
+                and not pos.get("breakeven_locked", False)
+                and profit_in_atr >= config.BREAKEVEN_TRIGGER_ATR
+            ):
+                be_sl = max(sl, round(entry * (1.0 + config.BREAKEVEN_BUFFER_PCT), 2))
+                if be_sl > sl:
+                    pos["stop_loss"] = be_sl
+                    pos["breakeven_locked"] = True
+                    self._save_active_positions()
+                    print(
+                        f"🔒 [Dynamic Breakeven Lock Active] {symbol}: Locked SL to ₹{be_sl:,.2f} (+{profit_in_atr:.1f}x ATR reached)"
+                    )
+                    self.notifier.alert_trailing_sl(symbol, be_sl, peak_price)
+                    if sl_order_id:
+                        self.order_manager.modify_stop_loss(sl_order_id, be_sl)
+                    sl = be_sl
+
+            # Partial Profit Taking at Target 1 (50% scale out)
+            target_1 = pos.get("target_1", 0.0)
+            if (
+                config.USE_PARTIAL_PROFIT
+                and not pos.get("partial_taken", False)
+                and target_1 > 0
+                and price >= target_1
+            ):
+                part_qty = max(1, int(qty * config.PARTIAL_TP_RATIO))
+                if part_qty < qty:
+                    print(
+                        f"\n🎯 [Target 1 Hit — Partial Profit] {symbol}: Scaling out {part_qty}/{qty} shares @ ₹{price:,.2f} (Target 1: ₹{target_1:,.2f})"
+                    )
+                    part_result = self.order_manager.place_order(
+                        symbol=symbol,
+                        transaction_type="SELL",
+                        quantity=part_qty,
+                        order_type="MARKET",
+                        price=price,
+                        product="MIS",
+                    )
+                    if part_result.get("status") in ("success", "complete", "partial"):
+                        filled_part_qty = int(part_result.get("quantity", part_qty))
+                        rem_qty = qty - filled_part_qty
+                        pos["quantity"] = rem_qty
+                        pos["partial_taken"] = True
+                        be_sl = max(sl, round(entry * (1.0 + config.BREAKEVEN_BUFFER_PCT), 2))
+                        pos["stop_loss"] = be_sl
+                        pos["breakeven_locked"] = True
+                        self._save_active_positions()
+                        if sl_order_id:
+                            self.order_manager.modify_stop_loss(sl_order_id, be_sl)
+                        qty = rem_qty
+                        sl = be_sl
+
             if config.TRAILING_STOP_LOSS and profit_in_atr >= 1.0:
                 trailed_sl = max(entry, round(peak_price - (1.0 * atr_val), 2))
                 if trailed_sl > sl:
@@ -1175,6 +1234,12 @@ class TradingAgent:
             current_sector_counts[sec] = current_sector_counts.get(sec, 0) + 1
 
         # Execute top-ranked candidates
+        if self.order_manager.trades_today_count >= self.order_manager.max_daily_trades:
+            print(
+                f"\n🔒 [DAILY TRADE LIMIT REACHED] Today's limit of {self.order_manager.max_daily_trades} trade(s) already executed ({self.order_manager.trades_today_count}/{self.order_manager.max_daily_trades}). Preserving capital and locking trading until tomorrow."
+            )
+            return
+
         for cand in buy_candidates:
             if available_slots <= 0:
                 print(
@@ -1198,6 +1263,18 @@ class TradingAgent:
                 continue
             score = cand.get("conviction_score", 0)
             news_sentiment = cand.get("news_sentiment", "UNKNOWN")
+
+            # Sector Whitelist / Blacklist Governance Check
+            if sector in config.SECTOR_BLACKLIST:
+                print(
+                    f"\n🚫 [SECTOR BLACKLIST] Skipping #{symbol}: Sector '{sector}' is blacklisted from intraday trading."
+                )
+                continue
+            if config.SECTOR_WHITELIST and sector not in config.SECTOR_WHITELIST:
+                print(
+                    f"\n🚫 [SECTOR WHITELIST] Skipping #{symbol}: Sector '{sector}' is not in allowed sector whitelist."
+                )
+                continue
 
             # Sector Concentration Check
             sec_count = current_sector_counts.get(sector, 0)
@@ -1293,17 +1370,38 @@ class TradingAgent:
             if self.use_atr_volatility_sizing and cand.get("atr"):
                 atr_val = cand["atr"]
                 sl_dist = max(0.5, round(atr_val * self.atr_sl_multiplier, 2))
+
+                # Volatility-Adjusted Target Sizing
+                # 1. Target 1 (Partial scale-out): 1.0x ATR
+                tp1_dist = max(0.5, round(atr_val * config.ATR_PARTIAL_TP_MULTIPLIER, 2))
+                target_1 = round(price + tp1_dist, 2)
+
+                # 2. Target 2 (Runner target):
                 tp_mult = self.atr_tp_multiplier
                 if score >= 80.0:
                     tp_mult = round(
                         self.atr_tp_multiplier * 1.3, 1
                     )  # 2.0x -> 2.6x ATR on A+ momentum
-                tp_dist = max(1.0, round(atr_val * tp_mult, 2))
+
+                # Time-of-day runway decay multiplier:
+                now_time = datetime.now(IST).time()
+                runway_mult = (
+                    0.75 if (config.TIME_OF_DAY_TARGET_DECAY and now_time >= dtime(13, 0)) else 1.00
+                )
+                tp2_dist = max(1.0, round(atr_val * tp_mult * runway_mult, 2))
+                target = round(price + tp2_dist, 2)
+
+                # Upper Volatility Band Cap (Upper Bollinger Band 20, 2.0 sigma):
+                if config.VOLATILITY_TARGET_BAND_CAP and cand.get("upper_bb"):
+                    upper_bb = float(cand["upper_bb"])
+                    if upper_bb > target_1:
+                        target = min(target, round(upper_bb, 2))
+
                 stop_loss = round(price - sl_dist, 2)
-                target = round(price + tp_dist, 2)
                 risk_per_share = sl_dist
-                sizing_label = f"ATR Volatility (SL: -{self.atr_sl_multiplier}x ATR = ₹{sl_dist:,.2f}, TP: +{tp_mult}x ATR = ₹{tp_dist:,.2f})"
+                sizing_label = f"ATR Volatility (SL: -{self.atr_sl_multiplier}x ATR = ₹{sl_dist:,.2f}, TP1: +{config.ATR_PARTIAL_TP_MULTIPLIER}x ATR = ₹{tp1_dist:,.2f}, TP2: ₹{target:,.2f})"
             else:
+                target_1 = round(price * (1 + config.TARGET_PCT * 0.5), 2)
                 stop_loss = round(price * (1 - config.STOP_LOSS_PCT), 2)
                 target = round(price * (1 + config.TARGET_PCT), 2)
                 risk_per_share = max(0.01, price - stop_loss)
@@ -1421,6 +1519,10 @@ class TradingAgent:
                     "quantity": filled_qty,
                     "stop_loss": stop_loss,
                     "target": target,
+                    "target_1": target_1,
+                    "initial_quantity": filled_qty,
+                    "partial_taken": False,
+                    "breakeven_locked": False,
                     "peak_price": actual_price,
                     "sector": sector,
                     "atr": cand.get("atr", risk_per_share),

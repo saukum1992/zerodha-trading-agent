@@ -31,6 +31,7 @@ from src.common.events import get_conglomerate_group, is_corporate_action_blacko
 from src.common.indicators import (
     calculate_adx,
     calculate_atr,
+    calculate_bollinger_bands,
     calculate_indian_market_charges,
     calculate_vwap,
 )
@@ -97,6 +98,10 @@ class ActivePosition:
     conglomerate: str | None
     vix_at_entry: float
     nifty_regime_at_entry: str
+    target_1: float = 0.0
+    initial_quantity: int = 0
+    partial_taken: bool = False
+    breakeven_locked: bool = False
 
 
 class PortfolioBacktester:
@@ -110,7 +115,8 @@ class PortfolioBacktester:
         strategy: BaseStrategy,
         initial_capital: float = 100_000.0,
         daily_budget: float = 100_000.0,
-        max_open_positions: int = 3,
+        max_open_positions: int = 1,
+        max_daily_trades: int = 1,
         mis_leverage_multiplier: float = 2.0,
         max_risk_per_trade: float = 600.0,
         max_daily_loss: float = 2000.0,
@@ -140,11 +146,23 @@ class PortfolioBacktester:
         midday_end_time: dtime = dtime(13, 15),
         square_off_time: dtime = dtime(15, 15),
         cooldown_minutes: int = 30,
+        sector_blacklist: list[str] | None = None,
+        sector_whitelist: list[str] | None = None,
+        use_partial_profit: bool = True,
+        partial_tp_ratio: float = 0.50,
+        atr_partial_tp_multiplier: float = 1.0,
+        use_breakeven_lock: bool = True,
+        breakeven_trigger_atr: float = 0.8,
+        breakeven_buffer_pct: float = 0.001,
+        use_volatility_adjusted_targets: bool = True,
+        volatility_target_band_cap: bool = True,
+        time_of_day_target_decay: bool = True,
     ):
         self.strategy = strategy
         self.initial_capital = initial_capital
         self.daily_budget = daily_budget
         self.max_open_positions = max_open_positions
+        self.max_daily_trades = max_daily_trades
         self.mis_leverage_multiplier = mis_leverage_multiplier
         self.max_risk_per_trade = max_risk_per_trade
         self.max_daily_loss = max_daily_loss
@@ -174,6 +192,21 @@ class PortfolioBacktester:
         self.midday_end_time = midday_end_time
         self.square_off_time = square_off_time
         self.cooldown_minutes = cooldown_minutes
+        self.sector_blacklist = (
+            sector_blacklist if sector_blacklist is not None else list(config.SECTOR_BLACKLIST)
+        )
+        self.sector_whitelist = (
+            sector_whitelist if sector_whitelist is not None else list(config.SECTOR_WHITELIST)
+        )
+        self.use_partial_profit = use_partial_profit
+        self.partial_tp_ratio = partial_tp_ratio
+        self.atr_partial_tp_multiplier = atr_partial_tp_multiplier
+        self.use_breakeven_lock = use_breakeven_lock
+        self.breakeven_trigger_atr = breakeven_trigger_atr
+        self.breakeven_buffer_pct = breakeven_buffer_pct
+        self.use_volatility_adjusted_targets = use_volatility_adjusted_targets
+        self.volatility_target_band_cap = volatility_target_band_cap
+        self.time_of_day_target_decay = time_of_day_target_decay
         self.stock_sectors = config.load_watchlist_sectors()
 
     def _prepare_symbol_dataframe(
@@ -184,6 +217,10 @@ class PortfolioBacktester:
         data["atr"] = calculate_atr(data, period=14)
         data["vwap"] = calculate_vwap(data)
         data["adx"] = calculate_adx(data, period=14)
+        upper_bb, mid_bb, lower_bb = calculate_bollinger_bands(data, period=20, num_std=2.0)
+        data["upper_bb"] = upper_bb
+        data["mid_bb"] = mid_bb
+        data["lower_bb"] = lower_bb
 
         # Precompute RVol (20-period rolling volume mean)
         if "Volume" in data.columns:
@@ -341,6 +378,7 @@ class PortfolioBacktester:
         current_sim_date: date | None = None
         daily_realized_pnl = 0.0
         daily_orders_count = 0
+        daily_trades_count = 0
         kill_switch_active = False
 
         daily_records: list[dict[str, Any]] = []
@@ -365,6 +403,7 @@ class PortfolioBacktester:
                 current_sim_date = bar_date
                 daily_realized_pnl = 0.0
                 daily_orders_count = 0
+                daily_trades_count = 0
                 kill_switch_active = False
 
             # B. Macro Benchmark Regime and VIX at this bar
@@ -500,6 +539,85 @@ class PortfolioBacktester:
                 c_p = float(bar["Close"])
                 o_p = float(bar["Open"])
 
+                # Update peak price for trailing stop & breakeven evaluation
+                pos.peak_price = max(pos.peak_price, h_p)
+
+                # Dynamic Breakeven Lock (+0.1% buffer once profit reaches breakeven_trigger_atr)
+                profit_in_atr = (
+                    (pos.peak_price - pos.entry_price) / pos.current_atr
+                    if pos.current_atr > 0
+                    else 0.0
+                )
+                if (
+                    self.use_breakeven_lock
+                    and not pos.breakeven_locked
+                    and profit_in_atr >= self.breakeven_trigger_atr
+                ):
+                    be_sl = snap_to_tick(pos.entry_price * (1.0 + self.breakeven_buffer_pct))
+                    if be_sl > pos.stop_loss:
+                        pos.stop_loss = be_sl
+                        pos.breakeven_locked = True
+
+                # Partial Profit Taking at Target 1 (50% scale out)
+                if (
+                    self.use_partial_profit
+                    and not pos.partial_taken
+                    and pos.target_1 > 0
+                    and h_p >= pos.target_1
+                ):
+                    part_qty = max(1, int(pos.quantity * self.partial_tp_ratio))
+                    if part_qty < pos.quantity:
+                        exit_price_part = snap_to_tick(pos.target_1 * (1.0 - self.slippage_pct))
+                        charges = calculate_indian_market_charges(
+                            pos.entry_price, exit_price_part, part_qty
+                        )["total_charges"]
+                        gross_pnl = (exit_price_part - pos.entry_price) * part_qty
+                        net_pnl = gross_pnl - charges
+                        ret_pct = ((exit_price_part - pos.entry_price) / pos.entry_price) * 100.0
+                        alloc_risk = (
+                            pos.planned_risk * (part_qty / pos.initial_quantity)
+                            if pos.initial_quantity > 0
+                            else pos.planned_risk
+                        )
+                        r_mult = round(net_pnl / alloc_risk, 2) if alloc_risk > 0 else 0.0
+
+                        capital += net_pnl
+                        daily_realized_pnl += net_pnl
+                        trades.append(
+                            TradeRecord(
+                                symbol=sym,
+                                entry_date=pos.entry_date,
+                                exit_date=current_dt,
+                                entry_price=round(pos.entry_price, 2),
+                                exit_price=round(exit_price_part, 2),
+                                quantity=part_qty,
+                                gross_pnl=round(gross_pnl, 2),
+                                charges=round(charges, 2),
+                                net_pnl=round(net_pnl, 2),
+                                return_pct=round(ret_pct, 2),
+                                reason="Target 1 Hit (Partial 50% Profit)",
+                                strategy=pos.strategy,
+                                conviction_score=pos.conviction_score,
+                                planned_risk=round(alloc_risk, 2),
+                                r_multiple=r_mult,
+                                slippage_paid=round(
+                                    (pos.entry_price + exit_price_part)
+                                    * part_qty
+                                    * self.slippage_pct,
+                                    2,
+                                ),
+                                sector=pos.sector,
+                                conglomerate=pos.conglomerate,
+                                vix_at_entry=pos.vix_at_entry,
+                                nifty_regime_at_entry=pos.nifty_regime_at_entry,
+                            )
+                        )
+                        pos.quantity -= part_qty
+                        pos.partial_taken = True
+                        be_sl = snap_to_tick(pos.entry_price * (1.0 + self.breakeven_buffer_pct))
+                        pos.stop_loss = max(pos.stop_loss, be_sl)
+                        pos.breakeven_locked = True
+
                 # Check previous closed candle signal for strategy exit
                 sym_df = prepared_dfs[sym]
                 row_loc = sym_df.index.get_loc(current_dt)
@@ -518,14 +636,18 @@ class PortfolioBacktester:
                 # Priority B: Stop Loss Hit (conservative gap-through modeling)
                 elif l_p <= pos.stop_loss:
                     exit_triggered = True
-                    exit_reason = "Stop Loss Hit"
+                    exit_reason = "Breakeven Stop Hit" if pos.breakeven_locked else "Stop Loss Hit"
                     fill_base = min(o_p, pos.stop_loss)
                     exit_price = snap_to_tick(fill_base * (1.0 - self.slippage_pct))
 
-                # Priority C: Target Hit
+                # Priority C: Target 2 Hit (Final Target)
                 elif h_p >= pos.target:
                     exit_triggered = True
-                    exit_reason = "Target Hit (Profit)"
+                    exit_reason = (
+                        "Target 2 Hit (Profit Runner)"
+                        if pos.partial_taken
+                        else "Target Hit (Profit)"
+                    )
                     exit_price = snap_to_tick(pos.target * (1.0 - self.slippage_pct))
 
                 # Priority D: Time Stop (6 bars / 90 mins stagnation)
@@ -545,7 +667,12 @@ class PortfolioBacktester:
                     gross_pnl = (exit_price - pos.entry_price) * pos.quantity
                     net_pnl = gross_pnl - charges
                     ret_pct = ((exit_price - pos.entry_price) / pos.entry_price) * 100.0
-                    r_mult = round(net_pnl / pos.planned_risk, 2) if pos.planned_risk > 0 else 0.0
+                    alloc_risk = (
+                        pos.planned_risk * (pos.quantity / pos.initial_quantity)
+                        if pos.initial_quantity > 0
+                        else pos.planned_risk
+                    )
+                    r_mult = round(net_pnl / alloc_risk, 2) if alloc_risk > 0 else 0.0
 
                     capital += net_pnl
                     daily_realized_pnl += net_pnl
@@ -566,7 +693,7 @@ class PortfolioBacktester:
                             reason=exit_reason,
                             strategy=pos.strategy,
                             conviction_score=pos.conviction_score,
-                            planned_risk=round(pos.planned_risk, 2),
+                            planned_risk=round(alloc_risk, 2),
                             r_multiple=r_mult,
                             slippage_paid=round(
                                 (pos.entry_price + exit_price) * pos.quantity * self.slippage_pct,
@@ -582,12 +709,6 @@ class PortfolioBacktester:
                 else:
                     # Update active position peak price and trailing stop for next bar
                     pos.bars_held += 1
-                    pos.peak_price = max(pos.peak_price, h_p)
-                    profit_in_atr = (
-                        (pos.peak_price - pos.entry_price) / pos.current_atr
-                        if pos.current_atr > 0
-                        else 0.0
-                    )
                     if self.use_trailing_sl and profit_in_atr >= 1.0:
                         trailed_sl = max(
                             pos.entry_price, snap_to_tick(pos.peak_price - (1.0 * pos.current_atr))
@@ -797,6 +918,11 @@ class PortfolioBacktester:
                         if (not pd.isna(sig_row["atr"]) and float(sig_row["atr"]) > 0)
                         else (c_prev * 0.015)
                     )
+                    upper_bb_val = (
+                        float(curr_bar["upper_bb"])
+                        if "upper_bb" in curr_bar and not pd.isna(curr_bar["upper_bb"])
+                        else (o_price * 1.05)
+                    )
 
                     candidates.append(
                         {
@@ -806,6 +932,7 @@ class PortfolioBacktester:
                             "sector": sector_name,
                             "conglomerate": conglom,
                             "atr": atr_val,
+                            "upper_bb": upper_bb_val,
                             "volume": float(curr_bar.get("Volume", 100_000)),
                         }
                     )
@@ -822,6 +949,20 @@ class PortfolioBacktester:
                     score = cand["conviction_score"]
                     atr_val = cand["atr"]
                     b_vol = cand["volume"]
+
+                    # Daily Trade Limit Check (Strictly max N intraday trade(s) per day)
+                    if daily_trades_count >= self.max_daily_trades:
+                        rejections.append(
+                            RejectionRecord(
+                                current_dt,
+                                sym,
+                                self.strategy.name,
+                                f"DAILY_TRADE_LIMIT_VETO (Today's limit of {self.max_daily_trades} trade(s) reached)",
+                                score,
+                                o_price,
+                            )
+                        )
+                        continue
 
                     if available_slots <= 0:
                         rejections.append(
@@ -849,6 +990,32 @@ class PortfolioBacktester:
                             )
                         )
                         break
+
+                    # Sector Blacklist / Whitelist Governance Check
+                    if self.sector_blacklist and sec in self.sector_blacklist:
+                        rejections.append(
+                            RejectionRecord(
+                                current_dt,
+                                sym,
+                                self.strategy.name,
+                                f"SECTOR_BLACKLIST_VETO (Sector '{sec}' is blacklisted)",
+                                score,
+                                o_price,
+                            )
+                        )
+                        continue
+                    if self.sector_whitelist and sec not in self.sector_whitelist:
+                        rejections.append(
+                            RejectionRecord(
+                                current_dt,
+                                sym,
+                                self.strategy.name,
+                                f"SECTOR_WHITELIST_VETO (Sector '{sec}' not in whitelist)",
+                                score,
+                                o_price,
+                            )
+                        )
+                        continue
 
                     # Sector Concentration Cap
                     sec_count = current_sector_counts.get(sec, 0)
@@ -881,14 +1048,32 @@ class PortfolioBacktester:
 
                     # Dual-Constraint Position Sizing & ATR Risk Model
                     sl_dist = max(0.5, round(atr_val * self.atr_sl_multiplier, 2))
+                    entry_p = snap_to_tick(o_price * (1.0 + self.slippage_pct))
+                    stop_loss_p = snap_to_tick(entry_p - sl_dist)
+
+                    # 1. Target 1 (Partial scale-out): 1.0x ATR
+                    tp1_dist = max(0.5, round(atr_val * self.atr_partial_tp_multiplier, 2))
+                    target_1_p = snap_to_tick(entry_p + tp1_dist)
+
+                    # 2. Target 2 (Runner target):
                     tp_mult = self.atr_tp_multiplier
                     if score >= 80.0:
                         tp_mult = round(self.atr_tp_multiplier * 1.3, 1)  # 2.6x on A+ momentum
-                    tp_dist = max(1.0, round(atr_val * tp_mult, 2))
 
-                    entry_p = snap_to_tick(o_price * (1.0 + self.slippage_pct))
-                    stop_loss_p = snap_to_tick(entry_p - sl_dist)
-                    target_p = snap_to_tick(entry_p + tp_dist)
+                    # Time-of-day runway decay multiplier:
+                    runway_mult = (
+                        0.75
+                        if (self.time_of_day_target_decay and bar_time >= dtime(13, 0))
+                        else 1.00
+                    )
+                    tp2_dist = max(1.0, round(atr_val * tp_mult * runway_mult, 2))
+                    target_p = snap_to_tick(entry_p + tp2_dist)
+
+                    # Upper Volatility Band Cap (Upper Bollinger Band 20, 2.0 sigma):
+                    if self.volatility_target_band_cap:
+                        upper_bb_val = float(cand.get("upper_bb", 0.0))
+                        if upper_bb_val > target_1_p:
+                            target_p = min(target_p, snap_to_tick(upper_bb_val))
 
                     # Conviction Scaling on slot budget
                     base_slot = (
@@ -979,6 +1164,7 @@ class PortfolioBacktester:
                         exit_p_entry = snap_to_tick(target_p * (1.0 - self.slippage_pct))
 
                     daily_orders_count += 1
+                    daily_trades_count += 1
 
                     if exit_on_entry_bar:
                         charges = calculate_indian_market_charges(
@@ -1041,6 +1227,10 @@ class PortfolioBacktester:
                             conglomerate=conglom,
                             vix_at_entry=vix_val,
                             nifty_regime_at_entry=regime_info["regime"],
+                            target_1=target_1_p,
+                            initial_quantity=planned_qty,
+                            partial_taken=False,
+                            breakeven_locked=False,
                         )
                         current_sector_counts[sec] = current_sector_counts.get(sec, 0) + 1
                         if conglom:

@@ -206,10 +206,31 @@ STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.015))
 TARGET_PCT = float(risk_cfg.get("target_pct", 0.030))
 TRAILING_STOP_LOSS = bool(risk_cfg.get("trailing_stop_loss", True))
 TRAILING_TRIGGER_PCT = float(risk_cfg.get("trailing_trigger_pct", 0.015))
-MAX_OPEN_POSITIONS = int(risk_cfg.get("max_open_positions", 3))
+MAX_OPEN_POSITIONS = int(risk_cfg.get("max_open_positions", 1))
+MAX_DAILY_TRADES = int(risk_cfg.get("max_daily_trades", 1))
 MIN_CONVICTION_SCORE = float(risk_cfg.get("min_conviction_score", 75.0))
 MAX_SECTOR_ALLOCATION = int(risk_cfg.get("max_sector_allocation", 2))
+SECTOR_BLACKLIST = [
+    str(s).strip()
+    for s in risk_cfg.get("sector_blacklist", ["Telecommunications & Digital Infrastructure"])
+]
+SECTOR_WHITELIST = [str(s).strip() for s in risk_cfg.get("sector_whitelist", [])]
 RANK_BY_CONVICTION = bool(risk_cfg.get("rank_by_conviction", True))
+
+# Dynamic Breakeven & Partial Profit Taking
+USE_PARTIAL_PROFIT = bool(institutional_cfg.get("use_partial_profit", True))
+PARTIAL_TP_RATIO = float(institutional_cfg.get("partial_tp_ratio", 0.50))
+ATR_PARTIAL_TP_MULTIPLIER = float(institutional_cfg.get("atr_partial_tp_multiplier", 1.0))
+USE_BREAKEVEN_LOCK = bool(institutional_cfg.get("use_breakeven_lock", True))
+BREAKEVEN_TRIGGER_ATR = float(institutional_cfg.get("breakeven_trigger_atr", 0.8))
+BREAKEVEN_BUFFER_PCT = float(institutional_cfg.get("breakeven_buffer_pct", 0.001))
+
+# Volatility-Adjusted Target Sizing
+USE_VOLATILITY_ADJUSTED_TARGETS = bool(
+    institutional_cfg.get("use_volatility_adjusted_targets", True)
+)
+VOLATILITY_TARGET_BAND_CAP = bool(institutional_cfg.get("volatility_target_band_cap", True))
+TIME_OF_DAY_TARGET_DECAY = bool(institutional_cfg.get("time_of_day_target_decay", True))
 
 # Institutional Quantitative Enhancements
 USE_VWAP_FILTER = bool(institutional_cfg.get("use_vwap_filter", True))

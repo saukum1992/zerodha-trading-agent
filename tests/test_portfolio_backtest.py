@@ -75,6 +75,7 @@ class TestPortfolioBacktester(unittest.TestCase):
             strategy=self.strategy,
             initial_capital=100_000.0,
             max_open_positions=3,
+            max_daily_trades=10,
             max_sector_allocation=5,  # Relax sector cap to isolate slot cap
             min_conviction_score=50.0,
             use_market_regime=False,
@@ -160,6 +161,7 @@ class TestPortfolioBacktester(unittest.TestCase):
             strategy=self.strategy,
             initial_capital=200_000.0,
             max_open_positions=5,
+            max_daily_trades=10,
             max_sector_allocation=2,  # Max 2 IT stocks
             use_market_regime=False,
             use_vwap_filter=False,
@@ -230,7 +232,7 @@ class TestPortfolioBacktester(unittest.TestCase):
         self.assertGreaterEqual(len(trades), 1)
 
         t = trades[0]
-        self.assertEqual(t.reason, "Stop Loss Hit")
+        self.assertIn(t.reason, ["Stop Loss Hit", "Breakeven Stop Hit"])
         # Exit price must be approximately 85.0 * (1 - 0.001) = 84.90 (snapped), strictly <= 85.0
         self.assertLessEqual(t.exit_price, 85.0)
 
@@ -254,6 +256,121 @@ class TestPortfolioBacktester(unittest.TestCase):
         # Strict chronological ordering: test start must be strictly greater than train end
         self.assertGreater(test_min_dt, train_max_dt)
         self.assertEqual(len(in_sample["SYM1"]) + len(out_sample["SYM1"]), 100)
+
+    def test_sector_blacklist_veto(self):
+        """
+        Verify that stocks in blacklisted sectors are vetoed with SECTOR_BLACKLIST_VETO.
+        """
+        df = create_synthetic_intraday_df(bars_count=10, base_price=500.0)
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            sector_blacklist=["Telecommunications & Digital Infrastructure"],
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+        # BHARTIARTL maps to Telecommunications & Digital Infrastructure
+        res = backtester.run({"BHARTIARTL": df})
+        rejections = res["rejections"]
+        blacklist_vetoes = [r for r in rejections if "SECTOR_BLACKLIST_VETO" in r.reason]
+        self.assertGreaterEqual(len(blacklist_vetoes), 1)
+        self.assertEqual(len(res["trades"]), 0)
+
+    def test_partial_profit_and_breakeven_lock(self):
+        """
+        Verify that when price reaches Target 1 (+1.0x ATR), a 50% partial exit executes,
+        records 'Target 1 Hit (Partial 50% Profit)', and locks Stop-Loss to Breakeven.
+        """
+        dates = pd.date_range(
+            start="2026-11-20 09:15:00", periods=6, freq="15min", tz="Asia/Kolkata"
+        )
+        # Bar 0: Warmup
+        # Bar 1: Entry @ Open=100.0. ATR ~ 2.0. SL ~ 97.6, Target 1 ~ 102.0, Target 2 ~ 104.0
+        # Bar 2: High touches 102.5 (triggers Target 1 partial profit)
+        # Bar 3: Low pulls back to 100.0 (touches Breakeven SL)
+        df = pd.DataFrame(
+            {
+                "Open": [100.0, 100.0, 101.0, 101.5, 100.0, 99.0],
+                "High": [101.0, 101.0, 103.0, 102.0, 100.5, 99.5],
+                "Low": [99.0, 99.5, 100.5, 100.0, 98.5, 98.0],
+                "Close": [100.0, 100.5, 102.0, 100.2, 99.0, 98.5],
+                "Volume": [50000] * 6,
+            },
+            index=dates,
+        )
+
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=100_000.0,
+            use_partial_profit=True,
+            partial_tp_ratio=0.50,
+            atr_partial_tp_multiplier=1.0,
+            use_breakeven_lock=True,
+            breakeven_trigger_atr=0.8,
+            breakeven_buffer_pct=0.001,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+
+        res = backtester.run({"TEST_STOCK": df})
+        trades = res["trades"]
+        self.assertGreaterEqual(len(trades), 1)
+
+        # Check that partial profit taking was recorded
+        partial_trades = [t for t in trades if "Target 1 Hit (Partial 50% Profit)" in t.reason]
+        self.assertEqual(len(partial_trades), 1)
+        self.assertGreater(partial_trades[0].net_pnl, 0.0)
+
+        # Check second trade exited at Breakeven Stop or Stop Loss
+        if len(trades) >= 2:
+            self.assertIn(trades[1].reason, ["Breakeven Stop Hit", "Stop Loss Hit"])
+            self.assertGreaterEqual(trades[1].exit_price, 99.5)
+
+    def test_max_one_trade_per_day(self):
+        """
+        Verify that only 1 intraday trade is permitted per calendar day.
+        Subsequent valid setups on the same day are rejected with DAILY_TRADE_LIMIT_VETO.
+        """
+        symbols = ["STOCK_1", "STOCK_2"]
+        dfs = {
+            sym: create_synthetic_intraday_df(base_price=100.0 * (i + 1))
+            for i, sym in enumerate(symbols)
+        }
+        backtester = PortfolioBacktester(
+            strategy=self.strategy,
+            initial_capital=100_000.0,
+            max_open_positions=1,
+            max_daily_trades=1,
+            use_market_regime=False,
+            use_vwap_filter=False,
+            use_adx_filter=False,
+            use_volume_filter=False,
+            use_friction_gate=False,
+            min_conviction_score=0.0,
+            entry_start_time=dtime(9, 15),
+            entry_end_time=dtime(15, 0),
+            midday_start_time=dtime(15, 0),
+            midday_end_time=dtime(15, 0),
+        )
+        res = backtester.run(dfs)
+        self.assertEqual(len(res["trades"]), 1)
+        daily_vetoes = [r for r in res["rejections"] if "DAILY_TRADE_LIMIT_VETO" in r.reason]
+        self.assertGreater(len(daily_vetoes), 0)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,13 @@ class TestPaperSlippageAndFriction(unittest.TestCase):
         src.intraday.risk_manager.DATA_DIR = cls.orig_rm_data
         cls.test_dir.cleanup()
 
+    def setUp(self):
+        for f in self.temp_path.glob("*.json"):
+            try:
+                f.unlink()
+            except Exception:
+                pass
+
     def test_paper_fill_prices_slipped_and_snapped_to_tick(self):
         """
         Verify that BUY orders slip upward and SELL orders slip downward,

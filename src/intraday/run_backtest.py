@@ -212,6 +212,7 @@ def run_portfolio_backtest_cli(
             initial_capital=initial_capital,
             daily_budget=initial_capital,
             max_open_positions=config.MAX_OPEN_POSITIONS,
+            max_daily_trades=config.MAX_DAILY_TRADES,
             mis_leverage_multiplier=config.MIS_LEVERAGE_MULTIPLIER,
             max_risk_per_trade=config.MAX_RISK_PER_TRADE,
             max_daily_loss=config.MAX_DAILY_LOSS,
@@ -230,6 +231,17 @@ def run_portfolio_backtest_cli(
             volume_multiplier=config.VOLUME_MULTIPLIER,
             use_market_regime=config.USE_MARKET_REGIME,
             min_conviction_score=config.MIN_CONVICTION_SCORE,
+            sector_blacklist=config.SECTOR_BLACKLIST,
+            sector_whitelist=config.SECTOR_WHITELIST,
+            use_partial_profit=config.USE_PARTIAL_PROFIT,
+            partial_tp_ratio=config.PARTIAL_TP_RATIO,
+            atr_partial_tp_multiplier=config.ATR_PARTIAL_TP_MULTIPLIER,
+            use_breakeven_lock=config.USE_BREAKEVEN_LOCK,
+            breakeven_trigger_atr=config.BREAKEVEN_TRIGGER_ATR,
+            breakeven_buffer_pct=config.BREAKEVEN_BUFFER_PCT,
+            use_volatility_adjusted_targets=config.USE_VOLATILITY_ADJUSTED_TARGETS,
+            volatility_target_band_cap=config.VOLATILITY_TARGET_BAND_CAP,
+            time_of_day_target_decay=config.TIME_OF_DAY_TARGET_DECAY,
         )
         res = bt.run(out_sample_dfs, benchmark_df=out_bench, vix_df=out_vix)
         bt.export_results_to_disk(res)

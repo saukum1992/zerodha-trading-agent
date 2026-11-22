@@ -168,30 +168,31 @@ To eliminate data-mining and selection bias (where individual stocks pick whiche
 
 The simulation enforces complete **Live-Gate Parity** with the production `PreTradeValidator`:
 * **Chronological Walk-Forward Partitioning**: 60% Train in-sample / 40% Test out-of-sample with frozen strategy parameters. No future data leakage.
-* **Concurrent Position & Allocation Caps**: Max 3 concurrent positions, max ₹51,400 per stock slot (concentrating capital to combat Zerodha ₹20 brokerage drag).
-* **Sector & Conglomerate Group Caps**: Max 2 positions per sector, max 1 position per conglomerate (e.g., Tata Group, Reliance Group).
+* **Concurrent Position & Allocation Caps**: Max 1 concurrent position, strictly max 1 intraday trade per day (`max_open_positions = 1`, `max_daily_trades = 1`) to eliminate statutory flat brokerage churning.
+* **Sector & Conglomerate Group Caps**: Max 2 positions per sector, max 1 position per conglomerate, plus active sector whitelist and blacklist governance.
+* **Execution & Profit Architecture**: Dynamic Breakeven lock (+0.1% buffer once profit reaches +0.8x ATR), Partial Profit Taking (50% scale-out at Target 1), and Volatility-Adjusted Target Sizing with Bollinger Band upper limits and late-day runway decay.
 * **Deterministic Risk Gates**: Mandatory VWAP support ($Price \ge VWAP$), Wilder's ADX trend strength ($\ge 22.0$), 20-SMA Relative Volume ($\ge 1.25\times$), 15m candle turnover ($\ge ₹5,00,000$), NIFTY 50 Macro Regime filter (halts on intraday downtrend or opening gap-down $>0.75\%$), India VIX Governor ($>22.0$ cuts budget 50%), Corporate Action blackout & unadjusted gap guards, and Multi-Factor Conviction Hurdle ($\ge 70.0$).
 * **Friction & Execution Reality**: 0.05% slippage each side snapped to ₹0.05 ticks, conservative gap-through stop-loss execution ($\min(\text{open}, \text{SL}) \times (1 - \text{slip})$), full statutory Indian equity charges (₹20 flat brokerage, STT, NSE transaction charges, SEBI turnover fees with 18% GST base, stamp duty; ~₹65/trade drag), and intraday MTM daily loss kill-switch (locks day at -₹2,000 cumulative loss).
 
-#### Out-of-Sample (OOS) Strategy Comparison (40% Test Window | Frozen Parameters | ₹100,000 Initial Capital):
+#### Out-of-Sample (OOS) Strategy Comparison (40% Test Window | Frozen Parameters | ₹100,000 Initial Capital | Max 1 Trade / Day):
 
 | Strategy | Trades | Win Rate % | Profit Factor | Expectancy (₹/Trade) | Gross P&L | Statutory Charges | Net Realized P&L | Net ROI % | Max Drawdown % | Edge Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **SuperTrend (10, 3.0)** | 81 | 38.3% | 0.99 | -₹66.99 | -₹187.50 | ₹5,238.65 | **-₹5,426.15** | -5.43% | 8.61% | Negative ❌ |
-| **Ensemble Consensus** | 69 | 39.1% | 0.89 | -₹87.32 | -₹1,557.15 | ₹4,467.90 | **-₹6,025.05** | -6.03% | 9.85% | Negative ❌ |
-| **EMA Crossover (9, 21)** | 74 | 39.2% | 0.88 | -₹90.86 | -₹1,845.95 | ₹4,877.50 | **-₹6,723.45** | -6.72% | 9.21% | Negative ❌ |
+| **Ensemble Consensus** | 20 | **60.0%** | **1.69** | **+₹3.23** | **+₹1,195.75** | ₹1,131.10 | **+₹64.65** | **+0.06%** | **2.31%** | **Profitable (Net of Cost) ✅** |
+| **EMA Crossover (9, 21)** | 20 | **60.0%** | **1.69** | **+₹3.23** | **+₹1,195.75** | ₹1,131.10 | **+₹64.65** | **+0.06%** | **2.31%** | **Profitable (Net of Cost) ✅** |
+| **SuperTrend (10, 3.0)** | 20 | 55.0% | 1.28 | -₹20.57 | +₹605.30 | ₹1,016.61 | **-₹411.31** | -0.41% | 2.70% | Slight Friction Drag ⚠️ |
 | **RSI Mean Reversion (14, 30, 70)** | 0 | N/A | N/A | N/A | ₹0.00 | ₹0.00 | **₹0.00** | 0.00% | 0.00% | Vetoed (0 trades) |
 
 #### Full Live-Gate Parity Diagnostic (Ensemble Out-of-Sample Veto Breakdown):
-During the 40% out-of-sample window, the deterministic risk gates evaluated thousands of potential setups and systematically blocked **4,166 sub-optimal entries**:
-- `VWAP_VETO`: **1,746** candidates blocked (price trading below intraday institutional VWAP).
-- `VOLUME_VETO`: **939** candidates blocked (candle volume failed $1.25\times$ 20-period volume SMA).
-- `ADX_CHOP_VETO`: **577** candidates blocked (Wilder's ADX $< 22.0$ signaling sideways chop).
-- `MACRO_REGIME_BEARISH`: **416** candidates blocked (NIFTY 50 benchmark in sustained intraday downtrend).
-- `FRICTION_VETO`: **356** candidates blocked (expected ATR profit $< 5\times$ statutory roundtrip transaction costs).
-- `CONVICTION_HURDLE`: **121** candidates blocked (composite multi-factor conviction score $< 70.0$).
-- `MAX_POSITIONS_REACHED`: **7** candidates blocked (all 3 shared portfolio slots fully occupied).
-- `SECTOR_CAP_REACHED`: **4** candidates blocked (already holding 2 positions in the same sector).
+During the 40% out-of-sample window, the deterministic risk gates evaluated thousands of potential setups and systematically blocked **4,464 sub-optimal entries**:
+- VWAP_VETO: **1,884** candidates blocked (price trading below intraday institutional VWAP).
+- VOLUME_VETO: **1,109** candidates blocked (candle volume failed .25\times$ 20-period volume SMA).
+- ADX_CHOP_VETO: **624** candidates blocked (Wilder's ADX $< 22.0$ signaling sideways chop).
+- MACRO_REGIME_BEARISH: **416** candidates blocked (NIFTY 50 benchmark in sustained intraday downtrend).
+- DAILY_TRADE_LIMIT_VETO: **294** candidates blocked (today's limit of 1 trade reached; disciplined selectivity).
+- CONVICTION_HURDLE: **80** candidates blocked (composite multi-factor conviction score $< 70.0$).
+- COOLDOWN_VETO: **22** candidates blocked (symbol post-exit cooldown active).
+- ALREADY_HOLDING: **21** candidates blocked (symbol already in active portfolio).
 
 All simulation runs automatically persist granular, audit-ready artifacts to `data/backtest/`:
 * `trades_{strategy}_{period}.csv` & `.json`: Every trade with entry/exit timestamps, fill prices, slippage, and itemized taxes.

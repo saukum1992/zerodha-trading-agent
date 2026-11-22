@@ -81,8 +81,9 @@ margin_utilization_pct = 0.90   # 90% deployment buffer
 # 2X MIS Leverage Multiplier: deploys 2x buying power across concentrated slots
 mis_leverage_multiplier = 2.0
 
-# Capital concentrated into 3 slots (~₹51,400 per stock) to slash Zerodha ₹20 brokerage drag
-max_open_positions = 3
+# Capital concentrated into 1 slot to slash Zerodha flat brokerage drag and enforce highest conviction setup
+max_open_positions = 1
+max_daily_trades = 1
 
 # Minimum Composite Conviction Hurdle (0 to 100): only A+ setups execute
 min_conviction_score = 75.0

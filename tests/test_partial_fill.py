@@ -133,6 +133,7 @@ class TestSideAwarePartialFill(unittest.TestCase):
         Verify that when a BUY order partially fills and is cancelled,
         OrderManager auto-flattens by selling the filled shares immediately.
         """
+        self.mock_kite.positions = MagicMock(return_value={"net": []})
         self.mock_kite.filled_quantity = 3
         self.mock_kite.average_price = 998.0
 

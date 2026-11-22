@@ -94,8 +94,10 @@ class OrderManager:
 
         # Operational Execution Guardrails
         self.max_daily_orders = 30
+        self.max_daily_trades = config.MAX_DAILY_TRADES
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.orders_today_count = 0
+        self.trades_today_count = 0
         self.orders_today_date = datetime.now(IST).date()
         self.cooldown_tracker: dict[str, datetime] = {}
         self.cooldown_duration_minutes = 30
@@ -426,11 +428,18 @@ class OrderManager:
             except Exception:
                 deployed_capital = 0.0
 
-        # Date rollover check for daily order count
+        # Date rollover check for daily order and trade count
         now_date = datetime.now(IST).date()
         if now_date > self.orders_today_date:
             self.orders_today_count = 0
+            self.trades_today_count = 0
             self.orders_today_date = now_date
+
+        # Daily Trade Limit Guardrail (Applies ONLY to BUY entries; SELL exits are strictly exempt)
+        if transaction_type.upper() == "BUY" and self.trades_today_count >= self.max_daily_trades:
+            msg = f"Order rejected: Daily BUY trade limit reached ({self.trades_today_count}/{self.max_daily_trades}) for {self.orders_today_date}."
+            print(f"[RMS BLOCKED] {msg}")
+            return {"status": "rejected", "reason": msg}
 
         # Daily Order Count Guardrail (Applies ONLY to BUY entries; SELL exits are strictly exempt)
         if transaction_type.upper() == "BUY" and self.orders_today_count >= self.max_daily_orders:
@@ -518,6 +527,7 @@ class OrderManager:
             conglomerate_group=cand_group,
             available_margin=available_margin,
             deployed_capital=deployed_capital,
+            trades_today_count=self.trades_today_count,
         )
 
         if not intent_approved:
@@ -557,6 +567,9 @@ class OrderManager:
                 f"   {transaction_type.upper()} {quantity}x {symbol} @ ₹{fill_price:,.2f} ({product}) [Slipped {slip_pct * 100:.3f}%]"
             )
             print("=" * 55)
+            if transaction_type.upper() == "BUY":
+                self.trades_today_count += 1
+
             return {
                 "status": "success",
                 "order_id": order_id,
@@ -828,6 +841,9 @@ class OrderManager:
                         "order_id": order_id,
                         "mode": "LIVE",
                     }
+
+            if transaction_type.upper() == "BUY":
+                self.trades_today_count += 1
 
             return {
                 "status": "success",
