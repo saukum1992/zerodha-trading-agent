@@ -7,7 +7,6 @@ before any order intent is submitted to the broker.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import pytz
@@ -40,7 +39,9 @@ class PreTradeValidator:
     Produces an approved order intent or explicit fail-closed rejection.
     """
 
-    def __init__(self, mode: str = config.TRADING_MODE, kite_client: Any = None, risk_manager: Any = None):
+    def __init__(
+        self, mode: str = config.TRADING_MODE, kite_client: Any = None, risk_manager: Any = None
+    ):
         self.mode = mode.upper()
         self.kite = kite_client
         self.risk_manager = risk_manager
@@ -77,7 +78,10 @@ class PreTradeValidator:
         # Rule 2: Complete Sector Mapping Requirement (No silent 'General' catch-all)
         clean_sec = intent.sector.strip()
         if not clean_sec or clean_sec == "General":
-            return False, f"Sector Governance Veto: Unmapped sector for {intent.symbol}. Complete sector mapping required."
+            return (
+                False,
+                f"Sector Governance Veto: Unmapped sector for {intent.symbol}. Complete sector mapping required.",
+            )
 
         # Rule 3: Sector Concentration Limit
         if sector_counts:

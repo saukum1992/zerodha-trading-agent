@@ -133,8 +133,13 @@ sequenceDiagram
     Agent->>RMS: Verify Capital (₹51.4k Slot, Max Risk ₹600, Kill-Switch ₹2,000)
     RMS-->>Agent: RMS Checks PASSED
     alt LIVE Mode
-        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGYXXXXX")
-        Kite-->>Agent: Entry Order ID = 10001
+        Agent->>Kite: Check orders() for deterministic tag AGY<hash> (Idempotency)
+        alt Tag Found
+            Kite-->>Agent: Adopt existing order ID without duplicate placement
+        else Tag Not Found
+            Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGY<hash>")
+            Kite-->>Agent: Entry Order ID = 10001
+        end
         Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
         Kite-->>Agent: Exchange SL-Limit Order ID = 10002
     else PAPER Mode

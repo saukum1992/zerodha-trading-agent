@@ -73,9 +73,12 @@ def fetch_account_and_holdings():
         print("-" * 50)
         print(f"Total Portfolio Cost   : INR {total_investment:,.2f}")
         print(f"Current Portfolio Value: INR {current_value:,.2f}")
-        print(
-            f"Total Unrealized P&L   : INR {total_pnl:,.2f} ({((total_pnl / total_investment) * 100 if total_investment else 0):.2f}%)"
+        ret_pct = (
+            ((float(total_pnl) / float(total_investment)) * 100)
+            if float(total_investment) > 0
+            else 0.0
         )
+        print(f"Total Unrealized P&L   : INR {total_pnl:,.2f} ({ret_pct:.2f}%)")
         print("=" * 50)
 
     # 4. Intraday / Open Positions

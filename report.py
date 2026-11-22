@@ -33,8 +33,12 @@ def generate_report():
     if not trades and not active_positions:
         print("\nNo paper trades recorded yet.")
         print("\n" + "!" * 80)
-        print("⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size (0 < 30 recommended).")
-        print("   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions.")
+        print(
+            "⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size (0 < 30 recommended)."
+        )
+        print(
+            "   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions."
+        )
         print("!" * 80)
         print("\nTo start running the paper trading agent:")
         print("  python trade.py live\n")
@@ -119,8 +123,12 @@ def generate_report():
 
     if total_trades < 30:
         print("\n" + "!" * 80)
-        print(f"⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size ({total_trades} < 30 recommended).")
-        print("   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions.")
+        print(
+            f"⚠️  STATISTICAL CONFIDENCE WARNING: Insufficient paper trade sample size ({total_trades} < 30 recommended)."
+        )
+        print(
+            "   Live capital deployment must remain disabled until >= 30 closed trades are accumulated across live market sessions."
+        )
         print("!" * 80)
 
     if trades:

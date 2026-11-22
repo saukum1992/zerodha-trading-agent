@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
+Features deterministic idempotent order execution with sha1 client tags, timeout recovery, and pre-trade risk controls.
 
 Usage:
   python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
@@ -33,6 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
+   Execution Gateway: Idempotent sha1 tags, timeout recovery & PreTradeValidator
 =============================================================================
 All settings are configured in: config.toml
 
@@ -291,7 +293,9 @@ def cmd_backtest(symbol: str = "ALL", period: str = "60d", interval: str = "15m"
     from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
 
     if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-        print(f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})...")
+        print(
+            f"\nRunning 15-minute intraday backtest across all stocks in stocks.md ({period}, {interval})..."
+        )
         run_batch_backtest_cli(period=period, interval=interval)
     else:
         print(f"\nRunning 15-minute intraday backtest on {symbol} across {period}...")

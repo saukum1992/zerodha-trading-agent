@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytz
+
 # -----------------------------------------------------------------------------
 # Official Indian Stock Exchange (NSE / BSE) Trading Holidays (2024 - 2028)
 # -----------------------------------------------------------------------------
@@ -216,7 +218,11 @@ BASELINE_EVENT_FIXTURE_SCHEDULE: dict[str, list[dict[str, str]]] = {
         {"date": "2026-11-07", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
         {"date": "2027-02-10", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
         {"date": "2027-05-14", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results & Dividend"},
-        {"date": "2027-07-09", "type": "DIVIDEND", "desc": "Final Dividend - Rs 21.10 per share (Ex-Date)"},
+        {
+            "date": "2027-07-09",
+            "type": "DIVIDEND",
+            "desc": "Final Dividend - Rs 21.10 per share (Ex-Date)",
+        },
     ],
     "HEROMOTOCO": [
         {"date": "2026-11-12", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
@@ -261,13 +267,21 @@ BASELINE_EVENT_FIXTURE_SCHEDULE: dict[str, list[dict[str, str]]] = {
     ],
     "INFY": [
         {"date": "2026-10-16", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
-        {"date": "2026-10-28", "type": "DIVIDEND", "desc": "Interim Dividend - Rs 21.50 per share (Ex-Date)"},
+        {
+            "date": "2026-10-28",
+            "type": "DIVIDEND",
+            "desc": "Interim Dividend - Rs 21.50 per share (Ex-Date)",
+        },
         {"date": "2027-01-15", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
         {"date": "2027-04-16", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"},
     ],
     "TCS": [
         {"date": "2026-10-10", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
-        {"date": "2026-10-18", "type": "DIVIDEND", "desc": "Interim Dividend - Rs 10.00 per share (Ex-Date)"},
+        {
+            "date": "2026-10-18",
+            "type": "DIVIDEND",
+            "desc": "Interim Dividend - Rs 10.00 per share (Ex-Date)",
+        },
         {"date": "2027-01-12", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
         {"date": "2027-04-12", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"},
     ],
@@ -440,7 +454,9 @@ class CorporateActionCalendar:
                                 purpose = item.get("purpose", "Board Meeting")
                                 if meeting_date:
                                     try:
-                                        parsed_d = datetime.strptime(meeting_date, "%d-%b-%Y").strftime("%Y-%m-%d")
+                                        parsed_d = datetime.strptime(
+                                            meeting_date, "%d-%b-%Y"
+                                        ).strftime("%Y-%m-%d")
                                     except Exception:
                                         parsed_d = meeting_date
                                     p_up = purpose.upper()
@@ -472,13 +488,19 @@ class CorporateActionCalendar:
                             sym = str(item.get("symbol", "")).upper().strip()
                             if sym in symbols_data:
                                 ex_date = item.get("exDate", "") or item.get("ex_date", "")
-                                purpose = item.get("purpose", "") or item.get("subject", "Corporate Action")
+                                purpose = item.get("purpose", "") or item.get(
+                                    "subject", "Corporate Action"
+                                )
                                 if ex_date:
                                     try:
-                                        parsed_d = datetime.strptime(ex_date, "%d-%b-%Y").strftime("%Y-%m-%d")
+                                        parsed_d = datetime.strptime(ex_date, "%d-%b-%Y").strftime(
+                                            "%Y-%m-%d"
+                                        )
                                     except Exception:
                                         try:
-                                            parsed_d = datetime.strptime(ex_date, "%d-%m-%Y").strftime("%Y-%m-%d")
+                                            parsed_d = datetime.strptime(
+                                                ex_date, "%d-%m-%Y"
+                                            ).strftime("%Y-%m-%d")
                                         except Exception:
                                             parsed_d = ex_date
                                     p_up = purpose.upper()
@@ -504,7 +526,9 @@ class CorporateActionCalendar:
 
             # If both endpoints failed, fail closed
             if not bm_ok and not ca_ok:
-                err_summary = "; ".join(fetch_errors) or "All NSE corporate action endpoints unreachable"
+                err_summary = (
+                    "; ".join(fetch_errors) or "All NSE corporate action endpoints unreachable"
+                )
                 return False, {}, f"Failed to fetch live corporate actions from NSE ({err_summary})"
 
             # Deduplicate events for each symbol by (date, type, desc)
@@ -641,7 +665,11 @@ class CorporateActionCalendar:
             cached_cal = _CACHED_CORP_CALENDARS[active_mode]
             cached_meta = cached_cal.get("meta", {})
             is_valid, _ = cls.validate_metadata(cached_meta, mode=active_mode)
-            if is_valid and cached_meta.get("last_updated") == today_str and cached_meta.get("status") == "VALID":
+            if (
+                is_valid
+                and cached_meta.get("last_updated") == today_str
+                and cached_meta.get("status") == "VALID"
+            ):
                 return cached_cal
 
         # 2. Disk mode-isolated cache file
@@ -670,7 +698,9 @@ class CorporateActionCalendar:
 
         if is_live:
             # LIVE MODE: Strictly FAIL CLOSED if exchange feed cannot be verified
-            print(f"[RMS BLOCKED] {reason}. Failing closed to prevent unmonitored risk in LIVE mode.")
+            print(
+                f"[RMS BLOCKED] {reason}. Failing closed to prevent unmonitored risk in LIVE mode."
+            )
             failed_cal = {
                 "meta": {
                     "source": "FAILED",

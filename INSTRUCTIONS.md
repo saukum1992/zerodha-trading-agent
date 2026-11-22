@@ -129,6 +129,16 @@ source_file = "stocks.md"
 
 ---
 
+## 🛡️ Idempotent Execution & Pre-Trade Safety Gateway
+
+All order calls in LIVE mode strictly enforce institutional safety:
+* **Deterministic sha1 Client Tags**: Every order tag is generated as `"AGY" + sha1(f"{IST date}|{symbol}|{side}|{product}|{idempotency_key}").hexdigest()[:14].upper()` (fits Zerodha's 20-character alphanumeric limit).
+* **Pre-Dispatch Duplicate Check**: Queries `kite.orders()` before dispatch; adopts existing orders without placing duplicates.
+* **Timeout Recovery**: Catches network disruptions, waits 1s, and re-queries orders by tag to adopt exchange-accepted orders.
+* **Pending Reconcile Locks**: If an order status is unconfirmed (`unknown`), the symbol is locked against re-entry until `reconcile_with_broker()` synchronizes ground-truth exchange positions.
+
+---
+
 ## 📈 Stock Watchlist (`stocks.md`)
 
 The active watchlist is defined in [stocks.md](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/stocks.md). It is filtered to **33 liquid stocks** (share prices $\le ₹2,500$ + all stocks held in your Zerodha portfolio):

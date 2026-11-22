@@ -367,6 +367,12 @@ class SwingTradingEngine:
                 break
 
             symbol = cand["symbol"]
+            if self.order_mgr.is_pending_reconcile(symbol):
+                print(
+                    f"[Swing Reconcile Lock] Order for {symbol} is unknown pending broker reconciliation. Skipping."
+                )
+                continue
+
             curr_price = cand["current_price"]
             quantity = int(slot_budget // curr_price)
 
@@ -415,8 +421,15 @@ class SwingTradingEngine:
                     sector=config.KNOWN_SECTOR_MAP.get(symbol, ""),
                     conviction_score=cand.get("conviction_score", 75.0),
                     reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
+                    idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
                 )
-                if order_res.get("status") != "success":
+                if order_res.get("status") == "unknown":
+                    print(
+                        f"[Swing Engine] Order for {symbol} returned UNKNOWN status. Blocked pending broker reconciliation."
+                    )
+                    self.order_mgr.pending_reconcile_symbols.add(symbol)
+                    continue
+                elif order_res.get("status") != "success":
                     print(
                         f"[Swing Engine] Order rejected by OrderManager: {order_res.get('reason')}. Skipping position recording."
                     )

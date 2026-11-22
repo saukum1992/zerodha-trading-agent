@@ -89,9 +89,7 @@ class TestAuditFixes(unittest.TestCase):
         rm = RiskManager(mode="PAPER", daily_budget=100000.0, max_daily_loss=2000.0)
         rm.state_file = self.temp_path / "rms_state_paper.json"
 
-        active_pos = {
-            "INFY": {"quantity": 10, "entry_price": 1000.0}
-        }
+        active_pos = {"INFY": {"quantity": 10, "entry_price": 1000.0}}
         mock_kite = MagicMock()
         mock_kite.quote.side_effect = RuntimeError("Price feed unavailable")
 
@@ -166,6 +164,7 @@ class TestAuditFixes(unittest.TestCase):
 
         # Simulate 3 active positions already on file
         import json
+
         with open(om.positions_log_file, "w") as f:
             json.dump({"M&M": {}, "INFY": {}, "RELIANCE": {}}, f)
 
@@ -184,7 +183,9 @@ class TestAuditFixes(unittest.TestCase):
         Verifies that when the NSE announcements feed fails or times out,
         check_symbol_regulatory_flags fails closed (has_critical_issue=True).
         """
-        with patch("src.common.news.nse_disclosures._nse_fetcher.fetch_disclosures_with_status") as mock_fetch:
+        with patch(
+            "src.common.news.nse_disclosures._nse_fetcher.fetch_disclosures_with_status"
+        ) as mock_fetch:
             mock_fetch.return_value = ([], "FAILED", "504 Gateway Timeout")
 
             res = check_symbol_regulatory_flags("INFY")
@@ -223,7 +224,9 @@ class TestAuditFixes(unittest.TestCase):
                 "INFY": {"status": "VALID", "events": []},
             },
         }
-        with patch("src.common.events.CorporateActionCalendar.load_calendar", return_value=mock_live_cal):
+        with patch(
+            "src.common.events.CorporateActionCalendar.load_calendar", return_value=mock_live_cal
+        ):
             # 1. Rejected when available_margin is 0.0
             rejected, reason = validator.validate_intent(intent=intent, available_margin=0.0)
             self.assertFalse(rejected)
@@ -272,13 +275,17 @@ class TestAuditFixes(unittest.TestCase):
         self.assertFalse(is_bo)
 
         # 2. Mapped symbol (INFY) during earnings date (2026-10-16) -> VALID, True (Blackout)
-        is_bo_hit, status_hit, reason_hit = is_corporate_action_blackout("INFY", target_date=date(2026, 10, 16))
+        is_bo_hit, status_hit, reason_hit = is_corporate_action_blackout(
+            "INFY", target_date=date(2026, 10, 16)
+        )
         self.assertEqual(status_hit, "VALID")
         self.assertTrue(is_bo_hit)
         self.assertIn("Q2 FY27 Financial Results", reason_hit)
 
         # 3. Unmapped / unverified symbol -> FAILED (fails closed)
-        is_bo_unmapped, status_unmapped, reason_unmapped = is_corporate_action_blackout("RANDOM_CORP_XYZ")
+        is_bo_unmapped, status_unmapped, reason_unmapped = is_corporate_action_blackout(
+            "RANDOM_CORP_XYZ"
+        )
         self.assertEqual(status_unmapped, "FAILED")
         self.assertIn("unverified or unavailable", reason_unmapped)
 
@@ -294,7 +301,9 @@ class TestAuditFixes(unittest.TestCase):
             "source": "NSE_CORPORATE_ACTIONS_OFFICIAL",
             "last_updated": "2026-01-01",
         }
-        valid, reason = CorporateActionCalendar.validate_metadata(stale_meta, target_date=date(2026, 11, 22))
+        valid, reason = CorporateActionCalendar.validate_metadata(
+            stale_meta, target_date=date(2026, 11, 22)
+        )
         self.assertFalse(valid)
         self.assertIn("STALE", reason)
 
@@ -303,7 +312,9 @@ class TestAuditFixes(unittest.TestCase):
             "source": "RANDOM_BLOG_SCRAPER",
             "last_updated": "2026-11-20",
         }
-        valid_src, reason_src = CorporateActionCalendar.validate_metadata(untrusted_meta, target_date=date(2026, 11, 22))
+        valid_src, reason_src = CorporateActionCalendar.validate_metadata(
+            untrusted_meta, target_date=date(2026, 11, 22)
+        )
         self.assertFalse(valid_src)
         self.assertIn("Invalid or untrusted corporate actions source", reason_src)
 
@@ -322,7 +333,10 @@ class TestAuditFixes(unittest.TestCase):
             self.assertIn("net_institutional_cr", flows)
 
         # 2. Fail-closed test: simulate network failure when cache file does not exist
-        with patch("src.common.market_regime.FII_DII_CACHE_FILE", self.temp_path / "non_existent_cache.json"):
+        with patch(
+            "src.common.market_regime.FII_DII_CACHE_FILE",
+            self.temp_path / "non_existent_cache.json",
+        ):
             with patch("requests.Session") as mock_session_cls:
                 mock_s = MagicMock()
                 mock_s.get.side_effect = RuntimeError("503 Service Unavailable")
@@ -363,7 +377,9 @@ class TestAuditFixes(unittest.TestCase):
             "last_updated": date.today().strftime("%Y-%m-%d"),
             "status": "VALID",
         }
-        is_valid_live, reason_live = CorporateActionCalendar.validate_metadata(fixture_meta, mode="LIVE")
+        is_valid_live, reason_live = CorporateActionCalendar.validate_metadata(
+            fixture_meta, mode="LIVE"
+        )
         self.assertFalse(is_valid_live)
         self.assertIn("prohibited in LIVE", reason_live)
 
@@ -376,7 +392,11 @@ class TestAuditFixes(unittest.TestCase):
             CorporateActionCalendar.build_baseline_fixture(mode="LIVE")
 
         # 3. load_calendar(mode='LIVE') fails closed when NSE is offline
-        with patch.object(CorporateActionCalendar, "fetch_from_nse", return_value=(False, {}, "NSE 503 Unavailable")):
+        with patch.object(
+            CorporateActionCalendar,
+            "fetch_from_nse",
+            return_value=(False, {}, "NSE 503 Unavailable"),
+        ):
             # Ensure no valid live file exists
             live_file = get_corporate_actions_file("LIVE")
             if live_file.exists():
@@ -430,8 +450,8 @@ class TestAuditFixes(unittest.TestCase):
         Verifies that PreTradeValidator(mode='LIVE') strictly fails closed
         if corporate actions rely on BASELINE_FIXTURE_OFFLINE.
         """
-        from src.common.pre_trade import OrderIntent, PreTradeValidator
         from src.common.events import CorporateActionCalendar
+        from src.common.pre_trade import OrderIntent, PreTradeValidator
 
         validator = PreTradeValidator(mode="LIVE")
         intent = OrderIntent(
@@ -446,7 +466,11 @@ class TestAuditFixes(unittest.TestCase):
         # If live calendar is unavailable or failed, PreTradeValidator must fail closed
         with patch.object(CorporateActionCalendar, "load_calendar") as mock_load:
             mock_load.return_value = {
-                "meta": {"source": "BASELINE_FIXTURE_OFFLINE", "status": "VALID", "last_updated": date.today().strftime("%Y-%m-%d")},
+                "meta": {
+                    "source": "BASELINE_FIXTURE_OFFLINE",
+                    "status": "VALID",
+                    "last_updated": date.today().strftime("%Y-%m-%d"),
+                },
                 "symbols": {"INFY": {"status": "VALID", "events": []}},
             }
             approved, reason = validator.validate_intent(intent)

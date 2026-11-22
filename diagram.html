@@ -200,8 +200,13 @@
                     Agent->>RMS: Validate (Budget, Risk ₹600, Daily Loss ₹2,000)
                     RMS-->>Agent: RMS Checks PASSED
                     alt LIVE Mode
-                        Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGYXXXXX")
-                        Kite-->>Agent: Entry Order ID = 10001
+                        Agent->>Kite: Check orders() for tag AGY<hash> (Idempotency)
+                        alt Tag Found
+                            Kite-->>Agent: Adopt existing order without duplicate
+                        else Tag Not Found
+                            Agent->>Kite: place_order(BUY, MARKET, MIS, Qty, tag="AGY<hash>")
+                            Kite-->>Agent: Entry Order ID = 10001
+                        end
                         Agent->>Kite: place_order(SELL, ORDER_TYPE_SL, Trigger = SL, Limit = SL*0.997)
                         Kite-->>Agent: Exchange SL-Limit Order ID = 10002
                     else PAPER Mode

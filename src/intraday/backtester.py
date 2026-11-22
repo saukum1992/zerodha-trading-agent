@@ -128,9 +128,7 @@ class IntradayBacktester:
                 peak_price = max(peak_price, high_price)
 
                 # 1. ATR Dynamic Trailing Stop
-                profit_in_atr = (
-                    (peak_price - entry_price) / current_atr if current_atr > 0 else 0.0
-                )
+                profit_in_atr = (peak_price - entry_price) / current_atr if current_atr > 0 else 0.0
                 if self.use_trailing_sl and profit_in_atr >= 1.0:
                     trailed_sl = max(entry_price, round(peak_price - (1.0 * current_atr), 2))
                     if trailed_sl > stop_loss_price:
@@ -185,9 +183,7 @@ class IntradayBacktester:
                     gross_pnl = (exit_price - entry_price) * quantity
                     net_pnl = gross_pnl - charges
                     return_pct = ((exit_price - entry_price) / entry_price) * 100.0
-                    r_multiple = (
-                        round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
-                    )
+                    r_multiple = round(net_pnl / planned_risk, 2) if planned_risk > 0 else 0.0
 
                     capital += net_pnl
                     trades.append(
@@ -237,9 +233,7 @@ class IntradayBacktester:
                         buying_power = slot_capital * self.mis_leverage_multiplier
                         entry_price = close_price * (1.0 + self.slippage_pct)
 
-                        sl_distance = max(
-                            entry_price * 0.005, self.atr_sl_multiplier * current_atr
-                        )
+                        sl_distance = max(entry_price * 0.005, self.atr_sl_multiplier * current_atr)
                         stop_loss_price = round(entry_price - sl_distance, 2)
                         target_price = round(
                             entry_price + (self.atr_tp_multiplier * current_atr), 2

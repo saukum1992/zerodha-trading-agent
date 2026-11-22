@@ -1,7 +1,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime
+from datetime import datetime
 from datetime import time as dtime
 from pathlib import Path
 from typing import Any
@@ -483,6 +483,11 @@ class TradingAgent:
                 "price": round(latest_close, 2),
                 "signal": latest_signal,
                 "action": action,
+                "candle_timestamp": str(
+                    signal_candle.name
+                    if hasattr(signal_candle, "name")
+                    else signal_candle.get("date", "")
+                ),
                 "news_sentiment": news_sentiment,
                 "news_headline": news_headline,
                 "news_score": news_score,
@@ -946,10 +951,6 @@ class TradingAgent:
                 continue
 
             # Corporate Actions & Earnings Blackout Check (T-1 to T+1) — Fail Closed
-            from src.common.events import (
-                get_conglomerate_group,
-                is_corporate_action_blackout,
-            )
 
             is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(
                 symbol, mode=self.mode
@@ -1103,6 +1104,12 @@ class TradingAgent:
                 break
 
             symbol = cand["symbol"]
+            if self.order_manager.is_pending_reconcile(symbol):
+                print(
+                    f"\n🚫 [RECONCILE LOCK] Skipping #{symbol}: Order status is unknown pending broker reconciliation."
+                )
+                continue
+
             price = cand["price"]
             sector = cand.get("sector")
             if not sector or sector == "General":
@@ -1315,6 +1322,7 @@ class TradingAgent:
                 sector=sector,
                 conviction_score=score,
                 reason=intent.reason,
+                idempotency_key=str(cand.get("candle_timestamp", "")),
             )
 
             if order_result.get("status") == "success":
@@ -1372,6 +1380,11 @@ class TradingAgent:
 
                 current_sector_counts[sector] = current_sector_counts.get(sector, 0) + 1
                 available_slots -= 1
+            elif order_result.get("status") == "unknown":
+                print(
+                    f"⚠️ [EXECUTION UNCERTAIN] Order for {symbol} returned UNKNOWN status. Blocked pending broker reconciliation."
+                )
+                self.order_manager.pending_reconcile_symbols.add(symbol)
 
     def evaluate_and_trade(
         self,
@@ -1679,9 +1692,13 @@ class TradingAgent:
             if self.use_vix_governor and vix_unknown:
                 if self.mode == "LIVE":
                     allow_longs = False
-                    vix_note = "🛑 UNKNOWN (VIX = 0 / Feed Error) ➔ FAIL-CLOSED: New BUY entries BLOCKED"
+                    vix_note = (
+                        "🛑 UNKNOWN (VIX = 0 / Feed Error) ➔ FAIL-CLOSED: New BUY entries BLOCKED"
+                    )
                 else:
-                    self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
+                    self.daily_budget = self.base_daily_budget * (
+                        1.0 - self.vix_budget_reduction_pct
+                    )
                     self.order_manager.risk_manager.daily_budget = self.daily_budget
                     vix_note = f"⚡ UNKNOWN (VIX = 0 / Simulation) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}%"
             elif self.use_vix_governor and vix_high:

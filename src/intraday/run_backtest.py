@@ -18,7 +18,9 @@ def run_backtest_cli(symbol: str = "M&M", period: str = "60d", interval: str = "
     print(
         f"📈 15-MINUTE INTRADAY WALK-FORWARD BACKTEST: [{symbol}] | Period: {period} | Interval: {interval}"
     )
-    print("   Engine: MIS Leverage (2.0x) | ATR SL/TP | Midday Blackout | 15:15 MIS Square-Off | Indian Taxes")
+    print(
+        "   Engine: MIS Leverage (2.0x) | ATR SL/TP | Midday Blackout | 15:15 MIS Square-Off | Indian Taxes"
+    )
     print("=" * 80)
 
     # 1. Fetch 15m intraday data
@@ -75,10 +77,20 @@ def run_backtest_cli(symbol: str = "M&M", period: str = "60d", interval: str = "
     )
     trades = best_strategy["trades"]
     if trades:
-        print(f"\nRecent Completed Intraday Trades (Showing last {min(5, len(trades))} of {len(trades)}):")
+        print(
+            f"\nRecent Completed Intraday Trades (Showing last {min(5, len(trades))} of {len(trades)}):"
+        )
         for t in trades[-5:]:
-            e_str = t.entry_date.strftime("%m-%d %H:%M") if hasattr(t.entry_date, "strftime") else str(t.entry_date)
-            x_str = t.exit_date.strftime("%m-%d %H:%M") if hasattr(t.exit_date, "strftime") else str(t.exit_date)
+            e_str = (
+                t.entry_date.strftime("%m-%d %H:%M")
+                if hasattr(t.entry_date, "strftime")
+                else str(t.entry_date)
+            )
+            x_str = (
+                t.exit_date.strftime("%m-%d %H:%M")
+                if hasattr(t.exit_date, "strftime")
+                else str(t.exit_date)
+            )
             print(
                 f" • [{e_str} -> {x_str}] Qty: {t.quantity:<4} @ ₹{t.entry_price:<7.2f} -> ₹{t.exit_price:<7.2f} | Gross: ₹{t.gross_pnl:+,.2f} | Taxes: ₹{t.charges:,.2f} | Net: ₹{t.net_pnl:+,.2f} ({t.r_multiple:+.2f}R) [{t.reason}]"
             )
@@ -99,8 +111,12 @@ def run_batch_backtest_cli(
         stocks = config.load_watchlist_from_file()
 
     print("\n" + "=" * 115)
-    print(f"📊 WATCHLIST 15-MINUTE INTRADAY WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Period: {period} | Interval: {interval})")
-    print("   Engine: MIS Leverage (2.0x) | ATR SL/TP | Midday Blackout | 15:15 MIS Square-Off | Indian Statutory Taxes")
+    print(
+        f"📊 WATCHLIST 15-MINUTE INTRADAY WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Period: {period} | Interval: {interval})"
+    )
+    print(
+        "   Engine: MIS Leverage (2.0x) | ATR SL/TP | Midday Blackout | 15:15 MIS Square-Off | Indian Statutory Taxes"
+    )
     print("=" * 115)
 
     sector_map = config.load_watchlist_sectors()
@@ -117,7 +133,9 @@ def run_batch_backtest_cli(
         try:
             df = get_historical_candles(sym, period=period, interval=interval)
             if df is None or len(df) < 50:
-                print(f"⚠️  {sym:<12} | Skipped: Insufficient candle history ({len(df) if df is not None else 0} bars).")
+                print(
+                    f"⚠️  {sym:<12} | Skipped: Insufficient candle history ({len(df) if df is not None else 0} bars)."
+                )
                 continue
 
             strat_runs = []
@@ -138,7 +156,9 @@ def run_batch_backtest_cli(
                 strat_runs.append(res)
 
             best_res = max(strat_runs, key=lambda x: x["total_pnl"])
-            ensemble_res = next((r for r in strat_runs if "Ensemble" in r["strategy"]), strat_runs[-1])
+            ensemble_res = next(
+                (r for r in strat_runs if "Ensemble" in r["strategy"]), strat_runs[-1]
+            )
             sec = sector_map.get(sym, "General")
 
             batch_results.append(
@@ -158,7 +178,9 @@ def run_batch_backtest_cli(
                     "ensemble_trades": ensemble_res["total_trades"],
                 }
             )
-            print(f" ✓ Processed {sym:<12} | Best: {best_res['strategy']:<18} | Net: ₹{best_res['total_pnl']:>+9,.2f} | Trades: {best_res['total_trades']:<3} | Win: {best_res['win_rate']:>5.1f}%")
+            print(
+                f" ✓ Processed {sym:<12} | Best: {best_res['strategy']:<18} | Net: ₹{best_res['total_pnl']:>+9,.2f} | Trades: {best_res['total_trades']:<3} | Win: {best_res['win_rate']:>5.1f}%"
+            )
         except Exception as e:
             print(f"❌ Failed to backtest {sym}: {e}")
 
@@ -197,16 +219,26 @@ def run_batch_backtest_cli(
     print(f"Total Stocks Evaluated       : {len(batch_results)} / {len(stocks)}")
     print(f"Total Intraday Trades Executed: {total_trades_all}")
     print(f"Gross Portfolio Realized P&L : INR {total_gross_all:+,.2f}")
-    print(f"Total Statutory Frictions    : -INR {total_charges_all:,.2f} (STT + Zerodha Brokerage + GST + Stamp)")
+    print(
+        f"Total Statutory Frictions    : -INR {total_charges_all:,.2f} (STT + Zerodha Brokerage + GST + Stamp)"
+    )
     print(f"Net Portfolio Realized P&L   : INR {total_net_all:+,.2f}")
-    print(f"Positive-Edge Symbols        : {pos_count} / {len(batch_results)} ({pos_count/len(batch_results)*100:.1f}%)")
-    print(f"Negative-Edge Symbols        : {neg_count} / {len(batch_results)} ({neg_count/len(batch_results)*100:.1f}%)")
+    print(
+        f"Positive-Edge Symbols        : {pos_count} / {len(batch_results)} ({pos_count / len(batch_results) * 100:.1f}%)"
+    )
+    print(
+        f"Negative-Edge Symbols        : {neg_count} / {len(batch_results)} ({neg_count / len(batch_results) * 100:.1f}%)"
+    )
     print("-" * 80)
     print("\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
     print("⚠️  QUANTITATIVE EXPECTANCY & RISK GOVERNANCE DIRECTIVE:")
     print("   Raw intraday trend-following on 15m intervals experiences severe statutory cost")
-    print("   friction drag (~₹65-₹68 per trade) and choppy whipsaws when forced to square off at 15:15.")
-    print("   Live capital deployment MUST remain disabled until >= 30 verified closed paper trades")
+    print(
+        "   friction drag (~₹65-₹68 per trade) and choppy whipsaws when forced to square off at 15:15."
+    )
+    print(
+        "   Live capital deployment MUST remain disabled until >= 30 verified closed paper trades"
+    )
     print("   demonstrate statistical significance under multi-filter conviction scoring.")
     print("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n")
 
@@ -219,12 +251,8 @@ if __name__ == "__main__":
         default="ALL",
         help="Stock symbol (e.g., M&M, INFY, RELIANCE, TCS) or 'ALL' for entire stocks.md watchlist",
     )
-    parser.add_argument(
-        "--period", type=str, default="60d", help="Historical period: 30d, 60d"
-    )
-    parser.add_argument(
-        "--interval", type=str, default="15m", help="Candle interval: 15m, 5m"
-    )
+    parser.add_argument("--period", type=str, default="60d", help="Historical period: 30d, 60d")
+    parser.add_argument("--interval", type=str, default="15m", help="Candle interval: 15m, 5m")
     args = parser.parse_args()
 
     if args.symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
