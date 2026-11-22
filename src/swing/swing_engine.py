@@ -516,12 +516,34 @@ class SwingTradingEngine:
                     trail_hit = True
 
             exit_reason = None
+            stop_price = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
             if critical_risk:
                 exit_reason = (
                     f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
                 )
-            elif curr_price <= float(pos["initial_stop_loss"]):
-                exit_reason = f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{pos['initial_stop_loss']:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+            elif curr_price <= stop_price:
+                # Check broker net quantity first to avoid double-sell if GTT already executed
+                if self.order_mgr.kite is not None:
+                    broker_qty = self.order_mgr.get_broker_cnc_quantity(symbol)
+                    if broker_qty <= 0:
+                        print(
+                            f"ℹ️ [GTT Already Executed] Broker net quantity for {symbol} is 0. Position already exited on exchange."
+                        )
+                        if pos.get("gtt_id"):
+                            self.order_mgr.gtt_registry.remove_gtt(str(pos["gtt_id"]))
+                        trade = self.portfolio_mgr.close_position(
+                            symbol=symbol,
+                            exit_price=stop_price,
+                            reason="GTT Stop-Loss Executed at Broker",
+                        )
+                        if trade:
+                            exit_actions.append(trade)
+                        send_telegram_alert(
+                            f"ℹ️ *[GTT EXECUTED AT BROKER — {self.mode}]*\n"
+                            f"Broker quantity for `{symbol}` is 0. Position closed in portfolio."
+                        )
+                        continue
+                exit_reason = f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{stop_price:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
             elif trail_hit:
                 # Trailing EMA exit applies when below 50-EMA (gated by profit hurdle if configured)
                 exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"

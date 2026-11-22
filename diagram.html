@@ -331,7 +331,7 @@
                         RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
                         PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC', Record Real Fill Price/Qty & Paper Slippage)"]
                         PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
-                        BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
+                        BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 4% Limit Buffer)"]
                         PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
                         ActivePos -.->|Reconciliation| ReconcileGTT["Per-Cycle GTT Reconciliation (Agent Registry Isolated, Verifies Broker Holdings, Protects Foreign GTTs; Init Side-Effect Free)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}

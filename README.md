@@ -129,7 +129,8 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹1,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹1,000 per-trade risk cap, safely applying swing allocation risk limits.
 * **Multi-Stage Dynamic Exits & Durable GTT Protection**:
-  * **Durable Kite GTT Stop-Loss**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a 0.3% limit execution buffer.
+  * **Durable Kite GTT Stop-Loss with 4% Gap Buffer**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a configurable 4% limit execution buffer (`swing.gtt_limit_buffer_pct = 0.04`) to safely absorb overnight gap-downs without remaining unfilled (intraday MIS stops maintain 0.3%).
+  * **Gap-Down Software Stop-Loss**: Evaluates CMP against the stop price at the start of each cycle. If price is at or below stop price, it checks broker net quantity first (preventing double-sell if the exchange GTT already fired), places a MARKET sell via `place_order` if held, and deletes the GTT.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA (configurable profit hurdle via `swing.trail_requires_profit_pct`, default `0.05` / +5.0%).
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and modifies the exchange GTT trigger.

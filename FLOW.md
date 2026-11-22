@@ -281,7 +281,7 @@ flowchart TD
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
         ExecMode -->|PAPER| SimCNC["Simulate Fill with Tick-Snapped Slippage (BUY up) & Simulated GTT"]
         ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET' (Record Real Fill Price & Qty)"]
-        LiveCNC --> GTTStop["Register Exchange GTT Stop-Loss (Durable Across Days, 0.3% Limit Buffer)"]
+        LiveCNC --> GTTStop["Register Exchange GTT Stop-Loss (Durable Across Days, 4% Limit Buffer for Overnight Gaps)"]
         BudgetCheck -->|No| SkipCap["Skip: Swing Capital Exhausted"]
     end
 

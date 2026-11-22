@@ -274,6 +274,7 @@ SWING_MAX_ALLOCATION_PER_STOCK = float(swing_cfg.get("max_allocation_per_stock",
 SWING_MAX_PORTFOLIO_RISK_PCT = float(swing_cfg.get("max_portfolio_risk_pct", 0.03))
 SWING_MAX_DAILY_LOSS = float(swing_cfg.get("max_daily_loss", 3000.0))
 SWING_STOP_LOSS_PCT = float(swing_cfg.get("stop_loss_pct", 0.08))
+SWING_GTT_LIMIT_BUFFER_PCT = float(swing_cfg.get("gtt_limit_buffer_pct", 0.04))
 SWING_TRAIL_EMA_PERIOD = int(swing_cfg.get("trail_ema_period", 50))
 SWING_TRAIL_REQUIRES_PROFIT_PCT = float(swing_cfg.get("trail_requires_profit_pct", 0.05))
 SWING_TAKE_PROFIT_TARGET_1 = float(swing_cfg.get("take_profit_target_1", 0.15))

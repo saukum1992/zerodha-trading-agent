@@ -214,7 +214,8 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
 * **Exact Statutory Fee & DP Modeling**: Delivery trades incorporate ₹0 Zerodha brokerage, 0.1% STT buy + sell, 0.00297% NSE exchange turnover fee, SEBI turnover fees ₹10/crore, GST 18% on (Exchange + SEBI charges), 0.015% stamp duty, and ₹13.50 + 18% GST (₹15.93) DP charges debited on sell.
 * **Order Accounting & Rate Limiting**: `orders_today_count` monitors all order operations (places, cancels, modifies), strictly enforcing Kite's per-second (10/s) and per-minute (200/min) limits.
 * **Dynamic Multi-Tier Exits & Durable GTT Protection**:
-  * **Durable Kite GTT Stop-Loss**: LIVE CNC delivery entries automatically register a durable single-trigger SELL GTT stop-loss on Kite with a 0.3% limit buffer. Valid across trading sessions.
+  * **Durable Kite GTT Stop-Loss with 4% Gap Buffer**: LIVE CNC delivery entries automatically register a durable single-trigger SELL GTT stop-loss on Kite with a configurable 4% limit buffer (`swing.gtt_limit_buffer_pct = 0.04`) to withstand overnight gap-downs (MIS stops remain 0.3%).
+  * **Gap-Down Software Stop-Loss**: At the start of cycle evaluation, if CMP is at or below stop price, verifies broker holdings: if 0 shares remain (GTT executed), position is closed in portfolio without placing duplicate orders; if shares remain, MARKET SELL is placed and the GTT is deleted.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.05` / +5.0%).
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and updates exchange GTT trigger.

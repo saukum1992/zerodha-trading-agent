@@ -836,7 +836,12 @@ class OrderManager:
             gtt_id = None
             if transaction_type.upper() == "BUY" and stop_loss_price:
                 trigger_price = snap_to_tick(stop_loss_price)
-                sl_limit_price = snap_to_tick(trigger_price * 0.997)
+                if product.upper() == "CNC":
+                    sl_limit_price = snap_to_tick(
+                        trigger_price * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT)
+                    )
+                else:
+                    sl_limit_price = snap_to_tick(trigger_price * 0.997)
 
                 if product.upper() == "CNC":
                     try:
@@ -1044,7 +1049,7 @@ class OrderManager:
             )
             sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
             trig = snap_to_tick(trigger_price)
-            limit_p = snap_to_tick(trig * 0.997)
+            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
             lp = last_price if last_price > 0 else trig
             orders = [
                 {
@@ -1087,7 +1092,7 @@ class OrderManager:
         elif self.mode in ("PAPER", "TEST"):
             sim_id = f"GTT_SIM_{int(time.time() * 1000)}"
             trig = snap_to_tick(trigger_price)
-            limit_p = snap_to_tick(trig * 0.997)
+            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
             self.gtt_registry.add_gtt(
                 gtt_id=sim_id,
                 symbol=symbol,
@@ -1124,7 +1129,7 @@ class OrderManager:
             )
             sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
             trig = snap_to_tick(new_trigger_price)
-            limit_p = snap_to_tick(trig * 0.997)
+            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
             lp = last_price if last_price > 0 else trig
             orders = [
                 {
@@ -1164,7 +1169,7 @@ class OrderManager:
                 return False
         elif self.mode in ("PAPER", "TEST"):
             trig = snap_to_tick(new_trigger_price)
-            limit_p = snap_to_tick(trig * 0.997)
+            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
             self.gtt_registry.update_gtt(
                 gtt_id=str(gtt_id),
                 trigger_price=trig,
@@ -1211,7 +1216,7 @@ class OrderManager:
 
     def get_broker_cnc_quantity(self, symbol: str) -> int:
         """Returns net quantity of symbol held at broker across positions and holdings."""
-        if self.mode != "LIVE" or not self.kite:
+        if not self.kite:
             return 0
         from src.common.data_loader import SYMBOL_ALIASES
 

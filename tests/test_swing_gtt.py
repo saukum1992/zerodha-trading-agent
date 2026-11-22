@@ -97,12 +97,12 @@ class TestSwingGTT(unittest.TestCase):
             self.assertEqual(gtt_call_kwargs["trigger_type"], "single")
             self.assertEqual(gtt_call_kwargs["tradingsymbol"], "INFY")
             self.assertEqual(gtt_call_kwargs["trigger_values"], [920.0])
-            # Limit price must be 0.3% below trigger (snap to tick 0.05) -> 920 * 0.997 = 917.24 -> 917.25
+            # Limit price must be 4% below trigger (snap to tick 0.05) -> 920 * 0.96 = 883.20
             order_item = gtt_call_kwargs["orders"][0]
             self.assertEqual(order_item["quantity"], 25)
             self.assertEqual(order_item["transaction_type"], "SELL")
             self.assertEqual(order_item["product"], "CNC")
-            self.assertEqual(order_item["price"], 917.25)
+            self.assertEqual(order_item["price"], 883.20)
 
     @patch("src.swing.swing_engine.send_telegram_alert")
     @patch("src.swing.swing_engine.check_symbol_regulatory_flags")
@@ -147,8 +147,8 @@ class TestSwingGTT(unittest.TestCase):
             call_kwargs = self.mock_kite.modify_gtt.call_args[1]
             self.assertEqual(call_kwargs["trigger_id"], 555)
             self.assertEqual(call_kwargs["trigger_values"], [3000.0])
-            # Limit price = 3000 * 0.997 = 2991.0
-            self.assertEqual(call_kwargs["orders"][0]["price"], 2991.0)
+            # Limit price = 3000 * 0.96 = 2880.0
+            self.assertEqual(call_kwargs["orders"][0]["price"], 2880.0)
 
             # 2. Exit test: price hits initial SL -> exits and cancels GTT
             sl_df = pd.DataFrame(
@@ -376,6 +376,163 @@ class TestSwingGTT(unittest.TestCase):
             self.assertEqual(flatten_call["quantity"], 20)
             self.assertEqual(flatten_call["order_type"], "MARKET")
             self.assertEqual(flatten_call["product"], "CNC")
+
+    def test_gtt_limit_buffer_pct_for_cnc_and_mis(self):
+        """CNC GTT stop-loss uses 4% limit buffer (gtt_limit_buffer_pct), while MIS SL uses 0.3%."""
+        with patch("src.common.order_manager.DATA_DIR", self.temp_path):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            om.orders_today_count = 0
+
+            # 1. CNC GTT Stop-Loss with trigger=100.0
+            self.mock_kite.place_gtt.return_value = {"trigger_id": 99911}
+            gtt_id = om.place_gtt_stop_loss(
+                symbol="TCS",
+                quantity=10,
+                trigger_price=100.0,
+            )
+            self.assertEqual(gtt_id, "99911")
+            gtt_call = self.mock_kite.place_gtt.call_args[1]
+            gtt_orders = gtt_call["orders"]
+            self.assertEqual(len(gtt_orders), 1)
+            # 100.0 * (1 - 0.04) = 96.0
+            self.assertAlmostEqual(gtt_orders[0]["price"], 96.0, places=2)
+            self.assertEqual(gtt_call["trigger_values"], [100.0])
+
+            # 2. MIS Stop-Loss with trigger=100.0
+            self.mock_kite.place_order.return_value = "SL_ORD_MIS_1"
+            mis_sl_id = om.place_stop_loss_order(
+                symbol="TCS",
+                quantity=10,
+                trigger_price=100.0,
+                product="MIS",
+            )
+            self.assertEqual(mis_sl_id, "SL_ORD_MIS_1")
+            mis_call = self.mock_kite.place_order.call_args[1]
+            # 100.0 * 0.997 = 99.70
+            self.assertAlmostEqual(mis_call["price"], 99.70, places=2)
+            self.assertEqual(mis_call["trigger_price"], 100.0)
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    def test_gap_down_triggers_software_market_sell_and_deletes_gtt(self, mock_tg):
+        """A gap-down below stop causes software MARKET sell and GTT deletion when position is held."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            # Position bought at 1000, initial SL 920. GTT 77777 registered.
+            engine.portfolio_mgr.add_position(
+                symbol="RELIANCE",
+                entry_price=1000.0,
+                quantity=5,
+                stop_loss=920.0,
+                trail_ema=950.0,
+                target_1=1150.0,
+                target_2=1250.0,
+                gtt_id="77777",
+            )
+            om.gtt_registry.add_gtt(
+                gtt_id="77777",
+                symbol="RELIANCE",
+                quantity=5,
+                trigger_price=920.0,
+                limit_price=883.20,
+                status="active",
+            )
+
+            # Broker reports 5 shares held
+            om.get_broker_cnc_quantity = MagicMock(return_value=5)
+
+            # Stock gaps down to 880 (below 920 SL)
+            df_gap = pd.DataFrame(
+                {
+                    "Close": [1000.0] * 50 + [880.0],
+                    "Open": [1000.0] * 50 + [880.0],
+                    "High": [1005.0] * 50 + [885.0],
+                    "Low": [995.0] * 50 + [875.0],
+                    "Volume": [100000] * 51,
+                }
+            )
+            engine.fetch_daily_candles = MagicMock(return_value=df_gap)
+
+            # Mock place_order for market sell
+            om.place_order = MagicMock(
+                return_value={"status": "success", "price": 880.0, "quantity": 5}
+            )
+            om.delete_gtt_order = MagicMock(return_value=True)
+
+            exits = engine.manage_open_positions(ignore_hours=True)
+
+            self.assertEqual(len(exits), 1)
+            om.place_order.assert_called_once_with(
+                symbol="RELIANCE",
+                transaction_type="SELL",
+                quantity=5,
+                order_type="MARKET",
+                price=880.0,
+                product="CNC",
+            )
+            om.delete_gtt_order.assert_called_once_with("77777")
+            self.assertEqual(len(engine.portfolio_mgr.load_portfolio()), 0)
+
+    @patch("src.swing.swing_engine.send_telegram_alert")
+    def test_stop_loss_hit_when_broker_qty_zero_places_no_sell_order(self, mock_tg):
+        """If broker net quantity is 0 (GTT already fired), no second sell order is placed."""
+        with (
+            patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
+            patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.gtt_registry.DATA_DIR", self.temp_path),
+        ):
+            om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            engine = SwingTradingEngine(mode="LIVE", order_manager=om)
+
+            engine.portfolio_mgr.add_position(
+                symbol="INFY",
+                entry_price=1500.0,
+                quantity=10,
+                stop_loss=1380.0,
+                trail_ema=1450.0,
+                target_1=1725.0,
+                target_2=1875.0,
+                gtt_id="88888",
+            )
+            om.gtt_registry.add_gtt(
+                gtt_id="88888",
+                symbol="INFY",
+                quantity=10,
+                trigger_price=1380.0,
+                limit_price=1324.80,
+                status="active",
+            )
+
+            # Broker reports 0 shares held (already executed by GTT)
+            om.get_broker_cnc_quantity = MagicMock(return_value=0)
+
+            df_down = pd.DataFrame(
+                {
+                    "Close": [1500.0] * 50 + [1370.0],
+                    "Open": [1500.0] * 50 + [1370.0],
+                    "High": [1510.0] * 50 + [1375.0],
+                    "Low": [1490.0] * 50 + [1365.0],
+                    "Volume": [100000] * 51,
+                }
+            )
+            engine.fetch_daily_candles = MagicMock(return_value=df_down)
+
+            om.place_order = MagicMock()
+
+            exits = engine.manage_open_positions(ignore_hours=True)
+
+            self.assertEqual(len(exits), 1)
+            # Crucial assertion: place_order was NEVER called to prevent double-sell
+            om.place_order.assert_not_called()
+            # Position removed from portfolio
+            self.assertEqual(len(engine.portfolio_mgr.load_portfolio()), 0)
+            # GTT removed from registry
+            self.assertFalse(om.gtt_registry.is_registered("88888"))
 
 
 if __name__ == "__main__":

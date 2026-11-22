@@ -199,6 +199,9 @@ class TestSwingFillsAndSlippage(unittest.TestCase):
             patch("src.common.order_manager.DATA_DIR", self.temp_path),
         ):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
+            self.mock_kite.positions.return_value = {
+                "net": [{"tradingsymbol": "SBIN", "product": "CNC", "quantity": 20}]
+            }
             engine = SwingTradingEngine(mode="LIVE", order_manager=om)
             engine.portfolio_mgr.capital_budget = 100000.0
 

@@ -200,6 +200,7 @@ max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single
 max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of dedicated capital = ₹1,600 max portfolio open risk across 2 positions)
 max_daily_loss = 1000.0            # Daily loss kill-switch threshold for swing trading in INR (5% of ₹20k budget)
 stop_loss_pct = 0.08               # Initial stop-loss: 8.0% below buy price
+gtt_limit_buffer_pct = 0.04        # Limit price buffer for exchange GTT stops (4% below trigger for overnight gap absorption)
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 trail_requires_profit_pct = 0.05   # Minimum profit hurdle (+5.0%) before 50-day EMA trailing exit activates
 take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out / lock gains)
