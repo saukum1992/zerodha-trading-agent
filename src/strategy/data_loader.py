@@ -34,6 +34,7 @@ INSTRUMENTS_CACHE_FILE = Path(__file__).resolve().parent.parent.parent / "data" 
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
     "TATAMOTOR": "TMPV",
+    "HFCL": "HFCL-BE",     # HFCL is currently traded under NSE Trade-for-Trade (BE) surveillance series
     "^NSEI": "NIFTY 50",
     "NIFTY": "NIFTY 50",
     "^INDIAVIX": "INDIA VIX",
@@ -87,7 +88,14 @@ def get_instrument_token_map() -> Dict[str, int]:
         kite = _get_kite()
         instruments = kite.instruments("NSE")
         token_map = {item["tradingsymbol"]: item["instrument_token"] for item in instruments}
-        # Add index tokens
+        # Also map base symbols for surveillance/trade-for-trade series (e.g., -BE, -BZ, -SM)
+        for sym, tok in list(token_map.items()):
+            if "-" in sym:
+                base = sym.split("-")[0]
+                if base not in token_map:
+                    token_map[base] = tok
+
+        # Add index tokens & aliases
         token_map["NIFTY 50"] = 256265
         token_map["^NSEI"] = 256265
         token_map["NIFTY"] = 256265
@@ -95,6 +103,9 @@ def get_instrument_token_map() -> Dict[str, int]:
         token_map["^INDIAVIX"] = 264969
         token_map["INDIAVIX"] = 264969
         token_map["TATAMOTORS"] = token_map.get("TMPV", 884737)
+        for alias, target in SYMBOL_ALIASES.items():
+            if target in token_map and alias not in token_map:
+                token_map[alias] = token_map[target]
 
         INSTRUMENTS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(INSTRUMENTS_CACHE_FILE, "w") as f:
@@ -115,6 +126,15 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
 
     token_map = get_instrument_token_map()
     token = token_map.get(lookup_sym) or token_map.get(clean_sym)
+    if not token and "-" not in clean_sym:
+        # Check Trade-for-Trade / Surveillance series suffixes
+        for suffix in ("-BE", "-BZ", "-SM"):
+            cand_sym = f"{clean_sym}{suffix}"
+            if cand_sym in token_map:
+                token = token_map[cand_sym]
+                lookup_sym = cand_sym
+                break
+
     if not token:
         raise ValueError(f"No Zerodha instrument token found for '{symbol}' (looked up '{lookup_sym}')")
 

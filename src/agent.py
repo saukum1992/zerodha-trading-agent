@@ -256,8 +256,10 @@ class TradingAgent:
             # Get current market price
             exit_price = entry
             try:
-                quote = self.order_manager.kite.quote(f"NSE:{symbol}")
-                exit_price = float(quote.get(f"NSE:{symbol}", {}).get("last_price", entry))
+                from src.strategy.data_loader import SYMBOL_ALIASES
+                trading_symbol = SYMBOL_ALIASES.get(symbol.upper(), symbol.upper())
+                quote = self.order_manager.kite.quote(f"NSE:{trading_symbol}")
+                exit_price = float(quote.get(f"NSE:{trading_symbol}", {}).get("last_price", entry))
             except Exception:
                 exit_price = entry
 

@@ -64,6 +64,17 @@ class OrderManager:
         Places order in either PAPER mode (simulation) or LIVE mode (Zerodha Kite).
         Enforces strict tick snapping, price validation, and exchange SL-Limit placement.
         """
+        # Resolve any symbol aliases and surveillance series (e.g. HFCL -> HFCL-BE, TATAMOTORS -> TMPV)
+        from src.strategy.data_loader import SYMBOL_ALIASES, get_instrument_token_map
+        clean_sym = symbol.upper().strip()
+        trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+        if "-" not in trading_symbol:
+            tm = get_instrument_token_map()
+            for suffix in ("-BE", "-BZ", "-SM"):
+                if f"{trading_symbol}{suffix}" in tm:
+                    trading_symbol = f"{trading_symbol}{suffix}"
+                    break
+
         # Fetch current available live equity margin for risk checks
         available_margin = 0.0
         try:
@@ -78,8 +89,8 @@ class OrderManager:
         exec_price = price
         if not exec_price or exec_price <= 0:
             try:
-                quote = self.kite.quote(f"{exchange}:{symbol}")
-                exec_price = float(quote.get(f"{exchange}:{symbol}", {}).get("last_price", 0.0))
+                quote = self.kite.quote(f"{exchange}:{trading_symbol}")
+                exec_price = float(quote.get(f"{exchange}:{trading_symbol}", {}).get("last_price", 0.0))
             except Exception:
                 exec_price = 0.0
 
@@ -156,7 +167,7 @@ class OrderManager:
             order_id = self.kite.place_order(
                 variety=sdk_variety,
                 exchange=sdk_exchange,
-                tradingsymbol=symbol.upper(),
+                tradingsymbol=trading_symbol,
                 transaction_type=sdk_trans_type,
                 quantity=quantity,
                 product=sdk_product,
@@ -182,7 +193,7 @@ class OrderManager:
                     sl_order_id = self.kite.place_order(
                         variety=self.kite.VARIETY_REGULAR,
                         exchange=sdk_exchange,
-                        tradingsymbol=symbol.upper(),
+                        tradingsymbol=trading_symbol,
                         transaction_type=self.kite.TRANSACTION_TYPE_SELL,
                         quantity=quantity,
                         product=sdk_product,
