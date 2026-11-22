@@ -34,7 +34,7 @@ def show_help():
     print("""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Execution Gateway: Idempotent sha1 tags, timeout recovery & PreTradeValidator
+   Execution Gateway: Idempotent tags, side-aware partial fills & PreTradeValidator
 =============================================================================
 All settings are configured in: config.toml
 

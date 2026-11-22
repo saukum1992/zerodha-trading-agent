@@ -254,7 +254,47 @@ class TradingAgent:
             )
 
             # Phantom Exit Guard: Only record trade and delete position IF exit confirmed by order manager
-            if exit_result.get("status") != "success":
+            if exit_result.get("status") == "partial":
+                part_qty = int(exit_result.get("quantity", 0))
+                rem_qty = int(exit_result.get("remaining_quantity", qty - part_qty))
+                actual_exit_price = float(exit_result.get("price", exit_price))
+                gross_pnl = round((actual_exit_price - entry) * part_qty, 2)
+                ret_pct = (
+                    round(((actual_exit_price - entry) / entry) * 100, 2) if entry > 0 else 0.0
+                )
+                charges_info = calculate_indian_market_charges(entry, actual_exit_price, part_qty)
+                total_charges = charges_info["total_charges"]
+                net_pnl = round(gross_pnl - total_charges, 2)
+
+                partial_trade = {
+                    "symbol": symbol,
+                    "entry_time": pos.get("entry_time", now_str),
+                    "exit_time": now_str,
+                    "quantity": part_qty,
+                    "entry_price": entry,
+                    "exit_price": actual_exit_price,
+                    "gross_pnl": gross_pnl,
+                    "charges": total_charges,
+                    "charges_breakdown": charges_info,
+                    "pnl": net_pnl,
+                    "net_pnl": net_pnl,
+                    "return_pct": ret_pct,
+                    "exit_reason": f"Partial Square-Off: {reason}",
+                    "mode": self.mode,
+                }
+                self._record_closed_trade(partial_trade)
+                self.order_manager.risk_manager.record_trade_result(net_pnl)
+                pos["quantity"] = rem_qty
+                if self.mode == "LIVE" and rem_qty > 0 and pos.get("stop_loss"):
+                    new_sl_id = self.order_manager.place_stop_loss_order(
+                        symbol=symbol,
+                        quantity=rem_qty,
+                        trigger_price=float(pos["stop_loss"]),
+                        product="MIS",
+                    )
+                    pos["sl_order_id"] = new_sl_id
+                continue
+            elif exit_result.get("status") != "success":
                 print(
                     f"❌ [{self.mode} Square-Off Failed] Exit order for {symbol} failed: {exit_result.get('reason')}. Retaining position in state."
                 )
@@ -843,7 +883,55 @@ class TradingAgent:
                         price=price,
                         product="MIS",
                     )
-                    if exit_result.get("status") != "success":
+                    if exit_result.get("status") == "partial":
+                        part_qty = int(exit_result.get("quantity", 0))
+                        rem_qty = int(exit_result.get("remaining_quantity", qty - part_qty))
+                        part_price = float(exit_result.get("price", price))
+                        print(
+                            f"⚠️ [Partial Exit] {symbol}: Filled {part_qty}/{qty} shares @ ₹{part_price:,.2f}. Retaining {rem_qty} shares."
+                        )
+                        entry_date = pos.get(
+                            "entry_time", datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+                        )
+                        gross_pnl = round((part_price - entry) * part_qty, 2)
+                        ret_pct = (
+                            round(((part_price - entry) / entry) * 100, 2) if entry > 0 else 0.0
+                        )
+                        charges_info = calculate_indian_market_charges(entry, part_price, part_qty)
+                        total_charges = charges_info["total_charges"]
+                        net_pnl = round(gross_pnl - total_charges, 2)
+
+                        partial_record = {
+                            "symbol": symbol,
+                            "entry_time": entry_date,
+                            "exit_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                            "quantity": part_qty,
+                            "entry_price": entry,
+                            "exit_price": part_price,
+                            "gross_pnl": gross_pnl,
+                            "charges": total_charges,
+                            "charges_breakdown": charges_info,
+                            "pnl": net_pnl,
+                            "net_pnl": net_pnl,
+                            "return_pct": ret_pct,
+                            "exit_reason": f"Partial Exit: {exit_reason}",
+                            "mode": self.mode,
+                        }
+                        self._record_closed_trade(partial_record)
+                        self.order_manager.risk_manager.record_trade_result(net_pnl)
+
+                        pos["quantity"] = rem_qty
+                        if self.mode == "LIVE" and rem_qty > 0 and pos.get("stop_loss"):
+                            new_sl_id = self.order_manager.place_stop_loss_order(
+                                symbol=symbol,
+                                quantity=rem_qty,
+                                trigger_price=float(pos["stop_loss"]),
+                                product="MIS",
+                            )
+                            pos["sl_order_id"] = new_sl_id
+                        self._save_active_positions()
+                        continue
+                    elif exit_result.get("status") != "success":
                         print(
                             f"❌ [Exit Order Failed] Could not exit {symbol}: {exit_result.get('reason')}. Retaining in state."
                         )
@@ -1457,6 +1545,13 @@ class TradingAgent:
                 closed_count += 1
                 if symbol in self.active_positions:
                     del self.active_positions[symbol]
+            elif exit_res.get("status") == "partial":
+                part_qty = int(exit_res.get("quantity", 0))
+                rem_qty = int(exit_res.get("remaining_quantity", qty - part_qty))
+                pos["quantity"] = rem_qty
+                print(
+                    f"⚠️ [Emergency Kill Partial] {symbol}: Exited {part_qty}/{qty}. Retaining remaining {rem_qty} shares."
+                )
             else:
                 print(
                     f"❌ [Emergency Kill Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining position in state."

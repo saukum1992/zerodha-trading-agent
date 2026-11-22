@@ -156,8 +156,13 @@ sequenceDiagram
         alt Target (2.0x ATR or 2.6x ATR) or SL Hit / Watchdog Triggered
             Agent->>Kite: cancel_order(10002) (Cancel open SL order FIRST)
             Agent->>Kite: place_order(SELL, MARKET, MIS)
-            Agent->>Agent: Deduct Brokerage, STT, GST, Stamp Duty, SEBI Fees
-            Agent->>Agent: set_cooldown(symbol, 30 mins)
+            alt Complete Fill
+                Agent->>Agent: Deduct Statutory Fees & Log Full Trade
+                Agent->>Agent: set_cooldown(symbol, 30 mins)
+            else Partial Fill
+                Agent->>Agent: Deduct Fees for Filled Qty & Retain Remainder in State
+                Agent->>Kite: Re-arm SL-Limit order for remaining quantity
+            end
             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
         end
     end

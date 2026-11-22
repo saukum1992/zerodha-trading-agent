@@ -613,23 +613,39 @@ class OrderManager:
                 # Re-check in case partial fill occurred right before cancel confirmation
                 post_cancel_status, post_order = self._poll_order_status(order_id, max_retries=2)
                 partial_qty = int(post_order.get("filled_quantity", 0))
+                partial_avg_price = float(
+                    post_order.get("average_price", exec_price or price or 0.0)
+                )
                 if partial_qty > 0:
-                    print(
-                        f"⚠️ [Partial Fill Detected] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately..."
-                    )
-                    try:
-                        self.kite.place_order(
-                            variety=self.kite.VARIETY_REGULAR,
-                            exchange=sdk_exchange,
-                            tradingsymbol=trading_symbol,
-                            transaction_type=self.kite.TRANSACTION_TYPE_SELL,
-                            quantity=partial_qty,
-                            product=sdk_product,
-                            order_type=self.kite.ORDER_TYPE_MARKET,
-                            validity=self.kite.VALIDITY_DAY,
+                    if transaction_type.upper() == "BUY":
+                        print(
+                            f"⚠️ [Partial Fill on BUY] {partial_qty} shares filled for {trading_symbol}. Auto-flattening immediately..."
                         )
-                    except Exception as fe:
-                        print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
+                        try:
+                            self.kite.place_order(
+                                variety=self.kite.VARIETY_REGULAR,
+                                exchange=sdk_exchange,
+                                tradingsymbol=trading_symbol,
+                                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                                quantity=partial_qty,
+                                product=sdk_product,
+                                order_type=self.kite.ORDER_TYPE_MARKET,
+                                validity=self.kite.VALIDITY_DAY,
+                            )
+                        except Exception as fe:
+                            print(f"🔥 [FATAL] Auto-flattening partial fill failed: {fe}")
+                    elif transaction_type.upper() == "SELL":
+                        print(
+                            f"⚠️ [Partial Fill on SELL] {partial_qty} shares exited for {trading_symbol}. Not selling again to prevent shorting."
+                        )
+                        return {
+                            "status": "partial",
+                            "quantity": partial_qty,
+                            "remaining_quantity": quantity - partial_qty,
+                            "price": partial_avg_price,
+                            "order_id": order_id,
+                            "mode": "LIVE",
+                        }
 
                 return {
                     "status": "rejected",
@@ -645,6 +661,19 @@ class OrderManager:
                 return {
                     "status": "rejected",
                     "reason": f"Order {order_id} filled quantity is 0",
+                    "order_id": order_id,
+                    "mode": "LIVE",
+                }
+
+            if transaction_type.upper() == "SELL" and filled_qty < quantity:
+                print(
+                    f"⚠️ [Partial SELL Complete] Filled {filled_qty}/{quantity} shares for {trading_symbol} @ ₹{avg_price:,.2f}."
+                )
+                return {
+                    "status": "partial",
+                    "quantity": filled_qty,
+                    "remaining_quantity": quantity - filled_qty,
+                    "price": avg_price,
                     "order_id": order_id,
                     "mode": "LIVE",
                 }
@@ -770,6 +799,46 @@ class OrderManager:
                 print(f"[Warning] Failed to modify exchange SL order {order_id}: {e}")
                 return False
         return True
+
+    def place_stop_loss_order(
+        self,
+        symbol: str,
+        quantity: int,
+        trigger_price: float,
+        product: str = "MIS",
+        exchange: str = "NSE",
+    ) -> str | None:
+        """Places or re-arms an exchange SL-Limit order for an open position."""
+        if self.mode != "LIVE" or not self.kite:
+            return None
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        clean_sym = symbol.upper().strip()
+        trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+        sdk_exchange = getattr(self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE)
+        sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}", self.kite.PRODUCT_MIS)
+        trig = snap_to_tick(trigger_price)
+        limit_p = snap_to_tick(trig * 0.997)
+        try:
+            sl_id = self.kite.place_order(
+                variety=self.kite.VARIETY_REGULAR,
+                exchange=sdk_exchange,
+                tradingsymbol=trading_symbol,
+                transaction_type=self.kite.TRANSACTION_TYPE_SELL,
+                quantity=quantity,
+                product=sdk_product,
+                order_type=self.kite.ORDER_TYPE_SL,
+                price=limit_p,
+                trigger_price=trig,
+                validity=self.kite.VALIDITY_DAY,
+            )
+            print(
+                f"🛡️ [Exchange SL-Limit Re-armed] Order ID: {sl_id} for {quantity}x {trading_symbol} @ Trigger: ₹{trig:,.2f}"
+            )
+            return str(sl_id)
+        except Exception as e:
+            print(f"🚨 [SL Placement Warning] Could not place SL order for {trading_symbol}: {e}")
+            return None
 
     def get_orders(self) -> list:
         """Retrieves daily order book."""

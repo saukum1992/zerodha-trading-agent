@@ -284,17 +284,32 @@ class SwingTradingEngine:
                     f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
                 )
                 # Execute SELL order
+                part_qty = None
+                exit_price_used = curr_price
                 if self.mode == "LIVE":
-                    self.order_mgr.place_order(
+                    exit_res = self.order_mgr.place_order(
                         symbol=symbol,
                         transaction_type="SELL",
                         quantity=pos["quantity"],
                         order_type="MARKET",
                         product="CNC",
                     )
+                    if exit_res.get("status") == "partial":
+                        part_qty = int(exit_res.get("quantity", 0))
+                        exit_price_used = float(exit_res.get("price", curr_price))
+                    elif exit_res.get("status") != "success":
+                        print(
+                            f"[Swing Exit Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining in state."
+                        )
+                        continue
+                    else:
+                        exit_price_used = float(exit_res.get("price", curr_price))
 
                 trade = self.portfolio_mgr.close_position(
-                    symbol=symbol, exit_price=curr_price, reason=exit_reason
+                    symbol=symbol,
+                    exit_price=exit_price_used,
+                    reason=f"Partial: {exit_reason}" if part_qty else exit_reason,
+                    quantity_to_close=part_qty,
                 )
                 if trade:
                     exit_actions.append(trade)
@@ -302,10 +317,10 @@ class SwingTradingEngine:
                     alert_msg = (
                         f"🚪 *[SWING POSITION CLOSED — {self.mode}]*\n"
                         f"• Symbol: `{symbol}` (CNC Delivery)\n"
-                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{curr_price:,.2f}\n"
-                        f"• Qty: {pos['quantity']} | Held: {trade['holding_days']} days\n"
+                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{exit_price_used:,.2f}\n"
+                        f"• Qty: {trade['quantity']} | Held: {trade['holding_days']} days\n"
                         f"• Net PnL: *{pnl_sign}₹{trade['net_pnl']:,.2f} ({pnl_sign}{trade['roi_pct']:.2f}%)*\n"
-                        f"• Reason: _{exit_reason}_"
+                        f"• Reason: _{trade['exit_reason']}_"
                     )
                     send_telegram_alert(alert_msg)
             else:

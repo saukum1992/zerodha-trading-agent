@@ -218,21 +218,38 @@ class SwingPortfolioManager:
         symbol: str,
         exit_price: float,
         reason: str = "Exit",
+        quantity_to_close: int | None = None,
     ) -> dict[str, Any] | None:
         """
-        Closes an active swing position, computes net PnL after delivery statutory charges,
-        logs to closed trades ledger, and frees allocated capital.
+        Closes an active swing position (or partially closes quantity_to_close),
+        computes net PnL after delivery statutory charges, logs to closed trades ledger,
+        and frees allocated capital.
         """
         clean_sym = symbol.upper().strip()
         portfolio = self.load_portfolio()
         if clean_sym not in portfolio:
             return None
 
-        pos = portfolio.pop(clean_sym)
+        pos = portfolio[clean_sym]
+        entry_price = float(pos["entry_price"])
+        total_quantity = int(pos["quantity"])
+
+        close_qty = (
+            min(total_quantity, int(quantity_to_close))
+            if quantity_to_close is not None
+            else total_quantity
+        )
+        remaining_qty = total_quantity - close_qty
+
+        if remaining_qty > 0:
+            pos["quantity"] = remaining_qty
+            pos["invested_capital"] = round(entry_price * remaining_qty, 2)
+            portfolio[clean_sym] = pos
+        else:
+            del portfolio[clean_sym]
         self.save_portfolio(portfolio)
 
-        entry_price = float(pos["entry_price"])
-        quantity = int(pos["quantity"])
+        quantity = close_qty
         exit_dt = datetime.now(IST)
 
         # Calculate holding period in calendar days
