@@ -12,6 +12,13 @@ from src.common import config
 from src.common.alerts.telegram_notifier import TelegramNotifier
 from src.common.auth import get_kite_client
 from src.common.data_loader import get_historical_candles
+from src.common.events import (
+    EXCHANGE_HOLIDAYS_NSE_BSE,
+    NSE_HOLIDAYS_2024_2027,
+    get_conglomerate_group,
+    is_corporate_action_blackout,
+    is_exchange_holiday,
+)
 from src.common.indicators import (
     calculate_adx,
     calculate_atr,
@@ -23,6 +30,7 @@ from src.common.indicators import (
 from src.common.market_regime import MarketRegimeDetector
 from src.common.news.news_fetcher import fetch_stock_news
 from src.common.order_manager import OrderManager
+from src.common.pre_trade import OrderIntent
 from src.intraday.strategies import (
     EMACrossoverStrategy,
     EnsembleMultiStrategy,
@@ -37,63 +45,8 @@ INTRADAY_SQUARE_OFF = dtime(15, 15)
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# Official NSE Trading Holidays Calendar (2024 - 2027)
-NSE_HOLIDAYS_2024_2027 = {
-    # 2024
-    date(2024, 1, 22): "Special Holiday (Ayodhya)",
-    date(2024, 1, 26): "Republic Day",
-    date(2024, 3, 8): "Mahashivratri",
-    date(2024, 3, 25): "Holi",
-    date(2024, 3, 29): "Good Friday",
-    date(2024, 4, 11): "Id-Ul-Fitr",
-    date(2024, 4, 17): "Ram Navami",
-    date(2024, 5, 1): "Maharashtra Day",
-    date(2024, 5, 20): "General Elections",
-    date(2024, 6, 17): "Bakri Id",
-    date(2024, 7, 17): "Moharram",
-    date(2024, 8, 15): "Independence Day",
-    date(2024, 10, 2): "Mahatma Gandhi Jayanti",
-    date(2024, 11, 1): "Diwali Laxmi Pujan",
-    date(2024, 11, 15): "Gurunanak Jayanti",
-    date(2024, 11, 20): "Maharashtra Assembly Elections",
-    date(2024, 12, 25): "Christmas",
-    # 2025
-    date(2025, 2, 26): "Mahashivratri",
-    date(2025, 3, 14): "Holi",
-    date(2025, 3, 31): "Id-Ul-Fitr",
-    date(2025, 4, 10): "Mahavir Jayanti",
-    date(2025, 4, 14): "Dr. Ambedkar Jayanti",
-    date(2025, 4, 18): "Good Friday",
-    date(2025, 5, 1): "Maharashtra Day",
-    date(2025, 6, 7): "Bakri Id",
-    date(2025, 8, 15): "Independence Day",
-    date(2025, 8, 27): "Ganesh Chaturthi",
-    date(2025, 10, 2): "Mahatma Gandhi Jayanti / Dussehra",
-    date(2025, 10, 21): "Diwali-Laxmi Pujan",
-    date(2025, 10, 22): "Diwali Balipratipada",
-    date(2025, 11, 5): "Gurunanak Jayanti",
-    date(2025, 12, 25): "Christmas",
-    # 2026
-    date(2026, 1, 26): "Republic Day",
-    date(2026, 2, 16): "Mahashivratri",
-    date(2026, 3, 3): "Holi",
-    date(2026, 3, 20): "Id-Ul-Fitr",
-    date(2026, 4, 3): "Good Friday",
-    date(2026, 4, 14): "Dr. Ambedkar Jayanti",
-    date(2026, 5, 1): "Maharashtra Day",
-    date(2026, 5, 27): "Bakri Id",
-    date(2026, 6, 26): "Moharram",
-    date(2026, 8, 15): "Independence Day",
-    date(2026, 9, 14): "Ganesh Chaturthi",
-    date(2026, 10, 2): "Mahatma Gandhi Jayanti",
-    date(2026, 10, 20): "Dussehra",
-    date(2026, 11, 8): "Diwali Laxmi Pujan",
-    date(2026, 11, 10): "Diwali Balipratipada",
-    date(2026, 11, 24): "Gurunanak Jayanti",
-    date(2026, 12, 25): "Christmas",
-    # 2027
-    date(2027, 1, 26): "Republic Day",
-}
+# Re-exported for external imports
+NSE_HOLIDAYS_CURRENT = EXCHANGE_HOLIDAYS_NSE_BSE
 
 
 class TradingAgent:
@@ -228,23 +181,14 @@ class TradingAgent:
         )
 
     def is_market_open(self) -> tuple[bool, str]:
-        """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE holiday."""
+        """Checks if current time in IST is within trading hours, not a weekend, and not an official NSE/BSE holiday."""
         now = datetime.now(IST)
-        # Saturday is 5, Sunday is 6
-        if now.weekday() >= 5:
-            return False, f"Weekend ({now.strftime('%A')})"
-
         today = now.date()
-        max_holiday = max(NSE_HOLIDAYS_2024_2027.keys())
-        if today > max_holiday:
-            return (
-                False,
-                f"Holiday calendar expired (covered through {max_holiday}). Circular update required.",
-            )
 
-        if today in NSE_HOLIDAYS_2024_2027:
-            holiday_name = NSE_HOLIDAYS_2024_2027[today]
-            return False, f"NSE Trading Holiday ({holiday_name})"
+        # Check exchange holiday / calendar expiration
+        is_hol, hol_reason = is_exchange_holiday(today)
+        if is_hol:
+            return False, hol_reason
 
         current_time = now.time()
         if not (MARKET_OPEN <= current_time <= MARKET_CLOSE):
@@ -271,6 +215,9 @@ class TradingAgent:
 
         print(f"\n⏰ [{self.mode} SQUARE-OFF TRIGGERED] Reason: {reason}")
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
+        # Cancel all open/pending exchange orders first to eliminate resting risk
+        self.order_manager.cancel_all_pending_orders(product="MIS")
 
         symbols_to_close = list(self.active_positions.keys())
         for symbol in symbols_to_close:
@@ -676,12 +623,12 @@ class TradingAgent:
         else:
             score += 0.0
 
-        # 3. Institutional VWAP Support (15 pts)
-        if item.get("above_vwap", True):
+        # 3. Institutional VWAP Support (15 pts) - Fail closed: 0 pts if missing
+        if item.get("above_vwap", False):
             score += 15.0
 
-        # 4. ADX Trend Strength (15 pts max)
-        adx = item.get("adx", 25.0)
+        # 4. ADX Trend Strength (15 pts max) - Fail closed: default 0.0 if missing
+        adx = item.get("adx") or 0.0
         if adx >= 25.0:
             score += 15.0
         elif adx >= 22.0:
@@ -689,8 +636,8 @@ class TradingAgent:
         else:
             score += 0.0
 
-        # 5. Relative Volume (RVol) Confirmation (10 pts max)
-        rvol = item.get("rvol", 1.0)
+        # 5. Relative Volume (RVol) Confirmation (10 pts max) - Fail closed: default 0.0 if missing
+        rvol = item.get("rvol") or 0.0
         if rvol >= 1.5:
             score += 10.0
         elif rvol >= 1.25:
@@ -1009,29 +956,33 @@ class TradingAgent:
                 print(f"\n🚫 [EVENT BLACKOUT] Technical BUY for {symbol} BLOCKED: {corp_reason}.")
                 continue
 
-            # Institutional VWAP Filter Gate
-            if self.use_vwap_filter and not item.get("above_vwap", True):
-                vwap_val = item.get("vwap", item["price"])
-                print(
-                    f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} (Selling Pressure)."
-                )
-                continue
+            # Institutional VWAP Filter Gate (Fail-closed)
+            if self.use_vwap_filter:
+                above_vwap = item.get("above_vwap")
+                if above_vwap is not True:
+                    vwap_val = item.get("vwap", item["price"])
+                    print(
+                        f"🚫 [VWAP VETO] Technical BUY for {symbol} BLOCKED: ₹{item['price']:.2f} < VWAP ₹{vwap_val:.2f} or VWAP data missing (Failing closed)."
+                    )
+                    continue
 
-            # Trend Strength Gate (ADX Filter)
-            adx_val = item.get("adx", 25.0)
-            if self.use_adx_filter and adx_val < self.adx_threshold:
-                print(
-                    f"🚫 [ADX CHOP VETO] Technical BUY for {symbol} BLOCKED: ADX {adx_val:.1f} < {self.adx_threshold} (Range-bound/Chop Regime)."
-                )
-                continue
+            # Trend Strength Gate (ADX Filter) (Fail-closed)
+            if self.use_adx_filter:
+                adx_val = item.get("adx")
+                if adx_val is None or adx_val < self.adx_threshold:
+                    print(
+                        f"🚫 [ADX CHOP VETO] Technical BUY for {symbol} BLOCKED: ADX {adx_val} < {self.adx_threshold} or missing (Range-bound/Chop Regime)."
+                    )
+                    continue
 
-            # Institutional Volume Confirmation Gate
-            rvol_val = item.get("rvol", 1.0)
-            if self.use_volume_filter and rvol_val < self.volume_multiplier:
-                print(
-                    f"🚫 [VOLUME VETO] Technical BUY for {symbol} BLOCKED: RVol {rvol_val:.2f}x < {self.volume_multiplier}x (Lack of Institutional Volume)."
-                )
-                continue
+            # Institutional Volume Confirmation Gate (Fail-closed)
+            if self.use_volume_filter:
+                rvol_val = item.get("rvol")
+                if rvol_val is None or rvol_val < self.volume_multiplier:
+                    print(
+                        f"🚫 [VOLUME VETO] Technical BUY for {symbol} BLOCKED: RVol {rvol_val} < {self.volume_multiplier}x or missing (Lack of Institutional Volume)."
+                    )
+                    continue
 
             # Thin-Liquidity Filter: Fails closed if 15-min turnover is missing, zero, or < ₹5 Lakhs
             turnover_15m = item.get("turnover_15m", 0.0)
@@ -1068,13 +1019,21 @@ class TradingAgent:
                 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 
                 reg_check = check_symbol_regulatory_flags(symbol, lookback_hours=48)
+                if reg_check.get("status") == "FAILED":
+                    print(
+                        f"🚫 [REGULATORY VETO] Technical BUY for {symbol} BLOCKED: Regulatory feed unavailable/failed ({reg_check.get('reason')}). Failing closed."
+                    )
+                    continue
                 if reg_check.get("has_critical_issue"):
                     print(
                         f"🚫 [REGULATORY FILING VETO] Technical BUY for {symbol} BLOCKED: {reg_check.get('reason')} (Filing detected on NSE within last 48h)."
                     )
                     continue
-            except Exception:
-                pass
+            except Exception as e:
+                print(
+                    f"🚫 [REGULATORY VETO] Technical BUY for {symbol} BLOCKED: Regulatory check encountered exception ({e}). Failing closed."
+                )
+                continue
 
             score = self.calculate_conviction_score(item)
 
@@ -1143,7 +1102,12 @@ class TradingAgent:
 
             symbol = cand["symbol"]
             price = cand["price"]
-            sector = cand.get("sector", "General")
+            sector = cand.get("sector")
+            if not sector or sector == "General":
+                print(
+                    f"\n🚫 [SECTOR VETO] Skipping #{symbol}: Unmapped sector classification. Complete sector mapping is required before entry."
+                )
+                continue
             score = cand.get("conviction_score", 0)
             news_sentiment = cand.get("news_sentiment", "UNKNOWN")
 
@@ -1217,13 +1181,21 @@ class TradingAgent:
                 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 
                 reg_check = check_symbol_regulatory_flags(symbol, lookback_hours=48)
+                if reg_check.get("status") == "FAILED":
+                    print(
+                        f"\n🚫 [REGULATORY VETO] Skipping #{symbol}: Regulatory feed failed ({reg_check.get('reason')}). Failing closed."
+                    )
+                    continue
                 if reg_check.get("has_critical_issue"):
                     print(
                         f"\n🚫 [REGULATORY FILING VETO] Skipping #{symbol}: {reg_check.get('reason')} (Filing detected on NSE within last 48h)."
                     )
                     continue
-            except Exception:
-                pass
+            except Exception as e:
+                print(
+                    f"\n🚫 [REGULATORY VETO] Skipping #{symbol}: Regulatory check exception ({e}). Failing closed."
+                )
+                continue
 
             # Volatility Parity Stop-Loss & Target calculation
             if self.use_atr_volatility_sizing and cand.get("atr"):
@@ -1289,6 +1261,40 @@ class TradingAgent:
             print(
                 f"               Allocating : {qty} shares @ ₹{price:,.2f} = ₹{order_cost:,.2f} (Slot Limit: ₹{max_capital_per_slot:,.2f} [{int(conviction_mult * 100)}% Conviction Scaling])"
             )
+
+            # Unified Pre-Trade Validation Service (Enforces atomic validation of all limits)
+            intent = OrderIntent(
+                symbol=symbol,
+                transaction_type="BUY",
+                quantity=qty,
+                price=price,
+                stop_loss_price=stop_loss,
+                target_price=target,
+                product="MIS",
+                sector=sector,
+                conviction_score=score,
+                reason=f"Top-Ranked Consensus Setup (Score: {score:.1f})",
+            )
+            cand_group = get_conglomerate_group(symbol)
+            active_conglomerates = {
+                get_conglomerate_group(p.get("symbol", ""))
+                for p in self.active_positions.values()
+                if get_conglomerate_group(p.get("symbol", "")) is not None
+            }
+            intent_approved, intent_reason = self.order_manager.pre_trade_validator.validate_intent(
+                intent=intent,
+                active_positions=self.active_positions,
+                sector_counts=current_sector_counts,
+                active_conglomerates=active_conglomerates,
+                conglomerate_group=cand_group,
+                deployed_capital=sum(
+                    p.get("quantity", 0) * p.get("entry_price", 0.0)
+                    for p in self.active_positions.values()
+                ),
+            )
+            if not intent_approved:
+                print(f"🚫 [PRE-TRADE VETO] Skipping #{symbol}: {intent_reason}")
+                continue
 
             order_result = self.order_manager.place_order(
                 symbol=symbol,
@@ -1639,7 +1645,7 @@ class TradingAgent:
         # Macro Market Regime & Volatility Governor Check
         allow_longs = True
         if self.use_market_regime:
-            regime_info = self.regime_detector.detect_regime()
+            regime_info = self.regime_detector.detect_regime(mode=self.mode)
             regime = regime_info.get("regime", "NEUTRAL")
             nifty_p = regime_info.get("price", 0.0)
             nifty_chg = regime_info.get("change_pct", 0.0)
@@ -1655,17 +1661,22 @@ class TradingAgent:
                 self.base_daily_budget = round(self.base_daily_budget * ev_mult, 2)
                 margin_status_desc += f" [Event Sizing: {int(ev_mult * 100)}%]"
 
-            # India VIX Volatility Governor:
+            # India VIX Volatility Governor (Fail-closed on unknown VIX in LIVE mode)
             vix_val = regime_info.get("vix", 0.0)
             vix_high = regime_info.get("vix_high", False)
             vix_unknown = regime_info.get("vix_unknown", False)
-            if self.use_vix_governor and (vix_high or vix_unknown):
+            if self.use_vix_governor and vix_unknown:
+                if self.mode == "LIVE":
+                    allow_longs = False
+                    vix_note = "🛑 UNKNOWN (VIX = 0 / Feed Error) ➔ FAIL-CLOSED: New BUY entries BLOCKED"
+                else:
+                    self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
+                    self.order_manager.risk_manager.daily_budget = self.daily_budget
+                    vix_note = f"⚡ UNKNOWN (VIX = 0 / Simulation) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}%"
+            elif self.use_vix_governor and vix_high:
                 self.daily_budget = self.base_daily_budget * (1.0 - self.vix_budget_reduction_pct)
                 self.order_manager.risk_manager.daily_budget = self.daily_budget
-                if vix_unknown:
-                    vix_note = f"⚡ UNKNOWN (VIX = 0 / Feed Error) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
-                else:
-                    vix_note = f"⚡ HIGH ({vix_val:.2f} > {self.vix_threshold:.1f}) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
+                vix_note = f"⚡ HIGH ({vix_val:.2f} > {self.vix_threshold:.1f}) ➔ Defensive Mode: Daily Budget Cut by {int(self.vix_budget_reduction_pct * 100)}% (₹{self.base_daily_budget:,.2f} ➔ ₹{self.daily_budget:,.2f})"
             else:
                 self.daily_budget = self.base_daily_budget
                 self.order_manager.risk_manager.daily_budget = self.daily_budget

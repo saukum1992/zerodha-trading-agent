@@ -53,6 +53,8 @@ class RiskManager:
                     self.realized_daily_pnl = float(data.get("realized_daily_pnl", 0.0))
                     self.kill_switch_triggered = bool(data.get("kill_switch_triggered", False))
                     self.kill_reason = str(data.get("kill_reason", ""))
+                    self.orders_today_count = int(data.get("orders_today_count", 0))
+                    self.cooldown_tracker = dict(data.get("cooldown_tracker", {}))
                     if self.kill_switch_triggered:
                         print(
                             f"🔒 [RMS State Loaded] Kill-switch is ACTIVE from earlier today ({self.kill_reason})."
@@ -65,6 +67,8 @@ class RiskManager:
         self.realized_daily_pnl = 0.0
         self.kill_switch_triggered = False
         self.kill_reason = ""
+        self.orders_today_count = 0
+        self.cooldown_tracker: dict[str, str] = {}
         self._save_daily_state()
 
     def _save_daily_state(self):
@@ -75,6 +79,8 @@ class RiskManager:
             "realized_daily_pnl": round(self.realized_daily_pnl, 2),
             "kill_switch_triggered": self.kill_switch_triggered,
             "kill_reason": self.kill_reason,
+            "orders_today_count": getattr(self, "orders_today_count", 0),
+            "cooldown_tracker": getattr(self, "cooldown_tracker", {}),
             "updated_at": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
         }
         try:
@@ -136,22 +142,35 @@ class RiskManager:
                     ),
                     2,
                 )
-            except Exception:
-                total_day_pnl = round(self.realized_daily_pnl, 2)
+            except Exception as e:
+                # Fail-closed: Never fall back to stale realized P&L when broker positions cannot be fetched!
+                msg = f"BROKER RECONCILIATION FAILURE: Unable to fetch live net positions from Zerodha ({e}). Failing closed to protect capital."
+                print(f"🚨 [RMS BLOCKED] {msg}")
+                return False, msg
         elif active_positions:
             # Calculate mark-to-market PnL for active positions
             for sym, pos in active_positions.items():
                 qty = pos.get("quantity", 0)
                 entry = pos.get("entry_price", 0.0)
-                curr_price = entry
+                curr_price = 0.0
                 if current_prices and sym in current_prices:
                     curr_price = current_prices[sym]
                 elif kite_client is not None:
                     try:
                         q = kite_client.quote(f"NSE:{sym}")
-                        curr_price = float(q.get(f"NSE:{sym}", {}).get("last_price", entry))
-                    except Exception:
-                        curr_price = entry
+                        curr_price = float(q.get(f"NSE:{sym}", {}).get("last_price", 0.0))
+                    except Exception as qe:
+                        msg = f"MTM QUOTE FAILURE: Unable to quote active position {sym} ({qe}). Failing closed to prevent unmonitored risk."
+                        print(f"🚨 [RMS BLOCKED] {msg}")
+                        return False, msg
+                else:
+                    curr_price = entry
+
+                if curr_price <= 0.0:
+                    msg = f"MTM QUOTE INVALID: Price for active position {sym} returned {curr_price}. Failing closed to prevent unmonitored risk."
+                    print(f"🚨 [RMS BLOCKED] {msg}")
+                    return False, msg
+
                 unrealized_pnl += (curr_price - entry) * qty
 
             total_day_pnl = round(self.realized_daily_pnl + unrealized_pnl, 2)
@@ -179,9 +198,13 @@ class RiskManager:
         stop_loss_price: float | None = None,
         available_margin: float = 0.0,
         deployed_capital: float = 0.0,
+        active_positions: dict[str, Any] | None = None,
+        current_prices: dict[str, float] | None = None,
+        kite_client: Any | None = None,
     ) -> tuple[bool, str]:
         """
         Validates an incoming order against RMS rules before transmission.
+        Performs atomic pre-trade verification of cumulative daily loss and live MTM risk.
         """
         self._load_daily_state()
 
@@ -191,6 +214,15 @@ class RiskManager:
 
         if self.kill_switch_triggered:
             return False, f"Order rejected: Kill-switch is active ({self.kill_reason})."
+
+        # Pre-Trade Atomic Daily Loss & MTM Check
+        loss_ok, loss_msg = self.check_daily_loss(
+            active_positions=active_positions,
+            current_prices=current_prices,
+            kite_client=kite_client,
+        )
+        if not loss_ok:
+            return False, f"Order rejected: Pre-trade live daily loss check failed ({loss_msg})."
 
         # 1. Quantity check (strictly > 0)
         if quantity <= 0:

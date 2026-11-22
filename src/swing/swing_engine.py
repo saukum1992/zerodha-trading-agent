@@ -199,11 +199,11 @@ class SwingTradingEngine:
             if not metrics:
                 continue
 
-            # Governance & Regulatory Red Flag Check
+            # Governance & Regulatory Red Flag Check (Fail-closed)
             reg_risk = check_symbol_regulatory_flags(clean_sym)
-            if reg_risk.get("has_critical_issue"):
+            if reg_risk.get("status") == "FAILED" or reg_risk.get("has_critical_issue"):
                 print(
-                    f"🚫 [SWING VETO] {clean_sym} skipped: Critical Regulatory Flag: {reg_risk.get('reason')}"
+                    f"🚫 [SWING VETO] {clean_sym} skipped: Regulatory Check Veto ({reg_risk.get('reason')})"
                 )
                 continue
 

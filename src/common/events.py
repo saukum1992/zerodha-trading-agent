@@ -1,10 +1,12 @@
 """
 Macro Events, Earnings Blackout & Corporate Actions Engine.
 Protects capital from unpredictable event-volatility spikes:
-1. RBI Monetary Policy Committee (MPC) announcement days
-2. Union Budget & Major Election Days
-3. Monthly F&O Expiry days (elevated volatility / gamma pin risk)
-4. Quarterly Earnings / Ex-Date Corporate Action Blackouts (T-1 to T+1)
+1. Indian Stock Exchange (NSE / BSE) Trading Holidays & Calendar Verification
+2. RBI Monetary Policy Committee (MPC) announcement days
+3. Union Budget & Major Election Days
+4. Monthly F&O Expiry days with exchange holiday preponement / backward-shifting
+5. Corporate Earnings / Ex-Date Corporate Action Blackouts (T-1 to T+1)
+6. Conglomerate correlation clustering limits
 """
 
 import json
@@ -12,7 +14,116 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-# RBI MPC Policy Decision Days (2024 - 2027)
+# -----------------------------------------------------------------------------
+# Official Indian Stock Exchange (NSE / BSE) Trading Holidays (2024 - 2028)
+# -----------------------------------------------------------------------------
+EXCHANGE_HOLIDAYS_NSE_BSE: dict[date, str] = {
+    # 2024
+    date(2024, 1, 22): "Special Holiday (Ayodhya Pran Pratishtha)",
+    date(2024, 1, 26): "Republic Day",
+    date(2024, 3, 8): "Mahashivratri",
+    date(2024, 3, 25): "Holi",
+    date(2024, 3, 29): "Good Friday",
+    date(2024, 4, 11): "Id-Ul-Fitr",
+    date(2024, 4, 17): "Ram Navami",
+    date(2024, 5, 1): "Maharashtra Day",
+    date(2024, 5, 20): "General Elections",
+    date(2024, 6, 17): "Bakri Id",
+    date(2024, 7, 17): "Moharram",
+    date(2024, 8, 15): "Independence Day",
+    date(2024, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2024, 11, 1): "Diwali Laxmi Pujan",
+    date(2024, 11, 15): "Gurunanak Jayanti",
+    date(2024, 11, 20): "Maharashtra Assembly Elections",
+    date(2024, 12, 25): "Christmas",
+    # 2025
+    date(2025, 2, 26): "Mahashivratri",
+    date(2025, 3, 14): "Holi",
+    date(2025, 3, 31): "Id-Ul-Fitr",
+    date(2025, 4, 10): "Mahavir Jayanti",
+    date(2025, 4, 14): "Dr. Ambedkar Jayanti",
+    date(2025, 4, 18): "Good Friday",
+    date(2025, 5, 1): "Maharashtra Day",
+    date(2025, 6, 7): "Bakri Id",
+    date(2025, 8, 15): "Independence Day",
+    date(2025, 8, 27): "Ganesh Chaturthi",
+    date(2025, 10, 2): "Mahatma Gandhi Jayanti / Dussehra",
+    date(2025, 10, 21): "Diwali-Laxmi Pujan",
+    date(2025, 10, 22): "Diwali Balipratipada",
+    date(2025, 11, 5): "Gurunanak Jayanti",
+    date(2025, 12, 25): "Christmas",
+    # 2026
+    date(2026, 1, 26): "Republic Day",
+    date(2026, 2, 16): "Mahashivratri",
+    date(2026, 3, 3): "Holi",
+    date(2026, 3, 20): "Id-Ul-Fitr",
+    date(2026, 4, 3): "Good Friday",
+    date(2026, 4, 14): "Dr. Ambedkar Jayanti",
+    date(2026, 5, 1): "Maharashtra Day",
+    date(2026, 5, 27): "Bakri Id",
+    date(2026, 6, 26): "Moharram",
+    date(2026, 8, 15): "Independence Day",
+    date(2026, 9, 14): "Ganesh Chaturthi",
+    date(2026, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2026, 10, 20): "Dussehra",
+    date(2026, 11, 8): "Diwali Laxmi Pujan",
+    date(2026, 11, 10): "Diwali Balipratipada",
+    date(2026, 11, 24): "Gurunanak Jayanti",
+    date(2026, 12, 25): "Christmas",
+    # 2027
+    date(2027, 1, 26): "Republic Day",
+    date(2027, 3, 8): "Mahashivratri",
+    date(2027, 3, 22): "Holi",
+    date(2027, 3, 26): "Good Friday",
+    date(2027, 4, 9): "Id-Ul-Fitr",
+    date(2027, 4, 14): "Dr. Ambedkar Jayanti",
+    date(2027, 5, 1): "Maharashtra Day",
+    date(2027, 5, 17): "Bakri Id",
+    date(2027, 6, 16): "Moharram",
+    date(2027, 8, 15): "Independence Day",
+    date(2027, 9, 4): "Ganesh Chaturthi",
+    date(2027, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2027, 10, 9): "Dussehra",
+    date(2027, 10, 29): "Diwali Laxmi Pujan",
+    date(2027, 11, 14): "Gurunanak Jayanti",
+    date(2027, 12, 25): "Christmas",
+    # 2028
+    date(2028, 1, 26): "Republic Day",
+    date(2028, 2, 24): "Mahashivratri",
+    date(2028, 3, 11): "Holi",
+    date(2028, 4, 14): "Dr. Ambedkar Jayanti / Good Friday",
+    date(2028, 5, 1): "Maharashtra Day",
+    date(2028, 8, 15): "Independence Day",
+    date(2028, 10, 2): "Mahatma Gandhi Jayanti",
+    date(2028, 10, 18): "Diwali Laxmi Pujan",
+    date(2028, 12, 25): "Christmas",
+}
+
+# Backwards compatibility alias for older imports
+NSE_HOLIDAYS_2024_2027 = EXCHANGE_HOLIDAYS_NSE_BSE
+MAX_SUPPORTED_CALENDAR_DATE: date = max(EXCHANGE_HOLIDAYS_NSE_BSE.keys())
+
+
+def is_exchange_holiday(target_date: date) -> tuple[bool, str]:
+    """
+    Checks if target date is an official Indian Stock Exchange trading holiday.
+    Fails closed if the calendar circular is expired.
+    """
+    if target_date > MAX_SUPPORTED_CALENDAR_DATE:
+        return (
+            True,
+            f"Exchange holiday calendar expired (covered through {MAX_SUPPORTED_CALENDAR_DATE}). Circular update required (Failing closed).",
+        )
+    if target_date.weekday() >= 5:
+        return True, "Weekend (Saturday / Sunday)"
+    if target_date in EXCHANGE_HOLIDAYS_NSE_BSE:
+        return True, f"Exchange Trading Holiday: {EXCHANGE_HOLIDAYS_NSE_BSE[target_date]}"
+    return False, "Trading Day"
+
+
+# -----------------------------------------------------------------------------
+# Macro Events: RBI MPC & Union Budget
+# -----------------------------------------------------------------------------
 RBI_MPC_DATES: set[date] = {
     # 2024
     date(2024, 2, 8),
@@ -44,17 +155,19 @@ RBI_MPC_DATES: set[date] = {
     date(2027, 12, 3),
 }
 
-# Union Budget & Major Political Event Days (2024 - 2027)
 UNION_BUDGET_DATES: set[date] = {
-    date(2024, 2, 1),  # Interim Budget 2024
-    date(2024, 6, 4),  # General Election 2024 Result Day
-    date(2024, 7, 23),  # Full Union Budget 2024
-    date(2025, 2, 1),  # Union Budget 2025
-    date(2026, 2, 1),  # Union Budget 2026
-    date(2027, 2, 1),  # Union Budget 2027
+    date(2024, 2, 1),
+    date(2024, 6, 4),
+    date(2024, 7, 23),
+    date(2025, 2, 1),
+    date(2026, 2, 1),
+    date(2027, 2, 1),
+    date(2028, 2, 1),
 }
 
-# Conglomerate Correlation Groups: Hard limit of max 1 concurrent position per corporate group
+# -----------------------------------------------------------------------------
+# Conglomerate Correlation Groups
+# -----------------------------------------------------------------------------
 CONGLOMERATE_GROUPS: dict[str, set[str]] = {
     "TATA_GROUP": {
         "TATAMOTORS",
@@ -71,10 +184,10 @@ CONGLOMERATE_GROUPS: dict[str, set[str]] = {
     "BAJAJ_GROUP": {"BAJFINANCE", "BAJAJFINSV", "BAJAJ-AUTO"},
 }
 
+# -----------------------------------------------------------------------------
 # Corporate Earnings / Ex-Date Blackouts (T-1 to T+1)
-# Symbols mapped to their confirmed earnings announcement dates
+# -----------------------------------------------------------------------------
 EARNINGS_CALENDAR: dict[str, set[date]] = {
-    # Sample schedule / active tracking registry
     "INFY": {date(2026, 10, 16), date(2027, 1, 15), date(2027, 4, 16)},
     "TCS": {date(2026, 10, 10), date(2027, 1, 12), date(2027, 4, 12)},
     "HDFCBANK": {date(2026, 10, 19), date(2027, 1, 18), date(2027, 4, 19)},
@@ -84,6 +197,36 @@ EARNINGS_CALENDAR: dict[str, set[date]] = {
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 _CACHED_NFO_EXPIRIES: set[date] | None = None
+
+
+def get_theoretical_monthly_expiry(year: int, month: int) -> date:
+    """
+    Computes official NSE monthly equity derivative expiry for a given year & month.
+    SEBI/NSE Rule: Last Thursday of the expiry month.
+    Holiday Preponement Rule: If the last Thursday is an exchange holiday or weekend,
+    expiry shifts backward day-by-day (to Wednesday, Tuesday, etc.) until a valid
+    trading day is reached.
+    """
+    # 1. Start from the last day of the month
+    if month == 12:
+        next_month_first = date(year + 1, 1, 1)
+    else:
+        next_month_first = date(year, month + 1, 1)
+    last_day = next_month_first - timedelta(days=1)
+
+    # 2. Find the last Thursday (weekday == 3)
+    offset = (last_day.weekday() - 3) % 7
+    last_thursday = last_day - timedelta(days=offset)
+
+    # 3. Apply holiday shift rule: step backward until finding a valid trading day
+    candidate = last_thursday
+    while candidate.month == month:
+        is_hol, _ = is_exchange_holiday(candidate)
+        if not is_hol:
+            return candidate
+        candidate -= timedelta(days=1)
+
+    return last_thursday
 
 
 def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
@@ -101,12 +244,9 @@ def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
             with open(cache_file) as f:
                 data = json.load(f)
                 cached_dates = {
-                    datetime.strptime(d_str, "%Y-%m-%d").date()
-                    for d_str in data.get("expiries", [])
+                    datetime.strptime(d, "%Y-%m-%d").date() for d in data.get("expiries", [])
                 }
-                # Use cache if fresh (covers current month)
-                today = date.today()
-                if any(d.year == today.year and d.month == today.month for d in cached_dates):
+                if cached_dates:
                     _CACHED_NFO_EXPIRIES = cached_dates
                     return _CACHED_NFO_EXPIRIES
         except Exception:
@@ -115,7 +255,6 @@ def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
     if kite_client is not None:
         try:
             instruments = kite_client.instruments("NFO")
-            # Collect expiries for benchmark index derivatives (NIFTY)
             nifty_expiries = set()
             for inst in instruments:
                 if inst.get("name") == "NIFTY" and inst.get("expiry"):
@@ -124,7 +263,6 @@ def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
                         exp = datetime.strptime(exp, "%Y-%m-%d").date()
                     nifty_expiries.add(exp)
 
-            # Monthly expiries are the latest expiry for each (year, month)
             monthly_expiries = set()
             month_groups: dict[tuple[int, int], set[date]] = {}
             for exp in nifty_expiries:
@@ -148,14 +286,21 @@ def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
         except Exception as e:
             print(f"[Warning] Could not derive NFO expiries from Kite instruments dump: {e}")
 
-    return set()
+    # Theoretical fallback with holiday shifting for 2024-2028
+    fallback_expiries = set()
+    current_year = date.today().year
+    for y in range(current_year - 1, current_year + 2):
+        for m in range(1, 13):
+            fallback_expiries.add(get_theoretical_monthly_expiry(y, m))
+    _CACHED_NFO_EXPIRIES = fallback_expiries
+    return _CACHED_NFO_EXPIRIES
 
 
 def is_monthly_expiry_day(target_date: date | None = None, kite_client: Any = None) -> bool:
     """
     Identifies if target_date is the Monthly F&O Expiry day on NSE.
     Derives dynamically from Kite NFO instruments dump when available.
-    Falls back to official NSE last Thursday/Tuesday rule with holiday shifting.
+    Falls back to official NSE last Thursday rule with holiday shifting.
     """
     today = target_date or date.today()
 
@@ -164,25 +309,25 @@ def is_monthly_expiry_day(target_date: date | None = None, kite_client: Any = No
     if nfo_expiries and today in nfo_expiries:
         return True
 
-    # 2. Heuristic fallback: check if it's the last Thursday of the month
-    if today.weekday() == 3:  # Thursday
-        next_week = today + timedelta(days=7)
-        if next_week.month != today.month:
-            return True
-
-    return False
+    # 2. Strict theoretical calculation with holiday backward-shifting
+    theoretical_expiry = get_theoretical_monthly_expiry(today.year, today.month)
+    return today == theoretical_expiry
 
 
 def check_macro_event_regime(target_date: date | None = None) -> dict[str, Any]:
     """
     Checks if target date falls on an RBI policy meeting, Union Budget, or Monthly Expiry.
-    Returns:
-      is_blackout: bool (True if trading should be halted)
-      is_elevated_vol: bool (True if sizing should be halved)
-      event_multiplier: float (1.0 for normal, 0.5 for elevated, 0.0 for blackout)
-      reason: str
+    Fails closed if holiday calendar is expired.
     """
     d = target_date or date.today()
+
+    if d > MAX_SUPPORTED_CALENDAR_DATE:
+        return {
+            "is_blackout": True,
+            "is_elevated_vol": True,
+            "event_multiplier": 0.0,
+            "reason": f"Exchange holiday calendar expired on {MAX_SUPPORTED_CALENDAR_DATE}. Failing closed until calendar circular is updated.",
+        }
 
     if d in UNION_BUDGET_DATES:
         return {

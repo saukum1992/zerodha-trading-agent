@@ -9,6 +9,7 @@ import pytz
 
 from src.common import config
 from src.common.auth import get_kite_client
+from src.common.pre_trade import OrderIntent, PreTradeValidator
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -61,10 +62,25 @@ class OrderManager:
 
         # Operational Execution Guardrails
         self.max_daily_orders = 30
+        self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.orders_today_count = 0
         self.orders_today_date = datetime.now(IST).date()
         self.cooldown_tracker: dict[str, datetime] = {}
         self.cooldown_duration_minutes = 30
+
+        # Restore persisted state from RiskManager
+        if self.risk_manager is not None:
+            self.orders_today_count = getattr(self.risk_manager, "orders_today_count", 0)
+            persisted_cd = getattr(self.risk_manager, "cooldown_tracker", {})
+            for sym, iso_str in persisted_cd.items():
+                try:
+                    self.cooldown_tracker[sym] = datetime.fromisoformat(iso_str)
+                except Exception:
+                    pass
+
+        self.pre_trade_validator = PreTradeValidator(
+            mode=self.mode, kite_client=self.kite, risk_manager=self.risk_manager
+        )
 
     def is_in_cooldown(self, symbol: str) -> tuple[bool, str]:
         """Checks if a symbol is in post-exit cooldown to prevent immediate re-entry whipsaws."""
@@ -78,8 +94,14 @@ class OrderManager:
         return False, "Not in cooldown"
 
     def set_cooldown(self, symbol: str):
-        """Sets post-exit cooldown timestamp."""
-        self.cooldown_tracker[symbol.upper().strip()] = datetime.now()
+        """Sets post-exit cooldown timestamp and persists to disk."""
+        now_dt = datetime.now()
+        self.cooldown_tracker[symbol.upper().strip()] = now_dt
+        if self.risk_manager is not None:
+            self.risk_manager.cooldown_tracker = {
+                sym: dt.isoformat() for sym, dt in self.cooldown_tracker.items()
+            }
+            self.risk_manager._save_daily_state()
 
     def reconcile_with_broker(
         self, active_positions: dict[str, Any]
@@ -263,6 +285,26 @@ class OrderManager:
                 print(f"[RMS BLOCKED] Order rejected for {symbol}: {cd_msg}")
                 return {"status": "rejected", "reason": cd_msg}
 
+        # Independent Position Cap Gate (enforced independently from agent)
+        if transaction_type.upper() == "BUY":
+            active_pos_count = len(pos_data) if "pos_data" in locals() and isinstance(pos_data, dict) else 0
+            if self.mode == "LIVE" and self.kite:
+                try:
+                    b_positions = self.kite.positions().get("net", [])
+                    b_active = len(
+                        [p for p in b_positions if p.get("product") == product and p.get("quantity", 0) > 0]
+                    )
+                    active_pos_count = max(active_pos_count, b_active)
+                except Exception as e:
+                    msg = f"Order rejected: Unable to verify broker positions ({e}). Failing closed."
+                    print(f"[RMS BLOCKED] {msg}")
+                    return {"status": "rejected", "reason": msg}
+
+            if active_pos_count >= self.max_open_positions:
+                msg = f"Order rejected: Maximum concurrent open positions limit reached ({active_pos_count}/{self.max_open_positions})."
+                print(f"[RMS BLOCKED] {msg}")
+                return {"status": "rejected", "reason": msg}
+
         # 1. Run RMS checks (if RMS is configured)
         if self.risk_manager is not None:
             allowed, msg = self.risk_manager.validate_new_order(
@@ -273,6 +315,8 @@ class OrderManager:
                 stop_loss_price=stop_loss_price,
                 available_margin=available_margin if self.mode == "LIVE" else 999999.0,
                 deployed_capital=deployed_capital,
+                active_positions=pos_data if "pos_data" in locals() and isinstance(pos_data, dict) else None,
+                kite_client=self.kite,
             )
 
             if not allowed:
@@ -300,6 +344,9 @@ class OrderManager:
             self._save_orders()
             if transaction_type.upper() == "BUY":
                 self.orders_today_count += 1
+                if self.risk_manager is not None:
+                    self.risk_manager.orders_today_count = self.orders_today_count
+                    self.risk_manager._save_daily_state()
 
             print("\n" + "=" * 55)
             print(f"📝 [{self.mode} TRADE EXECUTED] Order ID: {order_id}")
@@ -369,6 +416,9 @@ class OrderManager:
             )
             if transaction_type.upper() == "BUY":
                 self.orders_today_count += 1
+                if self.risk_manager is not None:
+                    self.risk_manager.orders_today_count = self.orders_today_count
+                    self.risk_manager._save_daily_state()
             print(f"✅ Real order placed! Zerodha Order ID: {order_id} (Tag: {client_tag})")
 
             # Verify order status via polling
@@ -558,13 +608,51 @@ class OrderManager:
             except Exception:
                 return []
 
-    def square_off_all_mis(self) -> list:
+    def cancel_all_pending_orders(self, product: str = "MIS") -> list[str]:
+        """
+        Cancels all open and trigger-pending orders on the exchange to prevent
+        unintended fills or naked positions during emergency shutdown or square-off.
+        """
+        if self.mode != "LIVE" or not self.kite:
+            return []
+
+        cancelled_ids = []
+        try:
+            open_orders = self.kite.orders()
+            for o in open_orders:
+                status = o.get("status")
+                prod = o.get("product")
+                if status in ("OPEN", "TRIGGER PENDING", "MODIFY PENDING"):
+                    if not product or prod == product:
+                        oid = o.get("order_id")
+                        variety = o.get("variety", self.kite.VARIETY_REGULAR)
+                        try:
+                            self.kite.cancel_order(variety=variety, order_id=oid)
+                            cancelled_ids.append(oid)
+                            print(
+                                f"🛡️ [Exchange Order Cancelled] Cancelled pending {prod} order {oid} ({o.get('tradingsymbol')})"
+                            )
+                        except Exception as ce:
+                            print(f"[Warning] Failed to cancel pending order {oid}: {ce}")
+        except Exception as e:
+            print(f"[Error] Failed to fetch orders for cancellation: {e}")
+
+        return cancelled_ids
+
+    def square_off_all_mis(self) -> tuple[list[dict[str, Any]], bool]:
         """
         Emergency square-off for all open intraday (MIS) positions on the exchange.
+        1. Cancels ALL pending orders on the exchange first.
+        2. Places market exit orders for open positions.
+        3. Polls broker to confirm net MIS exposure is strictly 0.
+        Returns: (closed_orders, is_broker_confirmed_flat)
         """
         print(f"[{self.mode}] Squaring off all open intraday positions on exchange...")
         if self.mode in ("PAPER", "TEST"):
-            return []
+            return [], True
+
+        # Step 1: Cancel all pending orders first to eliminate resting limit/trigger risk
+        self.cancel_all_pending_orders(product="MIS")
 
         closed_orders = []
         try:
@@ -584,4 +672,22 @@ class OrderManager:
                     closed_orders.append(res)
         except Exception as e:
             print(f"[Error] Error during exchange square-off: {e}")
-        return closed_orders
+
+        # Step 3: Broker-Confirmed Flattening Verification
+        is_flat = False
+        for _ in range(5):
+            time.sleep(0.5)
+            try:
+                post_pos = self.kite.positions().get("net", [])
+                open_mis = [
+                    p for p in post_pos
+                    if p.get("product") == "MIS" and p.get("quantity", 0) != 0
+                ]
+                if not open_mis:
+                    print("✅ [Broker-Confirmed] All MIS positions confirmed flat on Zerodha exchange.")
+                    is_flat = True
+                    break
+            except Exception:
+                pass
+
+        return closed_orders, is_flat

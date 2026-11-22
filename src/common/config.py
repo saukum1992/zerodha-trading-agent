@@ -67,17 +67,77 @@ def load_watchlist_from_file() -> list:
     return [s for s in stocks if not (s in seen or seen.add(s))]
 
 
+KNOWN_SECTOR_MAP: dict[str, str] = {
+    # Automobiles & Auto Ancillaries
+    "M&M": "Automobiles & Auto Ancillaries",
+    "HEROMOTOCO": "Automobiles & Auto Ancillaries",
+    "MOTHERSON": "Automobiles & Auto Ancillaries",
+    "SUNDRMFAST": "Automobiles & Auto Ancillaries",
+    "KPITTECH": "Automobiles & Auto Ancillaries",
+    "BHARATFORG": "Automobiles & Auto Ancillaries",
+    "TMPV": "Automobiles & Auto Ancillaries",
+    "TMCV": "Automobiles & Auto Ancillaries",
+    "TATAMOTORS": "Automobiles & Auto Ancillaries",
+    "BAJAJ-AUTO": "Automobiles & Auto Ancillaries",
+    "MARUTI": "Automobiles & Auto Ancillaries",
+    # IT & Software
+    "WIPRO": "Information Technology",
+    "TATAELXSI": "Information Technology",
+    "INFY": "Information Technology",
+    "TCS": "Information Technology",
+    "HCLTECH": "Information Technology",
+    "TECHM": "Information Technology",
+    "LTIM": "Information Technology",
+    # Banking & Financial Services
+    "SBIN": "Banking & Financial Services",
+    "JSFB": "Banking & Financial Services",
+    "HDFCBANK": "Banking & Financial Services",
+    "ICICIBANK": "Banking & Financial Services",
+    "AXISBANK": "Banking & Financial Services",
+    "KOTAKBANK": "Banking & Financial Services",
+    "BAJFINANCE": "Banking & Financial Services",
+    "BAJAJFINSV": "Banking & Financial Services",
+    # Power, Utilities & Energy
+    "POWERGRID": "Power, Utilities & Energy",
+    "IOC": "Power, Utilities & Energy",
+    "RELIANCE": "Power, Utilities & Energy",
+    "NTPC": "Power, Utilities & Energy",
+    "TATAPOWER": "Power, Utilities & Energy",
+    "ONGC": "Power, Utilities & Energy",
+    "BPCL": "Power, Utilities & Energy",
+    "COALINDIA": "Power, Utilities & Energy",
+    # FMCG & Consumer Goods
+    "ITC": "FMCG & Consumer Goods",
+    "HINDUNILVR": "FMCG & Consumer Goods",
+    "NESTLEIND": "FMCG & Consumer Goods",
+    "BRITANNIA": "FMCG & Consumer Goods",
+    "DABUR": "FMCG & Consumer Goods",
+    # Metals & Mining
+    "TATASTEEL": "Metals & Mining",
+    "JSWSTEEL": "Metals & Mining",
+    "HINDALCO": "Metals & Mining",
+    "VEDL": "Metals & Mining",
+    # Telecommunications & Digital Infrastructure
+    "JPL": "Telecommunications & Digital Infrastructure",
+    "BHARTIARTL": "Telecommunications & Digital Infrastructure",
+    "INDUSTOWER": "Telecommunications & Digital Infrastructure",
+    "TATACOMM": "Telecommunications & Digital Infrastructure",
+    "HFCL": "Telecommunications & Digital Infrastructure",
+}
+
+
 def load_watchlist_sectors() -> dict:
     """
-    Parses stocks.md and returns a dictionary mapping symbol -> industry sector name.
+    Parses stocks.md and returns an authoritative dictionary mapping symbol -> industry sector name.
+    Falls back to KNOWN_SECTOR_MAP for standard symbols.
     """
     source_filename = toml_config.get("watchlist", {}).get("source_file", "stocks.md")
     target_path = BASE_DIR / source_filename
     if not target_path.exists():
         target_path = STOCKS_FILE_PATH
 
-    symbol_to_sector = {}
-    current_sector = "General"
+    symbol_to_sector = dict(KNOWN_SECTOR_MAP)
+    current_sector = None
 
     if not target_path.exists():
         return symbol_to_sector
@@ -91,7 +151,6 @@ def load_watchlist_sectors() -> dict:
             # Detect Sector Header (e.g. ### 🚗 Automobiles & Auto Ancillaries)
             if raw.startswith("###"):
                 header_text = raw.lstrip("#").strip()
-                # Remove emojis and leading symbols
                 clean_sec = "".join(
                     c for c in header_text if c.isalnum() or c in (" ", "&", "-")
                 ).strip()
@@ -107,7 +166,8 @@ def load_watchlist_sectors() -> dict:
                 symbol = clean.split()[0].replace("`", "").strip().upper()
                 valid_chars = symbol.replace("-", "").replace("&", "").replace("^", "")
                 if symbol and 1 <= len(symbol) <= 15 and valid_chars.isalnum():
-                    symbol_to_sector[symbol] = current_sector
+                    if current_sector:
+                        symbol_to_sector[symbol] = current_sector
 
     return symbol_to_sector
 

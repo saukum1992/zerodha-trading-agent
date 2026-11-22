@@ -83,9 +83,10 @@
                 flowchart TD
                     subgraph MacroRegime ["0. Macro Market Regime Gatekeeper"]
                         Nifty["NIFTY 50 (Zerodha Token 256265)"] --> RegimeCalc["EMA 9 & 21 Trend & Opening Gap Classifier"]
-                        VIX["India VIX (Zerodha Token 264969)"] --> VIXCheck{"VIX > 22.0?"}
-                        VIXCheck -->|Yes| VIXCut["Cut Daily Budget by 50%"]
-                        VIXCheck -->|No| FullBudget["Deploy Full Budget (2X MIS)"]
+                        VIX["India VIX (Zerodha Token 264969)"] --> VIXCheck{"VIX Available & Quoted?"}
+                        VIXCheck -->|No in LIVE: Unknown| VIXFailClosed["🚨 FAIL-CLOSED: Block Long Buys"]
+                        VIXCheck -->|Yes: VIX > 22.0| VIXCut["Cut Daily Budget by 50%"]
+                        VIXCheck -->|Yes: VIX <= 22.0| FullBudget["Deploy Full Budget (2X MIS)"]
                         RegimeCalc --> RegimeCheck{"NIFTY 50 Regime?"}
                         RegimeCheck -->|BEARISH or Severe Gap-Down| HaltLongs["🚨 HALT: Block Long Buys"]
                         RegimeCheck -->|BULLISH or NEUTRAL| AllowLongs["✅ Macro Clear: Trading Permitted"]
@@ -135,24 +136,26 @@
 
                     subgraph RankingEngine ["5. Quantitative Conviction Ranking (100 Pts)"]
                         Candidate --> Scorer["Score = Consensus (25) + RS Alpha (20) + VWAP (15) + ADX (15) + RVol (10) + News (10) + RSI (5)"]
-                        Scorer --> Hurdle{"Conviction Score >= min_conviction_score (70)?"}
                         Hurdle -->|No| LowScore["🚫 CONVICTION GATE: Skip Setup"]
                         Hurdle -->|Yes| Leaderboard["Sort Leaderboard: Descending Conviction"]
-                        Leaderboard --> SectorCheck{"Sector Count >= max_sector_allocation (2)?"}
-                        SectorCheck -->|Yes| SecBlock["🚫 SECTOR LIMIT: Skip Candidate"]
-                        SectorCheck -->|No| GroupCheck{"Conglomerate Group (Tata/Reliance) >= 1?"}
-                        GroupCheck -->|Yes| GroupBlock["🚫 GROUP CLUSTER CAP: Skip Candidate"]
-                        GroupCheck -->|No| CircuitCheck{"Within 2% of Circuit Limit or Spread > 0.15%?"}
-                        CircuitCheck -->|Yes| CircuitBlock["🚫 MECHANICS VETO: Skip Candidate"]
-                        CircuitCheck -->|No| Slicing["2X MIS Sizing (3 Slots ~ ₹51,400 each):<br/>qty = min(slot_budget // price, 600 // sl_dist)"]
+                        Leaderboard --> Slicing["2X MIS Sizing (3 Slots ~ ₹51,400 each):<br/>qty = min(slot_budget // price, 600 // sl_dist)"]
+                        Slicing --> Intent["Generate OrderIntent(symbol, side, qty, price, sl, tag)"]
                     end
 
-                    subgraph RMS ["6. Risk Management System"]
-                        Slicing --> R1{"Daily Net Loss >= MAX_DAILY_LOSS (₹2,000)?"}
-                        R1 -->|Yes| KillSwitch["🚨 KILL-SWITCH: Flatten All MIS & Halt"]
-                        R1 -->|No| R2{"Active Slots >= max_open_positions (3)?"}
-                        R2 -->|Yes| SlotsFull["💼 Portfolio Full: 3 Active Positions"]
-                        R2 -->|No| Approved["✅ APPROVED FOR ROUTING"]
+                    subgraph PreTradeService ["6. Institutional Pre-Trade Validation Service (PreTradeValidator)"]
+                        Intent --> PT_Sector{"Mapped NSE Sector?"}
+                        PT_Sector -->|Unknown/Unmapped| RejSec["🚫 REJECT: Fail-Closed Unmapped Sector"]
+                        PT_Sector -->|Valid Sector| PT_SecCap{"Sector Position Limit < 2?"}
+                        PT_SecCap -->|Limit Reached| RejSecCap["🚫 REJECT: Sector Concentration Cap"]
+                        PT_SecCap -->|Clear| PT_Group{"Conglomerate Group Cap < 1?"}
+                        PT_Group -->|Limit Reached| RejGroup["🚫 REJECT: Conglomerate Cluster Cap"]
+                        PT_Group -->|Clear| PT_Loss{"Daily Realized + Live MTM Loss < ₹2,000?"}
+                        PT_Loss -->|Hurdle Breached / MTM Quote Failed| RejLoss["🚨 REJECT: Daily Loss Fail-Closed Halt"]
+                        PT_Loss -->|Clear| PT_Slot{"Independent OrderManager Slots < 3?"}
+                        PT_Slot -->|Slots Full| RejSlot["💼 REJECT: Portfolio Position Limit (3)"]
+                        PT_Slot -->|Clear| PT_Orders{"Orders Today < Max & Cooldown Clear?"}
+                        PT_Orders -->|Cooldown / Limit Hit| RejOrders["⏳ REJECT: Frequency Limit / Cooldown Active"]
+                        PT_Orders -->|All Passed| Approved["✅ APPROVED INTENT FOR ROUTING"]
                     end
 
                     subgraph Execution ["7. Order Execution Router"]
@@ -326,6 +329,7 @@
                         Indicators["indicators.py (ADX, ATR, VWAP, RVol, Fees)"]
                         MarketRegime["market_regime.py (NIFTY 50 & VIX Governor)"]
                         Events["events.py (Macro Risk Calendar & Expiry Cache)"]
+                        PreTrade["pre_trade.py (PreTradeValidator & OrderIntent)"]
                         OrderManager["order_manager.py (Kite Order Gateway)"]
                         News["news/ (Google News RSS & NSE Disclosures)"]
                         Alerts["alerts/ (Telegram Bot & Remote Controls)"]
@@ -337,7 +341,7 @@
                         IRisk["risk_manager.py (2X MIS Margin, Kill-Switch)"]
                         IBacktest["backtester.py (Historical Backtester)"]
                         
-                        Auth & Config & DataLoader & Indicators & MarketRegime & Events & OrderManager & News & Alerts --> IAgent
+                        Auth & Config & DataLoader & Indicators & MarketRegime & Events & PreTrade & OrderManager & News & Alerts --> IAgent
                         IStrategies & IRisk --> IAgent
                     end
 

@@ -141,8 +141,19 @@ class NSEDisclosureFetcher:
 
     def fetch_disclosures(self, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """
+        Fetches live corporate announcements from NSE (backwards-compatible wrapper).
+        """
+        results, _, _ = self.fetch_disclosures_with_status(symbol=symbol, limit=limit)
+        return results
+
+    def fetch_disclosures_with_status(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> tuple[list[dict[str, Any]], str, str | None]:
+        """
         Fetches live corporate announcements from NSE.
-        Optionally filters for a specific stock symbol.
+        Returns:
+            (results, status, error_message)
+            status: "VALID" (successful response) or "FAILED" (network/HTTP failure)
         """
         s = self._get_session()
         url = self.ANNOUNCEMENTS_URL
@@ -160,7 +171,7 @@ class NSEDisclosureFetcher:
             if resp.status_code == 200:
                 raw_items = resp.json()
                 if not isinstance(raw_items, list):
-                    return []
+                    return [], "VALID", None
 
                 results = []
                 for item in raw_items[:limit]:
@@ -183,12 +194,11 @@ class NSEDisclosureFetcher:
                             "pdf_url": pdf_url,
                         }
                     )
-                return results
+                return results, "VALID", None
             else:
-                return []
-        except Exception:
-            # Silently degrade if exchange endpoint is momentarily rate-limited
-            return []
+                return [], "FAILED", f"HTTP {resp.status_code} from NSE announcements endpoint"
+        except Exception as e:
+            return [], "FAILED", str(e)
 
 
 class RegulatoryRiskAnalyzer:
@@ -256,10 +266,23 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
     Used by the TradingAgent as a deterministic fail-closed gate before entering any position.
     """
     clean_sym = symbol.upper().strip().replace(".NS", "").replace(".BO", "")
-    disclosures = _nse_fetcher.fetch_disclosures(symbol=clean_sym, limit=10)
+    disclosures, feed_status, err = _nse_fetcher.fetch_disclosures_with_status(
+        symbol=clean_sym, limit=10
+    )
+
+    if feed_status == "FAILED":
+        return {
+            "status": "FAILED",
+            "has_critical_issue": True,
+            "risk_level": "UNKNOWN",
+            "flags": ["REGULATORY_FEED_ERROR"],
+            "reason": f"NSE Regulatory Announcements feed failed/rate-limited ({err}). Failing closed to prevent unverified entry.",
+            "disclosures_count": 0,
+        }
 
     if not disclosures:
         return {
+            "status": "VALID",
             "has_critical_issue": False,
             "risk_level": "SAFE",
             "flags": [],
@@ -298,6 +321,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
 
     if active_critical:
         return {
+            "status": "VALID",
             "has_critical_issue": True,
             "risk_level": "CRITICAL",
             "flags": list(set(active_critical)),
@@ -306,6 +330,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
         }
     elif active_caution:
         return {
+            "status": "VALID",
             "has_critical_issue": False,
             "risk_level": "CAUTION",
             "flags": list(set(active_caution)),
@@ -314,6 +339,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
         }
     elif active_positive:
         return {
+            "status": "VALID",
             "has_critical_issue": False,
             "risk_level": "POSITIVE",
             "flags": list(set(active_positive)),
@@ -322,6 +348,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
         }
     else:
         return {
+            "status": "VALID",
             "has_critical_issue": False,
             "risk_level": "SAFE",
             "flags": [],

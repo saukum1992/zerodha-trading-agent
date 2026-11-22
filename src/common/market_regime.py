@@ -57,13 +57,29 @@ class MarketRegimeDetector:
             pass
         return 0.0
 
-    def detect_regime(self) -> dict[str, Any]:
+    def detect_regime(self, mode: str = "LIVE") -> dict[str, Any]:
         """
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
+        Enforces strict fail-closed policy on unknown VIX or stale index data in LIVE mode.
         """
         vix_val = self.get_vix() if config.USE_VIX_GOVERNOR else 0.0
         vix_unknown = bool(vix_val <= 0.0 and config.USE_VIX_GOVERNOR)
         vix_high = bool(vix_val > config.VIX_THRESHOLD) if vix_val > 0 else False
+
+        # Fail-closed policy for unknown VIX in LIVE mode
+        if vix_unknown and mode.upper() == "LIVE":
+            return {
+                "regime": "UNKNOWN VIX (FAIL-CLOSED)",
+                "price": 0.0,
+                "change_pct": 0.0,
+                "gap_pct": 0.0,
+                "allow_longs": False,
+                "vix": 0.0,
+                "vix_high": False,
+                "vix_unknown": True,
+                "event_multiplier": 0.0,
+                "reason": "🛑 India VIX feed unavailable/unknown in LIVE mode. Failing closed to prevent unquantified risk.",
+            }
 
         # Macro event check (RBI MPC, Union Budget, Monthly F&O Expiry)
         event_info = check_macro_event_regime()

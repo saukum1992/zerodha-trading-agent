@@ -116,7 +116,7 @@ class FinancialSentimentAnalyzer:
         """Calculates aggregated sentiment across multiple news articles."""
         if not news_items:
             return {
-                "overall_label": "NEUTRAL",
+                "overall_label": "UNKNOWN",
                 "average_score": 0.0,
                 "article_count": 0,
             }
@@ -124,7 +124,7 @@ class FinancialSentimentAnalyzer:
         scores = [item["sentiment"]["score"] for item in news_items if "sentiment" in item]
         if not scores:
             return {
-                "overall_label": "NEUTRAL",
+                "overall_label": "UNKNOWN",
                 "average_score": 0.0,
                 "article_count": 0,
             }

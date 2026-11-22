@@ -40,19 +40,22 @@ flowchart TD
         Hurdle -->|No| LowConviction[Skip Setup]
     end
 
-    subgraph RiskEngine ["Risk Management System (RMS)"]
-        TopCandidates --> R{RMS Gatekeeper}
-        R -->|Check 1| F1[Cumulative Day Loss < MAX_DAILY_LOSS (₹2,000)]
-        R -->|Check 2| F2[Trade Risk <= MAX_RISK_PER_TRADE (₹600)]
-        R -->|Check 3| F3[Sector Count < max_sector_allocation (2)]
-        R -->|Check 4| F4[Active Position Slots < 3]
+    subgraph PreTradeValidation ["Pre-Trade Risk Validator (Signal-Execution Separation)"]
+        TopCandidates --> IntentGen["Generate OrderIntent(symbol, side, qty, price, sl, tag)"]
+        IntentGen --> PTV{PreTradeValidator Gate}
+        PTV -->|Fail-Closed Check 1| PT1[Exchange Holiday & Circular Expiration Guard]
+        PTV -->|Fail-Closed Check 2| PT2[Sector Governance & Conglomerate Group Cap]
+        PTV -->|Fail-Closed Check 3| PT3[Daily Loss & Live Broker MTM Hurdle]
+        PTV -->|Fail-Closed Check 4| PT4[Independent Position Cap <= 3 Slots]
+        PTV -->|Fail-Closed Check 5| PT5[Max Order Count & Active Cooldown Check]
+        PTV -->|Approved Intent| ExecutionCore
+        PTV -->|Rejected Intent| RMSBlock[RMS Block Log & Cooldown Trigger]
     end
 
-    subgraph ExecutionCore ["Execution Router"]
-        F1 & F2 & F3 & F4 -->|Approved| G{TRADING_MODE}
+    subgraph ExecutionCore ["Execution Gateway (OrderManager)"]
+        PTV -->|Approved| G{TRADING_MODE}
         G -->|PAPER| H1[Virtual Simulator data/paper_trades.json]
         G -->|LIVE| H2[Zerodha Kite place_order API]
-        R -->|Rejected| J[RMS Block Log & Halt]
     end
 ```
 
@@ -115,17 +118,28 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
    * Sizing is driven dynamically by `kite.margins("equity")`:
      $$\text{Daily Budget} = \text{Net Margin} \times 0.90 \times 2.0$$
    * With ₹85,727 live net margin $\rightarrow$ ₹1,54,309 total deployed exposure across **3 concentrated slots (~₹51,436 per stock)**.
-2. **Hardcoded Max Daily Loss Kill-Switch**:
-   * If cumulative realized + mark-to-market losses hit `MAX_DAILY_LOSS` (**₹2,000.00**), the kill-switch triggers. All pending orders are cancelled, and new buys are blocked for the rest of the day.
+2. **Hardcoded Max Daily Loss Kill-Switch & Fail-Closed Guard**:
+   * If cumulative realized + mark-to-market losses hit `MAX_DAILY_LOSS` (**₹2,000.00**), the kill-switch triggers.
+   * **Fail-Closed MTM**: In LIVE mode, if the broker positions API or quote feed fails for any active open position, the agent refuses to substitute entry price and **fails closed**, halting all new orders.
+   * **Broker Position Loss Reconciliation**: In LIVE mode, if position retrieval fails, the agent fails closed rather than falling back to stale realized PnL.
+   * **Atomic Pre-Order Recheck**: Daily loss and live MTM are recomputed immediately before placing any BUY order.
 3. **Dual-Constraint Position Sizing**:
    $$\text{Quantity} = \min\left(\left\lfloor \frac{\text{Slot Budget}}{\text{Price}} \right\rfloor, \left\lfloor \frac{\text{MAX\_RISK\_PER\_TRADE}}{\text{SL Distance}} \right\rfloor\right)$$
    * With `MAX_RISK_PER_TRADE = ₹600.00`, a single bad trade cannot damage account equity.
-4. **Dynamic ATR Risk/Reward & Runner Targets**:
+4. **Independent Position & Sector Governance**:
+   * **Independent Gateway Position Cap**: OrderManager independently checks active position count before order placement and enforces the 3-slot cap.
+   * **Fail-Closed Sector Mapping**: Every symbol must belong to a known NSE sector. Unmapped symbols trigger `REJECTED_UNMAPPED_SECTOR`.
+   * **Conglomerate Group Cap**: Max 1 position across related groups (e.g., Tata, Reliance).
+5. **Persistent RMS State & Cooldowns**:
+   * Daily order counts and symbol cooldowns persist to `data/rms_state_{mode}.json` across process restarts.
+6. **Broker-Confirmed Emergency Kill Path**:
+   * When `kill_switch_triggered` or `/kill` is received: All pending exchange orders are cancelled first; market exit orders are placed for all MIS positions; and broker positions are polled to confirm net quantities reach zero.
+7. **Dynamic ATR Risk/Reward & Runner Targets**:
    * Stop-Loss: $\text{Entry} - (1.2 \times \text{ATR})$.
    * Standard Profit Target: $\text{Entry} + (2.0 \times \text{ATR})$.
    * **A+ Runner Target**: When Conviction $\ge 80$, target expands automatically to $\text{Entry} + (2.6 \times \text{ATR})$ (~4.0%–4.5%) to capture multi-hour breakout trends.
    * Trailing Stop-Loss: Activates once position reaches $+1.5\%$ profit, locking in gains.
-5. **Exact Indian Frictions Accounting**:
+8. **Exact Indian Frictions Accounting**:
    * All PnL calculations deduct exact Zerodha brokerage (₹20/order), STT (0.025% on sell), NSE transaction fees (0.00297%), GST (18%), stamp duty (0.003%), and SEBI turnover fees.
 
 ---
@@ -189,23 +203,38 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
    * `src.common.auth`: Kite Connect token validation, automated login, session cache.
-   * `src.common.config`: Master `config.toml` parser, watchlist loader, sector mapping.
+   * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.
-   * `src.common.market_regime`: Macro NIFTY 50 trend classifier and India VIX governor.
-   * `src.common.events`: Macro risk calendar (RBI MPC, Union Budget, NFO expiry cache).
-   * `src.common.order_manager`: Universal Kite order gateway (tick snapping, order polling, SL-limit).
+   * `src.common.market_regime`: Macro NIFTY 50 trend classifier and India VIX fail-closed governor.
+   * `src.common.events`: Macro risk calendar (NSE/BSE 2024-2028 holidays, holiday-shifted expiry, circular guard).
+   * `src.common.pre_trade`: Institutional `PreTradeValidator` and `OrderIntent` separating signals from execution.
+   * `src.common.order_manager`: Universal Kite order gateway (tick snapping, order polling, SL-limit, independent slot cap).
    * `src.common.news`: Google News RSS sentiment analyzer and direct NSE disclosures API.
    * `src.common.alerts`: Telegram notification alerts and remote control handler.
 
 2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
    * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.
    * `src.intraday.strategies`: Multi-strategy ensemble consensus (SuperTrend, EMA cross, RSI).
-   * `src.intraday.risk_manager`: Intraday RMS (2X MIS leverage margin, ₹2,000 daily loss kill-switch).
+   * `src.intraday.risk_manager`: Intraday RMS (2X MIS leverage margin, ₹2,000 daily loss kill-switch, persistent order states).
    * `src.intraday.backtester`: Intraday historical simulation backtester.
 
 3. **`src.swing` (Dedicated Swing CNC Delivery Engine)**:
    * `src.swing.swing_engine`: `SwingTradingEngine` executing Stage 2 Momentum Trend-Following on daily candles.
    * `src.swing.portfolio_manager`: `SwingPortfolioManager` managing segregated ₹1L CNC capital and delivery trades.
+
+---
+
+## 10. Institutional Production Risk Audit Resolution Matrix
+
+| Audit Area | Original Status | Identified Gap | Resolved Implementation |
+| :--- | :--- | :--- | :--- |
+| **Indian Market Mechanics** | ⚠️ Warn | Static holiday list ending 2027; expiry lacked holiday preponing; no calendar expiration guard. | Added unified NSE/BSE holidays (2024-2028), dynamic Thursday holiday shifting to Wednesday, and fail-closed calendar expiration guard. |
+| **Macro & Flow Awareness** | ⚠️ Warn | Unknown VIX cut budget by 50% instead of blocking; unmapped symbols fell into shared "General" bucket. | Enforced strict fail-closed policy (`allow_longs = False`) on missing VIX in `LIVE`; strict sector mapping rejecting unmapped symbols. |
+| **Signal vs. Execution Separation** | ⚠️ Warn | Risk checks distributed across agent and order manager without centralized pre-trade gate. | Implemented `PreTradeValidator` and `OrderIntent` acting as single deterministic gate before broker submission. |
+| **Risk & Compliance Guardrails** | ❌ Fail | Loss checks fell back to stored PnL; MTM quote failures used entry price; order manager lacked position cap; kill path didn't cancel all pending orders. | Fail-closed MTM and broker position query; atomic pre-order MTM check; independent 3-position gateway cap; persistent order count/cooldowns; broker-confirmed cancel + square-off. |
+| **Hallucination & Data Integrity** | ❌ Fail | News/disclosure failures became empty/SAFE; exceptions swallowed in entry path; missing technical metrics had permissive defaults. | Feeds return explicit `VALID` / `FAILED` / `UNKNOWN` states; regulatory check fails closed; missing metrics default strictly to 0 points / hard veto. |
+| **Overfitting & Stress Modes** | ⚠️ Warn | Stress checks unverified in automated tests. | Comprehensive automated test suite (`tests/test_audit_fixes.py`) covering all 6 audit areas with 100% pass rate. |
+
 
 
