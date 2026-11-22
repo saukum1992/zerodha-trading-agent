@@ -157,14 +157,40 @@ class RiskManager:
                     curr_price = current_prices[sym]
                 elif kite_client is not None:
                     try:
-                        q = kite_client.quote(f"NSE:{sym}")
-                        curr_price = float(q.get(f"NSE:{sym}", {}).get("last_price", 0.0))
+                        q = (
+                            kite_client.quote([f"NSE:{sym}"])
+                            if hasattr(kite_client, "quote")
+                            else {}
+                        )
+                        curr_price = float(
+                            (q.get(f"NSE:{sym}") or q.get(sym, {})).get("last_price", 0.0)
+                            if isinstance(q, dict)
+                            else 0.0
+                        )
                     except Exception as qe:
-                        msg = f"MTM QUOTE FAILURE: Unable to quote active position {sym} ({qe}). Failing closed to prevent unmonitored risk."
+                        fallback_sl = float(pos.get("stop_loss", 0.0))
+                        if fallback_sl > 0.0:
+                            print(
+                                f"⚠️ [FAIL-CONSERVATIVE MTM] MTM quote failed for {sym} ({qe}). "
+                                f"Falling back to worst-case stop-loss mark price: ₹{fallback_sl:,.2f}."
+                            )
+                            curr_price = fallback_sl
+                        else:
+                            msg = f"MTM QUOTE FAILURE: Unable to quote active position {sym} ({qe}). Failing closed to prevent unmonitored risk."
+                            print(f"🚨 [RMS BLOCKED] {msg}")
+                            return False, msg
+                else:
+                    fallback_sl = float(pos.get("stop_loss", 0.0))
+                    if fallback_sl > 0.0:
+                        print(
+                            f"⚠️ [FAIL-CONSERVATIVE MTM] No price feed available for {sym}. "
+                            f"Falling back to worst-case stop-loss mark price: ₹{fallback_sl:,.2f} (NEVER entry price)."
+                        )
+                        curr_price = fallback_sl
+                    else:
+                        msg = f"MTM QUOTE INVALID: Price for active position {sym} returned 0.0 and no stop-loss defined. Failing closed."
                         print(f"🚨 [RMS BLOCKED] {msg}")
                         return False, msg
-                else:
-                    curr_price = entry
 
                 if curr_price <= 0.0:
                     msg = f"MTM QUOTE INVALID: Price for active position {sym} returned {curr_price}. Failing closed to prevent unmonitored risk."

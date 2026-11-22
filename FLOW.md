@@ -129,7 +129,7 @@ sequenceDiagram
     Agent->>QuoteEngine: get_quotes([symbols]) (Thread-safe, >= 1.05s spacing)
     QuoteEngine->>Kite: Batched quote(batch)
     Kite-->>QuoteEngine: Quotes dict
-    QuoteEngine-->>Agent: Snapped quotes & depth
+    QuoteEngine-->>Agent: Snapped quotes & depth (Fail-conservative SL fallback on quote failure)
     Agent->>KiteData: Fetch 15m Candles for Watchlist (33 Stocks)
     KiteData-->>Agent: DataFrame (Closed Candles on iloc[-2])
     Agent->>Strategy: Evaluate Consensus, ADX(14) & RVol(20)

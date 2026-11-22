@@ -1742,14 +1742,18 @@ class TradingAgent:
             tsym_map = {sym: SYMBOL_ALIASES.get(sym, sym) for sym in active_syms}
             quotes = self.order_manager.get_quotes(list(tsym_map.values()))
             for sym, pos in self.active_positions.items():
-                entry_p = pos.get("entry_price", 0.0)
                 tsym = tsym_map.get(sym, sym)
                 q = quotes.get(f"NSE:{tsym}") or quotes.get(tsym, {})
                 lp = float(q.get("last_price", 0.0)) if q else 0.0
                 if lp > 0.0:
                     current_prices[sym] = lp
                 else:
-                    current_prices[sym] = entry_p
+                    fallback_sl = float(pos.get("stop_loss", 0.0))
+                    print(
+                        f"⚠️ [FAIL-CONSERVATIVE MTM] Live quote unavailable for active position {sym}. "
+                        f"Falling back to worst-case stop-loss mark price: ₹{fallback_sl:,.2f} (NEVER entry price)."
+                    )
+                    current_prices[sym] = fallback_sl
 
         kite_client = self.order_manager.kite if self.mode == "LIVE" else None
         loss_ok, loss_msg = self.order_manager.risk_manager.check_daily_loss(

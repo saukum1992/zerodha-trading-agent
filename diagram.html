@@ -197,7 +197,7 @@
                     User->>Agent: python trade.py live
                     Agent->>QuoteEngine: get_quotes([symbols]) (>= 1.05s spacing)
                     QuoteEngine->>Kite: Batched quote(batch)
-                    QuoteEngine-->>Agent: Live quotes & depth
+                    QuoteEngine-->>Agent: Live quotes & depth (Fail-conservative SL fallback)
                     Agent->>Strategy: Generate Multi-Strategy Consensus (33 Stocks)
                     Strategy-->>Agent: Signal = BUY (2/3 Majority Agreement)
                     Agent->>News: Check Sentiment for Symbol
