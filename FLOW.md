@@ -29,7 +29,8 @@ flowchart TD
     subgraph ParallelScan ["2. High-Speed Parallel Engine"]
         AllowLongs & Config --> Pool["ThreadPoolExecutor (8 Worker Threads)"]
         Pool --> KiteHist["Zerodha Kite Historical API (15m Candles)"]
-        Pool --> News["NLP News Sentiment Analyzer"]
+        Pool --> News["Google News India RSS + yfinance Engine"]
+        Pool --> NSEDisc["NSE Direct Regulatory Disclosures API"]
         Pool --> Indicators["VWAP, ATR, ADX & RVol Engine"]
     end
 
@@ -56,7 +57,10 @@ flowchart TD
         Gate3 -->|Yes: High Volume| Gate4{"Is Price >= Intraday VWAP?"}
         Indicators -.-> Gate4
         Gate4 -->|No: Below VWAP| Veto4["🚫 VWAP VETO: Institutional Distribution"]
-        Gate4 -->|Yes: Above VWAP| Candidate["Candidate BUY Setup"]
+        Gate4 -->|Yes: Above VWAP| Gate5{"Active NSE Critical Red Flag (SEBI probe, raid, auditor/CFO resignation, CIRP)?"}
+        NSEDisc -.-> Gate5
+        Gate5 -->|Yes: Critical Filing| Veto5["🚫 REGULATORY FILING VETO: Order Blocked"]
+        Gate5 -->|No: Filings Clean| Candidate["Candidate BUY Setup"]
     end
 
     subgraph RankingEngine ["5. Quantitative Conviction Ranking (100 Pts)"]

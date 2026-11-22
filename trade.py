@@ -3,13 +3,15 @@
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
 
 Usage:
-  python trade.py scan         Scan all stocks in stocks.md (Strategy + News)
-  python trade.py live         Start continuous live market loop (9:15 AM - 3:30 PM)
-  python trade.py test         Run immediate test cycle (works off-market / weekends)
-  python trade.py report       Generate 7-day paper trading performance report
-  python trade.py portfolio    View Zerodha account funds, margins & stock holdings
-  python trade.py news         View Indian market news & watchlist sentiment
-  python trade.py backtest     Run backtest on a stock (e.g. python trade.py backtest M&M)
+  python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
+  python trade.py live          Start continuous live market loop (9:15 AM - 3:30 PM)
+  python trade.py test          Run immediate test cycle (works off-market / weekends)
+  python trade.py report        Generate 7-day paper trading performance report
+  python trade.py portfolio     View Zerodha account funds, margins & stock holdings
+  python trade.py news          View Indian market news & watchlist sentiment
+  python trade.py disclosures   Scan live NSE regulatory filings & flag governance issues
+  python trade.py alert         Check Telegram bot connection & send test alert
+  python trade.py backtest      Run backtest on a stock (e.g. python trade.py backtest M&M)
 """
 
 import sys
