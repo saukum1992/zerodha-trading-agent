@@ -55,7 +55,7 @@ class PreTradeValidator:
         active_conglomerates: set[str] | None = None,
         conglomerate_group: str | None = None,
         current_prices: dict[str, float] | None = None,
-        available_margin: float = 0.0,
+        available_margin: float | None = None,
         deployed_capital: float = 0.0,
     ) -> tuple[bool, str]:
         """
@@ -64,7 +64,7 @@ class PreTradeValidator:
         2. Sector governance (fails closed on unmapped sector).
         3. Sector exposure cap.
         4. Conglomerate correlation cap.
-        5. Corporate action blackout.
+        5. Corporate action blackout (fails closed on unverified/missing calendar).
         6. Live daily loss & MTM risk hurdle.
         7. Margin & sizing sanity.
         """
@@ -96,8 +96,13 @@ class PreTradeValidator:
                     f"Conglomerate Group Cluster Veto: Active position already held in {conglomerate_group}.",
                 )
 
-        # Rule 5: Corporate Action / Earnings Blackout (T-1 to T+1)
-        is_corp_blackout, corp_reason = is_corporate_action_blackout(intent.symbol)
+        # Rule 5: Corporate Action / Earnings Blackout (T-1 to T+1) — Fail Closed
+        is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(intent.symbol)
+        if corp_status == "FAILED":
+            return (
+                False,
+                f"Corporate Action Data Failure: Unable to verify earnings/corporate action calendar for {intent.symbol}. Failing closed.",
+            )
         if is_corp_blackout:
             return False, f"Event Blackout: {intent.symbol} in {corp_reason}."
 
@@ -115,6 +120,22 @@ class PreTradeValidator:
                 f"Stop-Loss Error: SL ₹{intent.stop_loss_price:.2f} must be strictly below buy price ₹{intent.price:.2f}.",
             )
 
+        # Determine verified live available margin
+        eff_margin = available_margin
+        if (eff_margin is None or eff_margin <= 0.0) and self.mode == "LIVE":
+            if self.kite is not None:
+                try:
+                    margins = self.kite.margins(segment="equity")
+                    net_m = float(margins.get("net", 0.0))
+                    live_bal = float(margins.get("available", {}).get("live_balance", 0.0))
+                    eff_margin = net_m if net_m > 0 else live_bal
+                except Exception:
+                    eff_margin = 0.0
+            else:
+                eff_margin = 0.0
+        elif eff_margin is None:
+            eff_margin = 999999.0
+
         # Rule 7: Risk Manager Verification (Daily Loss, MTM, and Capital checks)
         if self.risk_manager is not None:
             allowed, msg = self.risk_manager.validate_new_order(
@@ -123,7 +144,7 @@ class PreTradeValidator:
                 quantity=intent.quantity,
                 price=intent.price,
                 stop_loss_price=intent.stop_loss_price,
-                available_margin=available_margin,
+                available_margin=eff_margin,
                 deployed_capital=deployed_capital,
                 active_positions=active_positions,
                 current_prices=current_prices,

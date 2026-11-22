@@ -945,14 +945,14 @@ class TradingAgent:
                 )
                 continue
 
-            # Corporate Actions & Earnings Blackout Check (T-1 to T+1)
-            from src.intraday.events import (
+            # Corporate Actions & Earnings Blackout Check (T-1 to T+1) — Fail Closed
+            from src.common.events import (
                 get_conglomerate_group,
                 is_corporate_action_blackout,
             )
 
-            is_corp_blackout, corp_reason = is_corporate_action_blackout(symbol)
-            if is_corp_blackout:
+            is_corp_blackout, corp_status, corp_reason = is_corporate_action_blackout(symbol)
+            if corp_status == "FAILED" or is_corp_blackout:
                 print(f"\n🚫 [EVENT BLACKOUT] Technical BUY for {symbol} BLOCKED: {corp_reason}.")
                 continue
 
@@ -1281,12 +1281,17 @@ class TradingAgent:
                 for p in self.active_positions.values()
                 if get_conglomerate_group(p.get("symbol", "")) is not None
             }
+
+            # Fetch verified available live equity margin immediately before pre-trade validation
+            verified_margin = self.order_manager.get_available_margin()
+
             intent_approved, intent_reason = self.order_manager.pre_trade_validator.validate_intent(
                 intent=intent,
                 active_positions=self.active_positions,
                 sector_counts=current_sector_counts,
                 active_conglomerates=active_conglomerates,
                 conglomerate_group=cand_group,
+                available_margin=verified_margin,
                 deployed_capital=sum(
                     p.get("quantity", 0) * p.get("entry_price", 0.0)
                     for p in self.active_positions.values()
@@ -1304,6 +1309,10 @@ class TradingAgent:
                 price=price,
                 product="MIS",
                 stop_loss_price=stop_loss,
+                target_price=target,
+                sector=sector,
+                conviction_score=score,
+                reason=intent.reason,
             )
 
             if order_result.get("status") == "success":

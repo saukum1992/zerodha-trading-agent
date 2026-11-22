@@ -401,15 +401,26 @@ class SwingTradingEngine:
                 f"   Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%) | Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)"
             )
 
-            # Execute LIVE CNC delivery order
+            # Execute LIVE CNC delivery order with unified pre-trade compliance parameters
             if self.mode == "LIVE":
-                self.order_mgr.place_order(
+                order_res = self.order_mgr.place_order(
                     symbol=symbol,
                     transaction_type="BUY",
                     quantity=quantity,
                     order_type="MARKET",
+                    price=curr_price,
                     product="CNC",
+                    stop_loss_price=stop_loss,
+                    target_price=target_1,
+                    sector=config.KNOWN_SECTOR_MAP.get(symbol, ""),
+                    conviction_score=cand.get("conviction_score", 75.0),
+                    reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
                 )
+                if order_res.get("status") != "success":
+                    print(
+                        f"[Swing Engine] Order rejected by OrderManager: {order_res.get('reason')}. Skipping position recording."
+                    )
+                    continue
 
             pos_record = self.portfolio_mgr.add_position(
                 symbol=symbol,

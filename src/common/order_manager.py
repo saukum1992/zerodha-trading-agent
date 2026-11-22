@@ -198,6 +198,23 @@ class OrderManager:
         except Exception as e:
             print(f"[Warning] Failed to save order book: {e}")
 
+    def get_available_margin(self) -> float:
+        """
+        Fetches current verified available live equity margin from Zerodha Kite API.
+        Returns 0.0 on network/auth failure in LIVE mode (failing closed).
+        In PAPER/TEST mode, returns 999999.0 virtual margin buffer.
+        """
+        if self.mode != "LIVE" or not self.kite:
+            return 999999.0
+        try:
+            margins = self.kite.margins(segment="equity")
+            net_m = float(margins.get("net", 0.0))
+            live_bal = float(margins.get("available", {}).get("live_balance", 0.0))
+            return net_m if net_m > 0 else live_bal
+        except Exception as e:
+            print(f"[Warning] Failed to fetch live equity margins from Zerodha: {e}")
+            return 0.0
+
     def place_order(
         self,
         symbol: str,
@@ -208,10 +225,15 @@ class OrderManager:
         product: str = "MIS",  # MIS (intraday) or CNC (delivery)
         exchange: str = "NSE",
         stop_loss_price: float | None = None,
+        target_price: float | None = None,
+        sector: str | None = None,
+        conviction_score: float = 0.0,
+        reason: str = "",
     ) -> dict[str, Any]:
         """
         Places order in either PAPER mode (simulation) or LIVE mode (Zerodha Kite).
         Enforces strict tick snapping, price validation, and exchange SL-Limit placement.
+        Mandatorily routes through PreTradeValidator so no caller can bypass compliance rules.
         """
         # Resolve any symbol aliases and surveillance series (e.g. HFCL -> HFCL-BE, TATAMOTORS -> TMPV)
         from src.common.data_loader import SYMBOL_ALIASES, get_instrument_token_map
@@ -226,14 +248,7 @@ class OrderManager:
                     break
 
         # Fetch current available live equity margin for risk checks
-        available_margin = 0.0
-        try:
-            margins = self.kite.margins(segment="equity")
-            net_m = float(margins.get("net", 0.0))
-            live_bal = float(margins.get("available", {}).get("live_balance", 0.0))
-            available_margin = net_m if net_m > 0 else live_bal
-        except Exception:
-            available_margin = 0.0
+        available_margin = self.get_available_margin()
 
         # Estimate execution price if MARKET
         exec_price = price
@@ -305,23 +320,54 @@ class OrderManager:
                 print(f"[RMS BLOCKED] {msg}")
                 return {"status": "rejected", "reason": msg}
 
-        # 1. Run RMS checks (if RMS is configured)
-        if self.risk_manager is not None:
-            allowed, msg = self.risk_manager.validate_new_order(
-                symbol=symbol,
-                transaction_type=transaction_type,
-                quantity=quantity,
-                price=exec_price,
-                stop_loss_price=stop_loss_price,
-                available_margin=available_margin if self.mode == "LIVE" else 999999.0,
-                deployed_capital=deployed_capital,
-                active_positions=pos_data if "pos_data" in locals() and isinstance(pos_data, dict) else None,
-                kite_client=self.kite,
-            )
+        # Mandatory Unified PreTradeValidator Enforcement (Unified Compliance Gateway)
+        # Guarantees that intraday, swing, direct, or test callers cannot bypass limits
+        from src.common.events import get_conglomerate_group
+        from src.common.pre_trade import OrderIntent
 
-            if not allowed:
-                print(f"[RMS BLOCKED] {msg}")
-                return {"status": "rejected", "reason": msg}
+        active_positions_dict = pos_data if "pos_data" in locals() and isinstance(pos_data, dict) else {}
+        cand_group = get_conglomerate_group(symbol)
+        active_conglomerates = {
+            get_conglomerate_group(p.get("symbol", ""))
+            for p in active_positions_dict.values()
+            if get_conglomerate_group(p.get("symbol", "")) is not None
+        }
+        current_sector_counts: dict[str, int] = {}
+        for p in active_positions_dict.values():
+            sec = p.get("sector") or config.KNOWN_SECTOR_MAP.get(p.get("symbol", ""), "")
+            if sec:
+                current_sector_counts[sec] = current_sector_counts.get(sec, 0) + 1
+
+        resolved_sector = sector or config.KNOWN_SECTOR_MAP.get(clean_sym, "")
+
+        intent = OrderIntent(
+            symbol=symbol,
+            transaction_type=transaction_type,
+            quantity=quantity,
+            price=exec_price,
+            stop_loss_price=stop_loss_price,
+            target_price=target_price,
+            product=product,
+            exchange=exchange,
+            order_type=order_type,
+            sector=resolved_sector,
+            conviction_score=conviction_score,
+            reason=reason or f"OrderManager route for {symbol}",
+        )
+
+        intent_approved, intent_reason = self.pre_trade_validator.validate_intent(
+            intent=intent,
+            active_positions=active_positions_dict if active_positions_dict else None,
+            sector_counts=current_sector_counts,
+            active_conglomerates=active_conglomerates,
+            conglomerate_group=cand_group,
+            available_margin=available_margin,
+            deployed_capital=deployed_capital,
+        )
+
+        if not intent_approved:
+            print(f"[RMS BLOCKED] PreTradeValidator rejected order for {symbol}: {intent_reason}")
+            return {"status": "rejected", "reason": intent_reason}
 
         # 2. Execution Routing
         if self.mode in ("PAPER", "TEST"):

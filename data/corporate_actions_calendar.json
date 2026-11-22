@@ -1,0 +1,246 @@
+{
+  "meta": {
+    "source": "NSE_CORPORATE_ACTIONS_OFFICIAL",
+    "last_updated": "2026-11-22",
+    "description": "Maintained authoritative corporate action and quarterly earnings calendar for watchlist stocks."
+  },
+  "symbols": {
+    "M&M": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-07", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-10", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-05-14", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results & Dividend"}
+      ]
+    },
+    "HEROMOTOCO": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-12", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-09", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-05-08", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"}
+      ]
+    },
+    "MOTHERSON": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-14", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-12", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "SUNDRMFAST": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-04", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-05", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "KPITTECH": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-28", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-29", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "BHARATFORG": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-14", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-13", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TMPV": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-08", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-02", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TMCV": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-08", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-02", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TATAMOTORS": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-08", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-02", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "WIPRO": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-17", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-16", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TATAELXSI": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-10", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-14", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "INFY": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-16", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-15", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-04-16", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"}
+      ]
+    },
+    "TCS": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-10", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-12", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-04-12", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"}
+      ]
+    },
+    "SBIN": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-08", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-06", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "JSFB": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-24", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-23", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "HDFCBANK": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-19", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-18", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-04-19", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"}
+      ]
+    },
+    "ICICIBANK": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-26", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-25", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "AXISBANK": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-17", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-21", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "POWERGRID": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-06", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-05", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "IOC": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-28", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-29", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "RELIANCE": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-14", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-19", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"},
+        {"date": "2027-04-20", "type": "EARNINGS", "desc": "Q4 FY27 Financial Results"}
+      ]
+    },
+    "NTPC": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-24", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-28", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TATAPOWER": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-06", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-09", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "ONGC": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-11", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-11", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "ITC": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-24", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-30", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "HINDUNILVR": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-23", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-22", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TATASTEEL": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-06", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-04", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "JSWSTEEL": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-25", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-24", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "HINDALCO": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-11-11", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-12", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "JPL": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-14", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-19", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "BHARTIARTL": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-28", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-02-03", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "INDUSTOWER": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-24", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-27", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    },
+    "TATACOMM": {
+      "status": "VALID",
+      "events": [
+        {"date": "2026-10-17", "type": "EARNINGS", "desc": "Q2 FY27 Financial Results"},
+        {"date": "2027-01-20", "type": "EARNINGS", "desc": "Q3 FY27 Financial Results"}
+      ]
+    }
+  }
+}

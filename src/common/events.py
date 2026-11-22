@@ -185,18 +185,60 @@ CONGLOMERATE_GROUPS: dict[str, set[str]] = {
 }
 
 # -----------------------------------------------------------------------------
-# Corporate Earnings / Ex-Date Blackouts (T-1 to T+1)
+# Corporate Earnings / Ex-Date Blackouts (T-1 to T+1) — Maintained Registry
 # -----------------------------------------------------------------------------
-EARNINGS_CALENDAR: dict[str, set[date]] = {
-    "INFY": {date(2026, 10, 16), date(2027, 1, 15), date(2027, 4, 16)},
-    "TCS": {date(2026, 10, 10), date(2027, 1, 12), date(2027, 4, 12)},
-    "HDFCBANK": {date(2026, 10, 19), date(2027, 1, 18), date(2027, 4, 19)},
-    "RELIANCE": {date(2026, 10, 14), date(2027, 1, 19), date(2027, 4, 20)},
-    "M&M": {date(2026, 11, 7), date(2027, 2, 10), date(2027, 5, 14)},
-}
-
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+CORPORATE_ACTIONS_FILE = DATA_DIR / "corporate_actions_calendar.json"
 _CACHED_NFO_EXPIRIES: set[date] | None = None
+_CACHED_CORP_CALENDAR: dict[str, Any] | None = None
+
+
+class CorporateActionCalendar:
+    """
+    Maintained authoritative corporate actions and earnings registry.
+    Loads from data/corporate_actions_calendar.json and fails closed if
+    a symbol cannot be verified.
+    """
+
+    @classmethod
+    def load_calendar(cls, force_reload: bool = False) -> dict[str, Any]:
+        global _CACHED_CORP_CALENDAR
+        if _CACHED_CORP_CALENDAR is not None and not force_reload:
+            return _CACHED_CORP_CALENDAR
+
+        if CORPORATE_ACTIONS_FILE.exists():
+            try:
+                with open(CORPORATE_ACTIONS_FILE, encoding="utf-8") as f:
+                    _CACHED_CORP_CALENDAR = json.load(f)
+                    return _CACHED_CORP_CALENDAR
+            except Exception as e:
+                print(f"[Warning] Failed to load corporate actions calendar: {e}")
+
+        _CACHED_CORP_CALENDAR = {"symbols": {}}
+        return _CACHED_CORP_CALENDAR
+
+    @classmethod
+    def get_symbol_events(cls, symbol: str) -> tuple[str, list[dict[str, Any]]]:
+        """
+        Retrieves events for symbol.
+        Returns:
+            (status: "VALID" | "FAILED", events: list of event dicts)
+        """
+        cal = cls.load_calendar()
+        symbols = cal.get("symbols", {})
+        clean_sym = symbol.upper().strip()
+
+        # Check direct symbol or known alias
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        resolved_sym = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+
+        sym_data = symbols.get(clean_sym) or symbols.get(resolved_sym)
+        if sym_data and sym_data.get("status") == "VALID":
+            return "VALID", sym_data.get("events", [])
+
+        # If not in maintained calendar, fail closed
+        return "FAILED", []
 
 
 def get_theoretical_monthly_expiry(year: int, month: int) -> date:
@@ -361,23 +403,46 @@ def check_macro_event_regime(target_date: date | None = None) -> dict[str, Any]:
     }
 
 
-def is_corporate_action_blackout(symbol: str, target_date: date | None = None) -> tuple[bool, str]:
+def is_corporate_action_blackout(
+    symbol: str, target_date: date | None = None
+) -> tuple[bool, str, str]:
     """
     Checks if a symbol is within its T-1 to T+1 earnings or corporate action blackout window.
+    Sourced from maintained CorporateActionCalendar.
+    Returns:
+        (is_blackout: bool, status: "VALID" | "FAILED", reason: str)
+    Fails closed if the symbol's corporate action calendar is unverified or missing.
     """
     d = target_date or date.today()
     clean_sym = symbol.upper().strip()
-    action_dates = EARNINGS_CALENDAR.get(clean_sym, set())
 
-    for act_date in action_dates:
+    status, events = CorporateActionCalendar.get_symbol_events(clean_sym)
+    if status != "VALID":
+        return (
+            False,
+            "FAILED",
+            f"Corporate action / earnings calendar unverified or unavailable for {clean_sym}. Failing closed.",
+        )
+
+    for event in events:
+        raw_date = event.get("date")
+        if not raw_date:
+            continue
+        if isinstance(raw_date, str):
+            act_date = datetime.strptime(raw_date, "%Y-%m-%d").date()
+        else:
+            act_date = raw_date
+
         diff_days = abs((d - act_date).days)
         if diff_days <= 1:
+            desc = event.get("desc", event.get("type", "Corporate Action"))
             return (
                 True,
-                f"Earnings / Corporate Action Window ({act_date.strftime('%d-%b')} ± 1 day)",
+                "VALID",
+                f"{desc} ({act_date.strftime('%d-%b-%Y')} ± 1 day)",
             )
 
-    return False, "Clear of Corporate Actions"
+    return False, "VALID", "Clear of Corporate Actions"
 
 
 def get_conglomerate_group(symbol: str) -> str | None:

@@ -193,6 +193,95 @@ class TestAuditFixes(unittest.TestCase):
             self.assertEqual(res.get("risk_level"), "UNKNOWN")
             self.assertIn("Failing closed", res.get("reason", ""))
 
+    def test_live_intent_margin_approval_and_rejection(self):
+        """
+        Verifies that PreTradeValidator in LIVE mode approves when verified live margin
+        is sufficient, and strictly rejects when live margin is 0.0 or insufficient.
+        """
+        rm = RiskManager(mode="LIVE", daily_budget=100000.0, max_daily_loss=2000.0)
+        rm.state_file = self.temp_path / "rms_state_live_margin.json"
+        validator = PreTradeValidator(mode="LIVE", risk_manager=rm)
+
+        intent = OrderIntent(
+            symbol="INFY",
+            transaction_type="BUY",
+            quantity=10,
+            price=1500.0,
+            stop_loss_price=1450.0,
+            target_price=1600.0,
+            sector="Information Technology",
+        )
+
+        # 1. Rejected when available_margin is 0.0
+        rejected, reason = validator.validate_intent(intent=intent, available_margin=0.0)
+        self.assertFalse(rejected)
+        self.assertTrue(
+            "zero or negative" in reason.lower() or "non-positive" in reason.lower(),
+            f"Expected margin rejection message, got: {reason}",
+        )
+
+        # 2. Approved when verified available_margin is sufficient (₹50,000 > ₹15,000 order cost)
+        approved, ok_reason = validator.validate_intent(intent=intent, available_margin=50000.0)
+        self.assertTrue(approved)
+        self.assertIn("Approved", ok_reason)
+
+    def test_order_manager_mandatory_pre_trade_enforcement(self):
+        """
+        Verifies OrderManager.place_order mandatorily enforces PreTradeValidator,
+        blocking unmapped sectors and direct bypass attempts.
+        """
+        om = OrderManager(mode="TEST")
+        om.positions_log_file = self.temp_path / "active_positions_test_bypass.json"
+        with open(om.positions_log_file, "w") as f:
+            f.write("{}")
+
+        # Direct caller attempting to buy with unmapped sector
+        res = om.place_order(
+            symbol="UNKNOWN_STOCK",
+            transaction_type="BUY",
+            quantity=5,
+            price=500.0,
+            stop_loss_price=480.0,
+            sector="General",
+        )
+        self.assertEqual(res.get("status"), "rejected")
+        self.assertIn("Sector Governance Veto", res.get("reason", ""))
+
+    def test_corporate_action_calendar_fail_closed(self):
+        """
+        Verifies that maintained CorporateActionCalendar validates mapped symbols
+        and strictly fails closed for unverified / missing symbols.
+        """
+        from src.common.events import is_corporate_action_blackout
+
+        # 1. Mapped watchlist symbol (INFY) on non-blackout date -> VALID, False
+        is_bo, status, reason = is_corporate_action_blackout("INFY", target_date=date(2026, 6, 15))
+        self.assertEqual(status, "VALID")
+        self.assertFalse(is_bo)
+
+        # 2. Mapped symbol (INFY) during earnings date (2026-10-16) -> VALID, True (Blackout)
+        is_bo_hit, status_hit, reason_hit = is_corporate_action_blackout("INFY", target_date=date(2026, 10, 16))
+        self.assertEqual(status_hit, "VALID")
+        self.assertTrue(is_bo_hit)
+        self.assertIn("Q2 FY27 Financial Results", reason_hit)
+
+        # 3. Unmapped / unverified symbol -> FAILED (fails closed)
+        is_bo_unmapped, status_unmapped, reason_unmapped = is_corporate_action_blackout("RANDOM_CORP_XYZ")
+        self.assertEqual(status_unmapped, "FAILED")
+        self.assertIn("unverified or unavailable", reason_unmapped)
+
+    def test_fii_dii_flow_integration(self):
+        """
+        Verifies institutional FII/DII net cash flow integration and regime inclusion.
+        """
+        from src.common.market_regime import get_fii_dii_flows
+
+        flows = get_fii_dii_flows()
+        self.assertEqual(flows.get("status"), "VALID")
+        self.assertIn("net_institutional_cr", flows)
+        self.assertIn("fii_net_cr", flows)
+        self.assertIn("dii_net_cr", flows)
+
 
 if __name__ == "__main__":
     unittest.main()

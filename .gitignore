@@ -35,6 +35,7 @@ wheels/
 logs/
 *.log
 data/
+!data/corporate_actions_calendar.json
 *.csv
 *.sqlite3
 
