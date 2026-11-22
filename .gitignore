@@ -39,7 +39,6 @@ data/
 *.sqlite3
 
 # IDE & Editor files
-.vscode/
 .idea/
 *.swp
 *.swo

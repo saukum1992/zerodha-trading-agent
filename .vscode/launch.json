@@ -1,0 +1,84 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Trade Agent: Test Run (Instant Off-Market Cycle)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["test"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Scan Watchlist",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["scan"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Live Trading Loop (Market Hours)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["live"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: View Performance Report",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["report"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Portfolio & Account Balances",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["portfolio"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Market News & Sentiment",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/trade.py",
+            "args": ["news"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Trade Agent: Safety Tests (Unit Tests)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "unittest",
+            "args": ["tests/test_safety_guards.py"],
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Python: Current File",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}
