@@ -1,0 +1,319 @@
+import json
+import os
+import threading
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytz
+import yfinance as yf
+
+from src.common import config
+from src.common.auth import get_kite_client
+
+_kite_rate_limiter_lock = threading.Lock()
+_last_kite_request_time = 0.0
+
+
+def _throttle_kite_request(min_interval: float = 0.35):
+    """
+    Enforces maximum <= 3 requests per second to strictly comply with Zerodha Kite API rate limits.
+    Prevents HTTP 429 Too Many Requests errors across parallel worker threads.
+    """
+    global _last_kite_request_time
+    with _kite_rate_limiter_lock:
+        now = time.time()
+        elapsed = now - _last_kite_request_time
+        if elapsed < min_interval:
+            time.sleep(min_interval - elapsed)
+        _last_kite_request_time = time.time()
+
+
+CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "historical"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+INSTRUMENTS_CACHE_FILE = (
+    Path(__file__).resolve().parent.parent.parent / "data" / "instruments_cache.json"
+)
+
+SYMBOL_ALIASES = {
+    "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
+    "TATAMOTOR": "TMPV",
+    "HFCL": "HFCL-BE",  # HFCL is currently traded under NSE Trade-for-Trade (BE) surveillance series
+    "^NSEI": "NIFTY 50",
+    "NIFTY": "NIFTY 50",
+    "^INDIAVIX": "INDIA VIX",
+    "INDIAVIX": "INDIA VIX",
+}
+
+INTERVAL_MAP_ZERODHA = {
+    "1m": "minute",
+    "3m": "3minute",
+    "5m": "5minute",
+    "10m": "10minute",
+    "15m": "15minute",
+    "30m": "30minute",
+    "60m": "60minute",
+    "1h": "60minute",
+    "1d": "day",
+    "d": "day",
+}
+
+_token_map_memory: dict[str, int] | None = None
+_kite_client = None
+
+
+def _get_kite():
+    global _kite_client
+    if _kite_client is None:
+        _kite_client = get_kite_client()
+    return _kite_client
+
+
+def get_instrument_token_map() -> dict[str, int]:
+    """
+    Returns symbol -> instrument_token mapping from Zerodha NSE master list.
+    Caches to data/instruments_cache.json to avoid querying on every restart.
+    """
+    global _token_map_memory
+    if _token_map_memory is not None:
+        return _token_map_memory
+
+    # Check disk cache validity (refreshed daily)
+    if INSTRUMENTS_CACHE_FILE.exists():
+        try:
+            mtime = datetime.fromtimestamp(os.path.getmtime(INSTRUMENTS_CACHE_FILE)).date()
+            if mtime == date.today():
+                with open(INSTRUMENTS_CACHE_FILE) as f:
+                    cached_data = json.load(f)
+                    if isinstance(cached_data, dict):
+                        _token_map_memory = cached_data
+                        return _token_map_memory
+        except Exception:
+            pass
+
+    # Download from Zerodha Kite
+    try:
+        kite = _get_kite()
+        instruments = kite.instruments("NSE")
+        token_map = {item["tradingsymbol"]: item["instrument_token"] for item in instruments}
+        # Also map base symbols for surveillance/trade-for-trade series (e.g., -BE, -BZ, -SM)
+        for sym, tok in list(token_map.items()):
+            if "-" in sym:
+                base = sym.split("-")[0]
+                if base not in token_map:
+                    token_map[base] = tok
+
+        # Add index tokens & aliases
+        token_map["NIFTY 50"] = 256265
+        token_map["^NSEI"] = 256265
+        token_map["NIFTY"] = 256265
+        token_map["INDIA VIX"] = 264969
+        token_map["^INDIAVIX"] = 264969
+        token_map["INDIAVIX"] = 264969
+        token_map["TATAMOTORS"] = token_map.get("TMPV", 884737)
+        for alias, target in SYMBOL_ALIASES.items():
+            if target in token_map and alias not in token_map:
+                token_map[alias] = token_map[target]
+
+        INSTRUMENTS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(INSTRUMENTS_CACHE_FILE, "w") as f:
+            json.dump(token_map, f)
+
+        _token_map_memory = token_map
+        return _token_map_memory
+    except Exception as e:
+        print(f"[Warning] Could not fetch Zerodha instruments list: {e}")
+        return {}
+
+
+def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    """
+    Fetches real-time exchange candles directly from Zerodha Kite Connect Historical Data API.
+    """
+    clean_sym = symbol.upper().strip()
+    lookup_sym = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+
+    token_map = get_instrument_token_map()
+    token = token_map.get(lookup_sym) or token_map.get(clean_sym)
+    if not token and "-" not in clean_sym:
+        # Check Trade-for-Trade / Surveillance series suffixes
+        for suffix in ("-BE", "-BZ", "-SM"):
+            cand_sym = f"{clean_sym}{suffix}"
+            if cand_sym in token_map:
+                token = token_map[cand_sym]
+                lookup_sym = cand_sym
+                break
+
+    if not token:
+        raise ValueError(
+            f"No Zerodha instrument token found for '{symbol}' (looked up '{lookup_sym}')"
+        )
+
+    kite_interval = INTERVAL_MAP_ZERODHA.get(interval.lower(), "15minute")
+
+    # Map period string to lookback days
+    period_days = 30
+    p = period.lower().strip()
+    if p.endswith("d"):
+        period_days = max(1, int(p[:-1])) + 2
+    elif p.endswith("mo"):
+        period_days = max(1, int(p[:-2])) * 30 + 5
+    elif p.endswith("y"):
+        period_days = max(1, int(p[:-1])) * 365 + 10
+
+    to_dt = datetime.now()
+    from_dt = to_dt - timedelta(days=period_days)
+
+    # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
+    _throttle_kite_request()
+
+    kite = _get_kite()
+    # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
+    raw_data = kite.historical_data(
+        instrument_token=token,
+        from_date=from_dt.strftime("%Y-%m-%d"),
+        to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        interval=kite_interval,
+    )
+
+    if not raw_data:
+        raise ValueError(f"Zerodha returned empty candle array for {symbol} (token {token})")
+
+    df = pd.DataFrame(raw_data)
+    df.rename(
+        columns={
+            "date": "Datetime",
+            "open": "Open",
+            "high": "High",
+            "low": "Low",
+            "close": "Close",
+            "volume": "Volume",
+        },
+        inplace=True,
+    )
+    df.set_index("Datetime", inplace=True)
+    dt_index = pd.to_datetime(df.index)
+    if dt_index.tz is None:
+        df.index = dt_index.tz_localize("Asia/Kolkata")
+    else:
+        df.index = dt_index.tz_convert("Asia/Kolkata")
+    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+    df.dropna(inplace=True)
+
+    if df.empty or len(df) < 5:
+        raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
+
+    # Data Integrity Checks:
+    # 1. Zero-volume check on latest completed bar (Equities only; indices report 0 volume)
+    is_index = any(
+        idx_name in clean_sym for idx_name in ("NIFTY", "VIX", "SENSEX", "BANKNIFTY", "^")
+    )
+    if not is_index and df["Volume"].iloc[-1] <= 0 and df["Volume"].iloc[-2] <= 0:
+        raise ValueError(
+            f"Zero traded volume detected across recent candles for equity {symbol} (Illiquid feed)"
+        )
+
+    # 2. Check for NaN or inf values in OHLC
+    if df[["Open", "High", "Low", "Close"]].isna().any().any():
+        raise ValueError(f"Corrupt candle data containing NaN values detected for {symbol}")
+
+    # 3. Candle Freshness Check:
+    # During live market hours (9:15 - 15:30 IST, Mon-Fri), ensure latest completed bar is fresh for intraday feeds
+    now_ist = datetime.now(pytz.timezone("Asia/Kolkata"))
+    is_weekday = now_ist.weekday() < 5
+    market_start = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
+    market_end = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+    is_intraday = "d" not in interval.lower() and "w" not in interval.lower()
+    if is_intraday and is_weekday and (market_start <= now_ist <= market_end):
+        last_candle_time = pd.Timestamp(df.index[-1]).to_pydatetime()
+        elapsed_mins = (now_ist - last_candle_time).total_seconds() / 60.0
+        max_allowed_delay = 35.0 if "15" in interval else 15.0
+        if elapsed_mins > max_allowed_delay:
+            raise ValueError(
+                f"Stale candle data detected for {symbol}: latest candle is from "
+                f"{last_candle_time.strftime('%H:%M')} IST ({elapsed_mins:.0f}m old). Feed delayed."
+            )
+
+    # Persist historical candles to CSV cache for offline inspection and backtesting
+    safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
+    cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+    df.to_csv(cache_file)
+
+    return df
+
+
+def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    """
+    Fetches historical OHLCV data using Yahoo Finance (free fallback).
+    """
+    clean_symbol = symbol.upper().strip()
+    if clean_symbol in SYMBOL_ALIASES:
+        clean_symbol = SYMBOL_ALIASES[clean_symbol]
+
+    if (
+        not clean_symbol.endswith(".NS")
+        and not clean_symbol.endswith(".BO")
+        and not clean_symbol.startswith("^")
+    ):
+        ticker_symbol = f"{clean_symbol}.NS"
+    else:
+        ticker_symbol = clean_symbol
+
+    yf_symbol = ticker_symbol.replace("&", "%26")
+    safe_file_symbol = ticker_symbol.replace("&", "_AND_").replace("^", "").replace("%", "")
+    cache_file = CACHE_DIR / f"{safe_file_symbol}_{period}_{interval}.csv"
+
+    ticker = yf.Ticker(yf_symbol)
+    df = ticker.history(period=period, interval=interval)
+
+    if df.empty:
+        raise ValueError(f"No historical data returned from yfinance for: {ticker_symbol}")
+
+    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+    df.dropna(inplace=True)
+    df.index = pd.to_datetime(df.index)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("Asia/Kolkata")
+    else:
+        df.index = df.index.tz_convert("Asia/Kolkata")
+    df.to_csv(cache_file)
+    return df
+
+
+def check_unexplained_corporate_action_gap(
+    df: pd.DataFrame, max_gap_pct: float = 0.10
+) -> tuple[bool, str]:
+    """
+    Detects artificial price gaps caused by unadjusted stock splits, bonus issues,
+    or corporate actions in historical candles that distort ATR, SuperTrend, and indicators.
+    """
+    if df is None or len(df) < 5 or "Close" not in df.columns or "Open" not in df.columns:
+        return False, "Insufficient data"
+
+    closes = df["Close"].values
+    opens = df["Open"].values
+    for i in range(1, len(df)):
+        if closes[i - 1] <= 0:
+            continue
+        gap = abs(opens[i] - closes[i - 1]) / closes[i - 1]
+        if gap >= max_gap_pct:
+            return (
+                True,
+                f"Unadjusted corporate action gap detected ({gap * 100:.1f}% jump between bars)",
+            )
+    return False, "No artificial gaps"
+
+
+def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15m") -> pd.DataFrame:
+    """
+    Universal Historical Candle Loader.
+    Uses direct Zerodha Kite Connect Historical Data API when config.DATA_SOURCE == 'zerodha'.
+    Fails loudly with detailed error context instead of silently swapping feeds to delayed yfinance data.
+    """
+    data_src = getattr(config, "DATA_SOURCE", "zerodha").lower()
+    if data_src == "zerodha":
+        # Fail loudly so execution is never silently degraded with delayed public data
+        return _get_zerodha_historical_candles(symbol, period=period, interval=interval)
+    else:
+        return _get_yfinance_candles(symbol, period=period, interval=interval)

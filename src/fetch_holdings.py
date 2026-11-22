@@ -2,7 +2,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.auth import get_kite_client
+from src.common.auth import get_kite_client
 
 
 def fetch_account_and_holdings():

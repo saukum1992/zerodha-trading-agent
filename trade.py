@@ -23,8 +23,8 @@ from datetime import datetime
 
 import pytz
 
-from src import config
-from src.agent import TradingAgent
+from src.common import config
+from src.intraday.agent import TradingAgent
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -120,7 +120,7 @@ def cmd_portfolio():
 
 
 def cmd_news():
-    from src.news.run_news import display_market_news, display_watchlist_news
+    from src.common.news.run_news import display_market_news, display_watchlist_news
 
     display_market_news()
     stocks = config.load_watchlist_from_file()
@@ -133,7 +133,7 @@ def cmd_alert():
     """
     import os
 
-    from src.alerts.telegram_notifier import TelegramNotifier
+    from src.common.alerts.telegram_notifier import TelegramNotifier
 
     notifier = TelegramNotifier()
     diag = notifier.check_diagnostics()
@@ -232,7 +232,7 @@ def cmd_alert():
 
 
 def cmd_disclosures(symbol: str | None = None):
-    from src.news.nse_disclosures import (
+    from src.common.news.nse_disclosures import (
         NSEDisclosureFetcher,
         check_symbol_regulatory_flags,
         scan_recent_market_disclosures,
@@ -288,7 +288,7 @@ def cmd_disclosures(symbol: str | None = None):
 
 
 def cmd_backtest(symbol: str = "M&M"):
-    from src.strategy.run_backtest import run_backtest_cli
+    from src.intraday.run_backtest import run_backtest_cli
 
     print(f"\nRunning backtest on {symbol} across 2 years...")
     run_backtest_cli(symbol=symbol, period="2y", interval="1d")
@@ -299,8 +299,8 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
     Swing / Long-Term Momentum Command Handler.
     Operates with dedicated capital and CNC delivery orders.
     """
-    from src.longterm.portfolio_manager import SwingPortfolioManager
-    from src.longterm.swing_engine import SwingTradingEngine
+    from src.swing.portfolio_manager import SwingPortfolioManager
+    from src.swing.swing_engine import SwingTradingEngine
 
     sub = subcommand.lower().strip()
 

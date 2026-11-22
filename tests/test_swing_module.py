@@ -13,17 +13,17 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from src.longterm.portfolio_manager import (
+from src.swing.portfolio_manager import (
     SwingPortfolioManager,
     calculate_indian_delivery_charges,
 )
-from src.longterm.swing_engine import SwingTradingEngine
+from src.swing.swing_engine import SwingTradingEngine
 
 
 class TestSwingPortfolioManager(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
-        self.data_dir_patch = patch("src.longterm.portfolio_manager.DATA_DIR", Path(self.test_dir))
+        self.data_dir_patch = patch("src.swing.portfolio_manager.DATA_DIR", Path(self.test_dir))
         self.data_dir_patch.start()
         self.mgr = SwingPortfolioManager(mode="TEST")
         self.mgr.capital_budget = 100000.0
@@ -110,7 +110,7 @@ class TestSwingPortfolioManager(unittest.TestCase):
 class TestSwingTradingEngine(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
-        self.data_dir_patch = patch("src.longterm.portfolio_manager.DATA_DIR", Path(self.test_dir))
+        self.data_dir_patch = patch("src.swing.portfolio_manager.DATA_DIR", Path(self.test_dir))
         self.data_dir_patch.start()
         self.engine = SwingTradingEngine(mode="TEST", watchlist=["INFY", "TCS"])
         self.engine.portfolio_mgr.capital_budget = 100000.0
@@ -133,6 +133,10 @@ class TestSwingTradingEngine(unittest.TestCase):
         volume = np.full(n_bars, 100000.0)
         volume[-1] = 250000.0  # 2.5x volume expansion
 
+        # Ensure final bar is a clean 20-day high breakout
+        close[-1] = float(np.max(high[:-1])) + 5.0
+        high[-1] = close[-1] + 2.0
+
         df = pd.DataFrame(
             {"Open": open_p, "High": high, "Low": low, "Close": close, "Volume": volume},
             index=dates,
@@ -151,7 +155,7 @@ class TestSwingTradingEngine(unittest.TestCase):
         self.assertGreater(metrics["conviction_score"], 60.0)
         self.assertTrue(metrics["qualifies"])
 
-    @patch("src.longterm.swing_engine.check_symbol_regulatory_flags")
+    @patch("src.swing.swing_engine.check_symbol_regulatory_flags")
     def test_regulatory_red_flag_veto(self, mock_reg):
         """Verifies that an NSE critical regulatory filing blocks a candidate setup."""
         mock_reg.return_value = {

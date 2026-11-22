@@ -1,7 +1,7 @@
 import argparse
 
-from src import config
-from src.agent import TradingAgent
+from src.common import config
+from src.intraday.agent import TradingAgent
 
 
 def main():

@@ -180,3 +180,32 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
 
+---
+
+## 9. Modular Codebase Architecture: Domain Separation & Common Services
+
+To ensure high cohesion and loose coupling, the codebase is segregated into three distinct packages:
+
+1. **`src.common` (Shared Infrastructure Layer)**:
+   * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
+   * `src.common.auth`: Kite Connect token validation, automated login, session cache.
+   * `src.common.config`: Master `config.toml` parser, watchlist loader, sector mapping.
+   * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
+   * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.
+   * `src.common.market_regime`: Macro NIFTY 50 trend classifier and India VIX governor.
+   * `src.common.events`: Macro risk calendar (RBI MPC, Union Budget, NFO expiry cache).
+   * `src.common.order_manager`: Universal Kite order gateway (tick snapping, order polling, SL-limit).
+   * `src.common.news`: Google News RSS sentiment analyzer and direct NSE disclosures API.
+   * `src.common.alerts`: Telegram notification alerts and remote control handler.
+
+2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
+   * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.
+   * `src.intraday.strategies`: Multi-strategy ensemble consensus (SuperTrend, EMA cross, RSI).
+   * `src.intraday.risk_manager`: Intraday RMS (2X MIS leverage margin, ₹2,000 daily loss kill-switch).
+   * `src.intraday.backtester`: Intraday historical simulation backtester.
+
+3. **`src.swing` (Dedicated Swing CNC Delivery Engine)**:
+   * `src.swing.swing_engine`: `SwingTradingEngine` executing Stage 2 Momentum Trend-Following on daily candles.
+   * `src.swing.portfolio_manager`: `SwingPortfolioManager` managing segregated ₹1L CNC capital and delivery trades.
+
+

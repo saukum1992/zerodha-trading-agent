@@ -257,3 +257,49 @@ flowchart TD
     end
 ```
 
+---
+
+## 6. Modular Architecture: Common Modules & Domain Engines
+
+```mermaid
+graph TD
+    subgraph CommonCore ["src.common (Shared Foundation Layer)"]
+        Auth["auth.py (Kite OAuth & Token Cache)"]
+        Config["config.py (config.toml Parser & stocks.md)"]
+        DataLoader["data_loader.py (Exchange Candle Loader)"]
+        Indicators["indicators.py (ADX, ATR, VWAP, RVol, Fees)"]
+        MarketRegime["market_regime.py (NIFTY 50 & VIX Governor)"]
+        Events["events.py (Macro Risk Calendar & Expiry Cache)"]
+        OrderManager["order_manager.py (Kite Order Gateway)"]
+        News["news/ (Google News RSS & NSE Disclosures)"]
+        Alerts["alerts/ (Telegram Bot & Remote Controls)"]
+    end
+
+    subgraph IntradayDomain ["src.intraday (Intraday MIS Engine)"]
+        IAgent["agent.py (IntradayTradingAgent)"]
+        IStrategies["strategies.py (SuperTrend + EMA + RSI Ensemble)"]
+        IRisk["risk_manager.py (2X MIS Margin, Kill-Switch, 3 Slots)"]
+        IBacktest["backtester.py (Intraday Backtester)"]
+        
+        Auth & Config & DataLoader & Indicators & MarketRegime & Events & OrderManager & News & Alerts --> IAgent
+        IStrategies & IRisk --> IAgent
+    end
+
+    subgraph SwingDomain ["src.swing (Swing CNC Delivery Engine)"]
+        SEngine["swing_engine.py (SwingTradingEngine)"]
+        SPortfolio["portfolio_manager.py (Segregated CNC Capital Budget)"]
+        
+        Auth & Config & DataLoader & Indicators & OrderManager & News & Alerts --> SEngine
+        SPortfolio --> SEngine
+    end
+
+    subgraph EntryPoints ["User Runners & Entry Points"]
+        TradeCLI["trade.py (Unified Human-Friendly CLI)"]
+        MainRunner["main.py (Advanced Script Runner)"]
+        
+        IAgent --> TradeCLI & MainRunner
+        SEngine --> TradeCLI
+    end
+```
+
+

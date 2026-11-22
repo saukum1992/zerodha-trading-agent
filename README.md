@@ -41,14 +41,25 @@ zerodha-trading-agent/
 │   ├── orders_live.json        # Audit trail of live exchange orders
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
 └── src/
-    ├── config.py               # Master config parser (config.toml, .env, stocks.md)
-    ├── auth.py                 # OAuth login, browser launch & automated token extraction
-    ├── agent.py                # TradingAgent loop, parallel scanner & conviction engine
-    ├── fetch_holdings.py       # Live account portfolio, margins & PnL reporting
-    ├── news/                   # Financial headline scraper & NSE regulatory filings
-    ├── longterm/               # Swing / Long-Term Momentum Engine & CNC Portfolio Manager
-    ├── strategy/               # Ensemble (SuperTrend, EMA, RSI), ADX, VWAP, ATR, DataLoader
-    └── execution/              # RMS (budget, loss caps) & dual Paper/Live order manager
+    ├── common/                 # 🌐 Shared foundation modules imported by Intraday & Swing
+    │   ├── auth.py             # Zerodha Kite Connect login & automated token caching
+    │   ├── config.py           # Master TOML config, watchlist loader, sector mapping
+    │   ├── data_loader.py      # Universal candle loader (Zerodha Kite & yfinance), token cache
+    │   ├── indicators.py       # Technical indicators (ADX, ATR, VWAP, RVol, RS, statutory fees)
+    │   ├── market_regime.py    # NIFTY 50 macro trend detector & India VIX governor
+    │   ├── events.py           # RBI MPC calendar, budget dates, NFO expiry cache
+    │   ├── order_manager.py    # Universal Kite order execution gateway & tick snapping
+    │   ├── news/               # Google News RSS sentiment analyzer & direct NSE disclosures
+    │   └── alerts/             # Telegram notification alerts and remote control handler
+    ├── intraday/               # ⚡ Dedicated Intraday (MIS) Source Code
+    │   ├── agent.py            # IntradayTradingAgent (15m continuous loop, 15:15 square-off)
+    │   ├── strategies.py       # Multi-factor ensemble (SuperTrend, EMA Crossover, RSI)
+    │   ├── risk_manager.py     # 2X MIS leverage budget, ₹2,000 loss kill-switch, 3 slots
+    │   ├── base_strategy.py    # Abstract strategy base class
+    │   └── backtester.py       # Intraday historical simulation backtester
+    └── swing/                  # 📈 Dedicated Swing / Long-Term (CNC) Source Code
+        ├── swing_engine.py     # Stage 2 Momentum Trend-Following system (daily candles)
+        └── portfolio_manager.py # Segregated CNC capital budget (₹1L), holding tracking & delivery fees
 ```
 
 ---

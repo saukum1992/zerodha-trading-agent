@@ -1,7 +1,7 @@
 from typing import Any
 
-from src import config
-from src.auth import get_kite_client
+from src.common import config
+from src.common.auth import get_kite_client
 
 
 def test_zerodha_connection():

@@ -1,0 +1,486 @@
+"""
+Zerodha Trading Agent — Long-Term / Swing Momentum Trend-Following Engine.
+
+Executes a Stan Weinstein / Mark Minervini inspired Stage 2 Momentum Trend-Following
+system on daily candles ('1d') using delivery equity (CNC) orders and a strictly
+segregated capital budget.
+"""
+
+from datetime import datetime
+from typing import Any
+
+import pandas as pd
+import pytz
+
+from src.common import config
+from src.common.alerts.telegram_notifier import send_telegram_alert
+from src.common.data_loader import get_historical_candles
+from src.common.indicators import calculate_adx, calculate_relative_strength
+from src.common.news.nse_disclosures import check_symbol_regulatory_flags
+from src.common.order_manager import OrderManager
+from src.swing.portfolio_manager import SwingPortfolioManager
+
+IST = pytz.timezone("Asia/Kolkata")
+
+
+class SwingTradingEngine:
+    """
+    Long-Term / Swing Momentum Trend-Following Strategy Engine.
+
+    Key Strategy Pillars:
+      1. Stage 2 Filter: Daily Close > 50 EMA > 200 SMA
+      2. 20-Day Momentum Breakout: Price breaking out to fresh 20-day high
+      3. Institutional Volume Confirmation: RVol >= 1.3x 50-day Volume SMA
+      4. Trend Strength Gate: Daily ADX(14) >= 20.0
+      5. Relative Strength: Positive Alpha vs NIFTY 50 over 3 months
+      6. Clean Governance: Zero Critical Red Flags in direct NSE regulatory filings
+      7. Dynamic Exits: Initial 8% SL, 50 EMA dynamic trailing stop, +15% / +25% profit targets
+    """
+
+    def __init__(
+        self,
+        mode: str = config.LONGTERM_MODE,
+        watchlist: list[str] | None = None,
+        capital_budget: float | None = None,
+    ):
+        self.mode = mode.upper()
+        self.portfolio_mgr = SwingPortfolioManager(mode=self.mode)
+        if capital_budget is not None:
+            self.portfolio_mgr.capital_budget = float(capital_budget)
+
+        self.watchlist = watchlist or config.load_watchlist_from_file()
+        self.order_mgr = OrderManager(mode=self.mode)
+
+        self.trail_ema_period = int(config.LONGTERM_TRAIL_EMA_PERIOD)
+        self.stop_loss_pct = float(config.LONGTERM_STOP_LOSS_PCT)
+        self.target_1_pct = float(config.LONGTERM_TAKE_PROFIT_TARGET_1)
+        self.target_2_pct = float(config.LONGTERM_TAKE_PROFIT_TARGET_2)
+        self.min_adx = float(config.LONGTERM_MIN_ADX)
+        self.min_rvol = float(config.LONGTERM_MIN_RVOL)
+        self.lookback_period = str(config.LONGTERM_LOOKBACK_PERIOD)
+        self.candle_interval = str(config.LONGTERM_CANDLE_INTERVAL)
+
+        self._benchmark_df: pd.DataFrame | None = None
+
+    def _get_benchmark_candles(self) -> pd.DataFrame | None:
+        """Fetches daily candles for NIFTY 50 benchmark."""
+        if self._benchmark_df is not None and not self._benchmark_df.empty:
+            return self._benchmark_df
+
+        try:
+            bench_df = get_historical_candles(
+                symbol="NIFTY 50", period=self.lookback_period, interval=self.candle_interval
+            )
+            if not bench_df.empty:
+                self._benchmark_df = bench_df
+                return self._benchmark_df
+        except Exception as e:
+            print(f"[Warning] Could not fetch NIFTY 50 daily candles for swing RS: {e}")
+        return None
+
+    def fetch_daily_candles(self, symbol: str) -> pd.DataFrame | None:
+        """Fetches 1-year daily candles for a stock."""
+        try:
+            df = get_historical_candles(
+                symbol=symbol, period=self.lookback_period, interval=self.candle_interval
+            )
+            if df is not None and len(df) >= 30:
+                return df
+        except Exception as e:
+            print(f"[Warning] Daily data unavailable for {symbol}: {e}")
+        return None
+
+    def compute_swing_metrics(
+        self, df: pd.DataFrame, benchmark_df: pd.DataFrame | None = None
+    ) -> dict[str, Any] | None:
+        """
+        Computes Stage 2 technical metrics, momentum breakout status, ADX, RVol,
+        and Relative Strength on daily candles.
+        """
+        if df is None or len(df) < 30:
+            return None
+
+        close = df["Close"]
+        high = df["High"]
+        volume = df["Volume"]
+
+        curr_close = float(close.iloc[-1])
+        curr_volume = float(volume.iloc[-1])
+
+        # 1. Moving Averages
+        ema_50_series = close.ewm(span=self.trail_ema_period, adjust=False).mean()
+        curr_ema_50 = float(ema_50_series.iloc[-1])
+
+        # 200 SMA (requires at least 150 bars; fall back to 100 SMA if history is shorter)
+        if len(df) >= 200:
+            sma_200 = float(close.rolling(200).mean().iloc[-1])
+        elif len(df) >= 100:
+            sma_200 = float(close.rolling(100).mean().iloc[-1])
+        else:
+            sma_200 = float(close.rolling(len(df) // 2).mean().iloc[-1])
+
+        # 2. 20-Day High (Breakout Level)
+        lookback_bars = min(20, len(df) - 1)
+        high_20d = float(high.iloc[-lookback_bars - 1 : -1].max())
+
+        # 3. 50-Day Volume SMA & RVol
+        vol_lookback = min(50, len(df) - 1)
+        vol_sma_50 = float(volume.iloc[-vol_lookback - 1 : -1].mean())
+        rvol = round(curr_volume / vol_sma_50, 2) if vol_sma_50 > 0 else 1.0
+
+        # 4. Wilder's ADX(14)
+        adx_series = calculate_adx(df, period=14)
+        curr_adx = float(adx_series.iloc[-1]) if not adx_series.empty else 0.0
+
+        # 5. Relative Strength vs Benchmark (60-day window)
+        rs_alpha = 0.0
+        if benchmark_df is not None and not benchmark_df.empty:
+            rs_alpha = calculate_relative_strength(
+                stock_df=df, benchmark_df=benchmark_df, window=min(60, len(df) - 2)
+            )
+
+        # Condition evaluations
+        is_stage_2 = (curr_close > curr_ema_50) and (curr_ema_50 >= sma_200 * 0.98)
+        is_breakout = curr_close >= (high_20d * 0.99)
+        adx_pass = curr_adx >= self.min_adx
+        rvol_pass = rvol >= self.min_rvol
+        rs_pass = rs_alpha >= 0.0
+
+        # Composite Conviction Scoring (0 to 100)
+        score = 0.0
+        if is_stage_2:
+            score += 35.0
+        if is_breakout:
+            score += 25.0
+        score += min(15.0, (curr_adx / 25.0) * 15.0) if adx_pass else 5.0
+        score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+        score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+
+        return {
+            "current_price": round(curr_close, 2),
+            "ema_50": round(curr_ema_50, 2),
+            "sma_200": round(sma_200, 2),
+            "high_20d": round(high_20d, 2),
+            "rvol": rvol,
+            "adx": round(curr_adx, 1),
+            "rs_alpha": round(rs_alpha, 2),
+            "is_stage_2": is_stage_2,
+            "is_breakout": is_breakout,
+            "adx_pass": adx_pass,
+            "rvol_pass": rvol_pass,
+            "rs_pass": rs_pass,
+            "conviction_score": round(min(100.0, score), 1),
+            "qualifies": is_stage_2 and is_breakout and adx_pass and rvol_pass,
+        }
+
+    def scan_watchlist(self) -> list[dict[str, Any]]:
+        """
+        Scans all stocks in stocks.md for Stage 2 Swing Momentum setups.
+        Filters out any stocks with active critical regulatory red flags.
+        Returns ranked list of candidate setups.
+        """
+        print(f"\n{'=' * 75}")
+        print("📈 [SWING SCAN] Screening Watchlist for Stage 2 Momentum Trend-Following")
+        print(
+            f"   Timeframe: {self.candle_interval} | Min ADX: {self.min_adx} | Min RVol: {self.min_rvol}x | Mode: {self.mode}"
+        )
+        print(f"{'=' * 75}")
+
+        bench_df = self._get_benchmark_candles()
+        candidates = []
+
+        for symbol in self.watchlist:
+            clean_sym = symbol.upper().strip()
+            df = self.fetch_daily_candles(clean_sym)
+            if df is None:
+                continue
+
+            metrics = self.compute_swing_metrics(df, benchmark_df=bench_df)
+            if not metrics:
+                continue
+
+            # Governance & Regulatory Red Flag Check
+            reg_risk = check_symbol_regulatory_flags(clean_sym)
+            if reg_risk.get("has_critical_issue"):
+                print(
+                    f"🚫 [SWING VETO] {clean_sym} skipped: Critical Regulatory Flag: {reg_risk.get('reason')}"
+                )
+                continue
+
+            metrics["symbol"] = clean_sym
+            metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
+
+            if metrics["qualifies"]:
+                candidates.append(metrics)
+                status_icon = "🔥 [MOMENTUM BUY SETUP]"
+            elif metrics["is_stage_2"]:
+                status_icon = "👀 [STAGE 2 WATCH]"
+            else:
+                status_icon = "⚪ [CONSOLIDATION]"
+
+            print(
+                f"{status_icon:<24} {clean_sym:<10} CMP: ₹{metrics['current_price']:<9,.2f} "
+                f"50-EMA: ₹{metrics['ema_50']:<8,.2f} RVol: {metrics['rvol']:<4.2f}x "
+                f"ADX: {metrics['adx']:<4.1f} RS: {metrics['rs_alpha']:+5.1f}% Score: {metrics['conviction_score']}/100"
+            )
+
+        # Sort qualified candidates by conviction score descending
+        candidates.sort(key=lambda x: x["conviction_score"], reverse=True)
+
+        print(f"\n📊 Swing Scan Complete: Found {len(candidates)} high-conviction candidate(s).")
+        return candidates
+
+    def manage_open_positions(self) -> list[dict[str, Any]]:
+        """
+        Evaluates active swing positions against daily candle closes:
+          1. Checks for new Critical Regulatory Red Flags (Emergency Exit)
+          2. Initial Stop-Loss (-8%)
+          3. Dynamic 50-day EMA Trailing Stop Breakdown
+          4. +15% Target 1 Scale-out / Breakeven Stop Adjustment
+          5. +25% Target 2 Runner Exit
+        Returns list of executed exit actions.
+        """
+        portfolio = self.portfolio_mgr.load_portfolio()
+        if not portfolio:
+            print("[Swing Engine] No open swing positions to manage.")
+            return []
+
+        print(f"\n🔍 [SWING PORTFOLIO MANAGEMENT] Evaluating {len(portfolio)} open position(s)...")
+        exit_actions = []
+
+        for symbol, pos in list(portfolio.items()):
+            df = self.fetch_daily_candles(symbol)
+            if df is None or df.empty:
+                continue
+
+            curr_price = float(df["Close"].iloc[-1])
+            entry_price = float(pos["entry_price"])
+            highest_price = max(float(pos.get("highest_price", entry_price)), curr_price)
+
+            # Update 50-day EMA trailing stop
+            ema_50 = float(
+                df["Close"].ewm(span=self.trail_ema_period, adjust=False).mean().iloc[-1]
+            )
+
+            # Check Governance / Regulatory announcements
+            reg_risk = check_symbol_regulatory_flags(symbol)
+            critical_risk = reg_risk.get("has_critical_issue", False)
+
+            exit_reason = None
+            if critical_risk:
+                exit_reason = (
+                    f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
+                )
+            elif curr_price <= float(pos["initial_stop_loss"]):
+                exit_reason = f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{pos['initial_stop_loss']:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+            elif curr_price < ema_50 and curr_price > entry_price * 1.05:
+                # Trailing EMA exit applies only after position is in profit
+                exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
+            elif curr_price >= float(pos["target_2"]):
+                exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+
+            if exit_reason:
+                print(
+                    f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
+                )
+                # Execute SELL order
+                if self.mode == "LIVE":
+                    self.order_mgr.place_order(
+                        symbol=symbol,
+                        transaction_type="SELL",
+                        quantity=pos["quantity"],
+                        order_type="MARKET",
+                        product="CNC",
+                    )
+
+                trade = self.portfolio_mgr.close_position(
+                    symbol=symbol, exit_price=curr_price, reason=exit_reason
+                )
+                if trade:
+                    exit_actions.append(trade)
+                    pnl_sign = "+" if trade["net_pnl"] >= 0 else ""
+                    alert_msg = (
+                        f"🚪 *[SWING POSITION CLOSED — {self.mode}]*\n"
+                        f"• Symbol: `{symbol}` (CNC Delivery)\n"
+                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{curr_price:,.2f}\n"
+                        f"• Qty: {pos['quantity']} | Held: {trade['holding_days']} days\n"
+                        f"• Net PnL: *{pnl_sign}₹{trade['net_pnl']:,.2f} ({pnl_sign}{trade['roi_pct']:.2f}%)*\n"
+                        f"• Reason: _{exit_reason}_"
+                    )
+                    send_telegram_alert(alert_msg)
+            else:
+                # Target 1 scale-out / breakeven trigger
+                updates: dict[str, Any] = {
+                    "highest_price": round(highest_price, 2),
+                    "trail_ema": round(ema_50, 2),
+                }
+                if curr_price >= float(pos["target_1"]) and not pos.get("target_1_hit"):
+                    updates["target_1_hit"] = True
+                    # Lock stop-loss at entry price (breakeven)
+                    updates["current_stop_loss"] = round(entry_price, 2)
+                    print(
+                        f"🎯 [SWING TARGET 1 HIT] {symbol} reached +{self.target_1_pct * 100:.1f}%. Moving SL to breakeven (₹{entry_price:,.2f})."
+                    )
+
+                self.portfolio_mgr.update_position(symbol, updates)
+                unrealized = (curr_price - entry_price) * pos["quantity"]
+                pnl_str = f"+₹{unrealized:,.2f}" if unrealized >= 0 else f"-₹{abs(unrealized):,.2f}"
+                print(
+                    f"   Holding {symbol:<10} Qty: {pos['quantity']:<4} CMP: ₹{curr_price:<8,.2f} "
+                    f"Buy: ₹{entry_price:<8,.2f} 50-EMA: ₹{ema_50:<8,.2f} PnL: {pnl_str}"
+                )
+
+        return exit_actions
+
+    def execute_new_entries(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        Allocates segregated capital to top-ranked qualified swing candidates.
+        Enforces position limits, per-stock allocation caps, and CNC delivery execution.
+        """
+        portfolio = self.portfolio_mgr.load_portfolio()
+        available_slots = self.portfolio_mgr.max_positions - len(portfolio)
+        available_budget = self.portfolio_mgr.get_available_budget()
+
+        if available_slots <= 0:
+            print(
+                f"[Swing Engine] All {self.portfolio_mgr.max_positions} swing positions are occupied. Skipping new buys."
+            )
+            return []
+
+        if available_budget < 2000.0:
+            print(
+                f"[Swing Engine] Available swing budget (₹{available_budget:,.2f}) is below minimum threshold. Skipping new buys."
+            )
+            return []
+
+        new_entries = []
+        slot_budget = round(
+            min(
+                self.portfolio_mgr.capital_budget / self.portfolio_mgr.max_positions,
+                available_budget,
+            ),
+            2,
+        )
+
+        for cand in candidates:
+            if available_slots <= 0 or available_budget < 2000.0:
+                break
+
+            symbol = cand["symbol"]
+            curr_price = cand["current_price"]
+            quantity = int(slot_budget // curr_price)
+
+            if quantity < 1:
+                print(
+                    f"[Swing Sizing] Stock price ₹{curr_price:,.2f} exceeds slot budget ₹{slot_budget:,.2f} for {symbol}. Skipping."
+                )
+                continue
+
+            trade_cost = round(curr_price * quantity, 2)
+            can_open, reason = self.portfolio_mgr.can_open_position(
+                symbol=symbol, estimated_cost=trade_cost
+            )
+            if not can_open:
+                print(f"[Swing Risk Gate] Cannot open {symbol}: {reason}")
+                continue
+
+            # Calculate SL and Targets
+            stop_loss = round(curr_price * (1.0 - self.stop_loss_pct), 2)
+            trail_ema = cand["ema_50"]
+            target_1 = round(curr_price * (1.0 + self.target_1_pct), 2)
+            target_2 = round(curr_price * (1.0 + self.target_2_pct), 2)
+
+            print(f"\n🚀 [SWING BUY EXECUTION — {self.mode}]")
+            print(
+                f"   Symbol: {symbol} | Qty: {quantity} @ ₹{curr_price:,.2f} (Cost: ₹{trade_cost:,.2f})"
+            )
+            print(
+                f"   Initial SL: ₹{stop_loss:,.2f} (-{self.stop_loss_pct * 100:.1f}%) | 50-EMA Trail: ₹{trail_ema:,.2f}"
+            )
+            print(
+                f"   Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%) | Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)"
+            )
+
+            # Execute LIVE CNC delivery order
+            if self.mode == "LIVE":
+                self.order_mgr.place_order(
+                    symbol=symbol,
+                    transaction_type="BUY",
+                    quantity=quantity,
+                    order_type="MARKET",
+                    product="CNC",
+                )
+
+            pos_record = self.portfolio_mgr.add_position(
+                symbol=symbol,
+                entry_price=curr_price,
+                quantity=quantity,
+                stop_loss=stop_loss,
+                trail_ema=trail_ema,
+                target_1=target_1,
+                target_2=target_2,
+                conviction_score=cand["conviction_score"],
+                notes=f"Stage 2 Breakout | ADX {cand['adx']} | RVol {cand['rvol']}x | RS {cand['rs_alpha']:+0.1f}%",
+            )
+            new_entries.append(pos_record)
+
+            available_slots -= 1
+            available_budget = self.portfolio_mgr.get_available_budget()
+
+            alert_msg = (
+                f"🎯 *[NEW SWING TRADE EXECUTED — {self.mode}]*\n"
+                f"• Symbol: `{symbol}` (CNC Delivery)\n"
+                f"• Quantity: {quantity} @ ₹{curr_price:,.2f}\n"
+                f"• Invested: ₹{trade_cost:,.2f} (Dedicated Swing Capital)\n"
+                f"• Initial SL: ₹{stop_loss:,.2f} (-{self.stop_loss_pct * 100:.1f}%)\n"
+                f"• 50-Day EMA: ₹{trail_ema:,.2f}\n"
+                f"• Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%)\n"
+                f"• Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)\n"
+                f"• Conviction Score: *{cand['conviction_score']}/100*\n"
+                f"• Remaining Swing Budget: ₹{available_budget:,.2f}"
+            )
+            send_telegram_alert(alert_msg)
+
+        return new_entries
+
+    def run_cycle(self) -> dict[str, Any]:
+        """
+        Executes a complete Swing / Long-Term Momentum trading cycle:
+          1. Evaluates & manages existing open positions (exits & trailing stop updates)
+          2. Screens watchlist for Stage 2 breakout momentum candidates
+          3. Deploys available segregated capital into top qualified setups
+        """
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        print(f"\n{'#' * 75}")
+        print(f"🚀 [SWING CYCLE STARTED] Mode: {self.mode} | Time: {now_str}")
+        print(
+            f"   Capital Budget: ₹{self.portfolio_mgr.capital_budget:,.2f} | Deployed: ₹{self.portfolio_mgr.get_deployed_capital():,.2f} | Available: ₹{self.portfolio_mgr.get_available_budget():,.2f}"
+        )
+        print(f"{'#' * 75}")
+
+        # 1. Manage Active Positions
+        closed_trades = self.manage_open_positions()
+
+        # 2. Scan Watchlist
+        candidates = self.scan_watchlist()
+
+        # 3. Execute New Entries
+        new_entries = self.execute_new_entries(candidates)
+
+        summary = {
+            "timestamp": now_str,
+            "mode": self.mode,
+            "closed_trades": closed_trades,
+            "candidates_found": len(candidates),
+            "new_entries": new_entries,
+            "deployed_capital": self.portfolio_mgr.get_deployed_capital(),
+            "available_budget": self.portfolio_mgr.get_available_budget(),
+        }
+
+        print(f"\n{'=' * 75}")
+        print("🏁 [SWING CYCLE FINISHED]")
+        print(
+            f"   Closed: {len(closed_trades)} | New Entries: {len(new_entries)} | Deployed: ₹{summary['deployed_capital']:,.2f} | Free: ₹{summary['available_budget']:,.2f}"
+        )
+        print(f"{'=' * 75}\n")
+        return summary
