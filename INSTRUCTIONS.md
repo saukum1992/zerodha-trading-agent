@@ -11,41 +11,49 @@ Run any of these simple, human-friendly commands:
 ```powershell
 cd C:\Users\sauku\VSCode\zerodha-trading-agent
 
-# 1. Watchlist Scan (Multi-Strategy Consensus + ADX + RVol + News)
+# ⭐ PRIMARY COMMANDS: Multi-Day Swing Momentum (CNC Delivery | 20% Flat STCG Tax)
+# 1. Watchlist Scan (Stage 2 Breakouts on Daily Candles — Default Action)
+python trade.py
 python trade.py scan
 
-# 2. Start Automated Continuous Live Market Loop (9:15 AM - 3:30 PM IST)
-python trade.py live
+# 2. Execute Swing Cycle (Manage dynamic exits + allocate segregated CNC capital)
+python trade.py run
 
-# 3. Instant Test Cycle (Evaluates strategies and simulates paper trades anytime)
-python trade.py test
-
-# 4. View 7-Day Performance Report & Trade Ledger (Net of all Indian taxes)
-python trade.py report
-
-# 5. Check Zerodha Account Cash, Margins & Stock Holdings
+# 3. View Open Swing Holdings & 50-EMA Trailing Stops
 python trade.py portfolio
 
-# 6. Check Indian Market News & Watchlist Sentiment
+# 4. View Closed Swing Trade History & Net Realized PnL
+python trade.py history
+
+# ⚡ SECONDARY COMMANDS: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
+# 5. Intraday Watchlist Scan (15m Ensemble Consensus + ADX + RVol + News)
+python trade.py intraday scan
+
+# 6. Start Automated Intraday Live Market Loop (9:15 AM - 3:30 PM IST)
+python trade.py intraday live
+
+# 7. Instant Intraday Test Cycle (Evaluates strategies and simulates paper trades anytime)
+python trade.py intraday test
+
+# 8. View 7-Day Intraday Performance Report & Trade Ledger (Net of all Indian taxes)
+python trade.py intraday report
+
+# 9. Run Historical Walk-Forward Portfolio Backtest (Shared Capital across 32 Stocks)
+python trade.py intraday backtest
+
+# 🌐 SHARED UTILITY & ANALYSIS COMMANDS
+# 10. Check Zerodha Account Cash, Margins & Demat Stock Holdings
+python trade.py account
+
+# 11. Check Indian Market News & Watchlist Sentiment
 python trade.py news
 
-# 7. Check Live NSE Regulatory Disclosures & Red-Flag Governance Issues
+# 12. Check Live NSE Regulatory Disclosures & Red-Flag Governance Issues
 python trade.py disclosures
 python trade.py disclosures INFY
 
-# 8. Check Telegram Bot Connectivity & Send Test Message
+# 13. Check Telegram Bot Connectivity & Send Test Message
 python trade.py alert
-
-# 9. Run Historical Walk-Forward Portfolio Backtest (Shared Capital across 32 Stocks)
-python trade.py backtest
-python trade.py backtest ALL
-python trade.py backtest M&M           # Single-stock isolated backtest
-
-# 10. Long-Term / Swing Momentum Commands (Segregated Capital & CNC Delivery)
-python trade.py swing scan        # Scan watchlist for Stage 2 breakouts
-python trade.py swing run         # Run full swing cycle (manage exits + new buys)
-python trade.py swing portfolio   # View open swing holdings & 50-EMA trailing stops
-python trade.py swing history     # View closed swing trade history & performance
 ```
 
 ---

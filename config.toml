@@ -4,6 +4,11 @@
 # ==============================================================================
 
 [trading]
+# Primary Strategy Architecture:
+# - "swing"    : PRIMARY RECOMMENDED ENGINE. Multi-day Stage 2 momentum breakouts (CNC delivery). Low turnover, zero 15:15 square-off panic, 20% flat STCG tax.
+# - "intraday" : Secondary Engine. 15-minute intraday scalper (MIS). Max 1 trade per day.
+primary_engine = "swing"
+
 # Execution Mode: "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
 mode = "PAPER"
 

@@ -2,6 +2,12 @@
 
 A modular, production-ready Algorithmic Trading Agent framework built with Python and Zerodha's [Kite Connect API](https://kite.trade/) following institutional risk standards for the Indian equity market (NSE).
 
+> **⭐ PRIMARY ENGINE: Multi-Day Swing Momentum (CNC Delivery)**  
+> Engineered for optimal post-tax net compounding: trades Stage 2 daily momentum breakouts held 3–15 days, executes via Cash & Carry (CNC) delivery, eliminates 15:15 forced square-off panic, slashes transaction friction to <3-5% of gross gains, and qualifies for a flat **20.0% Short-Term Capital Gains (STCG Sec 111A)** tax rate (saving >11% in taxes compared to 31.2% speculative intraday tax under Section 43(5)).  
+>  
+> **⚡ SECONDARY ENGINE: Intraday Scalper (MIS)**  
+> 15-minute multi-factor ensemble (SuperTrend, EMA, RSI) with whole-margin sizing, single-trade daily discipline (max 1 trade/day), and 15:15 mandatory MIS square-off.
+
 ---
 
 ## 📊 Visual System Architecture & Flow Diagrams
@@ -68,22 +74,32 @@ zerodha-trading-agent/
 
 Run commands with simple, intuitive names without passing complex runtime flags:
 
+### ⭐ Primary Engine: Swing Momentum (CNC Delivery | 20% Flat STCG Tax)
 | Command | Action |
 |---|---|
-| `python trade.py scan` | Parallel scan of all 33 stocks in `stocks.md` with multi-strategy consensus, ADX, RVol, and news filter |
-| `python trade.py live` | Starts the autonomous trading loop (auto-detects market hours, runs paper or live based on `config.toml`) |
-| `python trade.py test` | Instant test cycle: verifies Zerodha session, scans watchlist, ranks conviction, and simulates paper trade |
-| `python trade.py report` | Displays 7-day paper trading analytics (Win Rate, Profit Factor, Net PnL after all Indian statutory taxes) |
-| `python trade.py portfolio` | Fetches live Demat holdings, collateral, and live available equity margin balances |
+| `python trade.py` or `python trade.py scan` | Parallel scan of watchlist for Stage 2 Swing Momentum breakouts on daily candles |
+| `python trade.py run` | Executes complete swing cycle (evaluates exits + allocates segregated CNC capital) |
+| `python trade.py portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
+| `python trade.py history` | Displays closed swing trade history with holding periods and statutory delivery fee breakdowns |
+
+### ⚡ Secondary Engine: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
+| Command | Action |
+|---|---|
+| `python trade.py intraday scan` | Parallel scan of watchlist stocks with 15m ensemble consensus, ADX, RVol, and news filter |
+| `python trade.py intraday live` | Starts autonomous intraday continuous loop (auto-detects market hours, 15:15 square-off) |
+| `python trade.py intraday test` | Instant test cycle: verifies Zerodha session, evaluates setup, and simulates paper trade |
+| `python trade.py intraday report` | Displays 7-day intraday paper trading analytics (Win Rate, Profit Factor, Net PnL after all taxes) |
+| `python trade.py intraday portfolio` | Fetches active intraday positions and live available equity margin balances |
+| `python trade.py intraday backtest` | Runs walk-forward portfolio backtest across 32 stocks with deterministic live gate parity |
+
+### 🌐 Shared Utilities & Verification
+| Command | Action |
+|---|---|
+| `python trade.py account` | Fetches Demat holdings, collateral, and live available Zerodha equity margin |
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
-| `python trade.py backtest M&M` | Backtests ensemble strategies head-to-head on historical candles |
-| `python trade.py swing scan` | Scans watchlist for Stage 2 Swing Momentum breakout setups on daily candles |
-| `python trade.py swing run` | Executes complete swing cycle (evaluates exits + allocates segregated CNC capital) |
-| `python trade.py swing portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
-| `python trade.py swing history` | Displays closed swing trade history with holding periods and delivery fee breakdowns |
-| `python -m unittest discover tests` | Runs the full automated test suite (safety guards, RMS, and swing momentum engine) |
+| `python -m unittest discover tests` | Runs the full automated test suite (77 tests: safety guards, RMS, and swing momentum engine) |
 
 ---
 

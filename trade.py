@@ -1,22 +1,35 @@
 #!/usr/bin/env python
 """
 Zerodha Trading Agent — Simple Human-Friendly Runner (trade.py)
-Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes, timeout recovery, pre-trade risk controls, rate-limited order accounting, and swing portfolio guardrails with statutory delivery fee calculation (including DP charges & SEBI GST base).
+PRIMARY ENGINE: Multi-Day Swing Momentum (CNC Delivery | Daily Timeframe | 20% Flat STCG Tax)
+SECONDARY ENGINE: Intraday Scalper (MIS | 15-Minute Timeframe | Max 1 Trade / Day)
+
+Features deterministic idempotent order execution with sha1 client tags, throttled batched quotes,
+timeout recovery, pre-trade risk controls, rate-limited order accounting, and swing portfolio guardrails
+with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:
-  python trade.py scan          Scan all stocks in stocks.md (Strategy + News)
-  python trade.py live          Start continuous live market loop (9:15 AM - 3:30 PM)
-  python trade.py test          Run immediate test cycle (works off-market / weekends)
-  python trade.py report        Generate 7-day paper trading performance report
-  python trade.py portfolio     View Zerodha account funds, margins & stock holdings
-  python trade.py news          View Indian market news & watchlist sentiment
-  python trade.py disclosures   Scan live NSE regulatory filings & flag governance issues
-  python trade.py alert         Check Telegram bot connection & send test alert
-  python trade.py backtest      Run backtest on a stock (e.g. python trade.py backtest M&M)
-  python trade.py swing scan    Scan watchlist for Stage 2 Swing Momentum breakout setups
-  python trade.py swing run     Run swing cycle (gated by market hours, regime, risk caps & PreTradeValidator)
-  python trade.py swing portfolio View swing positions, trailing stops & unrealized PnL
-  python trade.py swing history View closed swing trade history & performance
+  # ⭐ PRIMARY COMMANDS (Swing Momentum Engine - CNC Delivery | 20% Flat STCG Tax)
+  python trade.py                 Scan watchlist for Stage 2 breakouts (Default)
+  python trade.py scan            Scan watchlist for Stage 2 breakouts (1d daily candles)
+  python trade.py run             Run swing execution cycle (gated by market hours, regime, risk caps & PreTradeValidator)
+  python trade.py portfolio       View swing open positions, 50-EMA trailing stops & unrealized PnL
+  python trade.py history         View closed swing trade ledger & realized PnL
+
+  # ⚡ SECONDARY COMMANDS (Intraday MIS Engine - 15m Candles | Max 1 Trade / Day)
+  python trade.py intraday scan      Scan watchlist (15m ensemble strategy + news)
+  python trade.py intraday live      Start continuous intraday trading loop (9:15 AM - 3:30 PM)
+  python trade.py intraday test      Run immediate test cycle (works off-market / weekends)
+  python trade.py intraday report    Generate 7-day paper trading performance report
+  python trade.py intraday portfolio Check intraday active positions & Zerodha margin
+  python trade.py intraday backtest  Run intraday walk-forward backtest (e.g. python trade.py intraday backtest M&M)
+
+  # 🌐 SHARED UTILITY & ANALYSIS COMMANDS
+  python trade.py account         View Zerodha account cash, margins & Demat holdings
+  python trade.py news            View Indian market news & watchlist sentiment
+  python trade.py disclosures     Scan live NSE regulatory filings & flag governance issues
+  python trade.py alert           Check Telegram bot connection & send test alert
+  python trade.py backtest        Run backtest on a stock or all watchlist stocks
 """
 
 import sys
@@ -31,29 +44,36 @@ IST = pytz.timezone("Asia/Kolkata")
 
 
 def show_help():
-    print("""
+    primary = getattr(config, "PRIMARY_ENGINE", "swing").upper()
+    print(f"""
 =============================================================================
 🤖 ZERODHA TRADING AGENT — SIMPLE COMMAND RUNNER
-   Gateway: Idempotent tags, batched quotes, aligned backtesting, paper slippage, fail-conservative MTM, supervisor, PreTradeValidator, swing guardrails & statutory DP/GST fee modeling
+   ⭐ PRIMARY ENGINE   : {primary} (Stage 2 Momentum | CNC Delivery | 20% Flat STCG Tax)
+   ⚡ SECONDARY ENGINE : INTRADAY (15m Ensemble Scalper | MIS | Max 1 Trade / Day)
 =============================================================================
 All settings are configured in: config.toml
 
-Available Commands (Intraday MIS Engine):
-  python trade.py scan         Scan all watchlist stocks (Ensemble Strategy + News)
-  python trade.py live         Start automated continuous trading loop
-  python trade.py test         Instant test trade cycle (works anytime/weekends)
-  python trade.py report       View 7-day performance report & trade ledger
-  python trade.py portfolio    Check Zerodha cash, margins & stock holdings
-  python trade.py news         View live macroeconomic market news & sentiment
-  python trade.py disclosures  Scan live NSE regulatory filings & flag governance issues
-  python trade.py alert        Check Telegram connection & send a test alert
-  python trade.py backtest     Run backtest on a stock (e.g. python trade.py backtest M&M)
+⭐ PRIMARY COMMANDS (Swing Momentum Engine - CNC Delivery | 20% Flat STCG Tax):
+  python trade.py                  Scan watchlist for Stage 2 breakouts (Default)
+  python trade.py scan             Scan watchlist for Stage 2 breakouts (1d daily candles)
+  python trade.py run              Run swing execution cycle (manage exits + enter new buys)
+  python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
+  python trade.py history          View closed swing trade ledger & realized PnL
 
-Available Commands (Swing / Long-Term Momentum CNC Engine):
-  python trade.py swing scan       Scan watchlist for Stage 2 Swing Momentum setups
-  python trade.py swing run        Execute swing cycle (gated: market hours, regime, risk caps, PreTradeValidator)
-  python trade.py swing portfolio  View active swing positions, trailing stops & PnL
-  python trade.py swing history    View closed swing trade history & performance
+⚡ SECONDARY COMMANDS (Intraday MIS Engine - 15m Candles | Max 1 Trade / Day):
+  python trade.py intraday scan       Scan watchlist stocks (15m Ensemble + News)
+  python trade.py intraday live       Start continuous intraday trading loop
+  python trade.py intraday test       Instant test trade cycle (works anytime/weekends)
+  python trade.py intraday report     View 7-day intraday paper performance report
+  python trade.py intraday portfolio  Check intraday active positions & Zerodha margin
+  python trade.py intraday backtest   Run walk-forward portfolio backtest across watchlist
+
+🌐 SHARED UTILITY & ANALYSIS COMMANDS:
+  python trade.py account          Check Zerodha cash, margins & Demat stock holdings
+  python trade.py news             View live macroeconomic market news & sentiment
+  python trade.py disclosures      Scan live NSE regulatory filings & flag governance issues
+  python trade.py alert            Check Telegram connection & send a test alert
+  python trade.py backtest         Run backtest on a stock (e.g. python trade.py backtest M&M)
 =============================================================================
 """)
 
@@ -410,23 +430,47 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
 
 
 def main():
+    primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
+
     if len(sys.argv) < 2:
-        # Default action when run without arguments is scan
-        cmd_scan()
+        # Default action when run without arguments
+        if primary == "swing":
+            cmd_swing(subcommand="scan")
+        else:
+            cmd_scan()
         return
 
     command = sys.argv[1].lower().strip()
 
+    # PRIMARY / TOP-LEVEL SHORTCUTS
     if command in ("scan", "check"):
-        cmd_scan()
-    elif command in ("live", "start", "run"):
-        cmd_live()
+        if primary == "swing":
+            cmd_swing(subcommand="scan")
+        else:
+            cmd_scan()
+    elif command in ("run", "cycle", "exec"):
+        if primary == "swing":
+            cmd_swing(subcommand="run")
+        else:
+            cmd_live()
+    elif command in ("live", "start"):
+        if primary == "swing":
+            cmd_swing(subcommand="run")
+        else:
+            cmd_live()
+    elif command in ("portfolio", "holdings", "status"):
+        if primary == "swing":
+            cmd_swing(subcommand="portfolio")
+        else:
+            cmd_portfolio()
+    elif command in ("history", "trades", "ledger"):
+        cmd_swing(subcommand="history")
+    elif command in ("account", "funds", "margin", "cash", "demat"):
+        cmd_portfolio()
     elif command in ("test", "now"):
         cmd_test()
     elif command in ("report", "stats", "performance"):
         cmd_report()
-    elif command in ("portfolio", "funds", "holdings", "account"):
-        cmd_portfolio()
     elif command in ("news", "sentiment"):
         cmd_news()
     elif command in ("disclosures", "filings", "nse"):
@@ -438,9 +482,27 @@ def main():
         symbol = sys.argv[2] if len(sys.argv) > 2 else "ALL"
         cmd_backtest(symbol)
     elif command in ("swing", "longterm", "cnc"):
-        subcommand = sys.argv[2] if len(sys.argv) > 2 else "run"
+        subcommand = sys.argv[2] if len(sys.argv) > 2 else "scan"
         arg = sys.argv[3] if len(sys.argv) > 3 else None
         cmd_swing(subcommand=subcommand, arg=arg)
+    elif command in ("intraday", "mis"):
+        subcommand = sys.argv[2].lower().strip() if len(sys.argv) > 2 else "scan"
+        arg = sys.argv[3] if len(sys.argv) > 3 else None
+        if subcommand in ("scan", "check"):
+            cmd_scan()
+        elif subcommand in ("live", "run", "start"):
+            cmd_live()
+        elif subcommand in ("test", "now"):
+            cmd_test()
+        elif subcommand in ("report", "stats"):
+            cmd_report()
+        elif subcommand in ("portfolio", "holdings", "funds"):
+            cmd_portfolio()
+        elif subcommand in ("backtest", "bt"):
+            cmd_backtest(arg or "ALL")
+        else:
+            print(f"\nUnknown intraday subcommand: '{subcommand}'")
+            print("Available intraday subcommands: scan, live, test, report, portfolio, backtest")
     elif command in ("help", "-h", "--help"):
         show_help()
     else:

@@ -3,10 +3,12 @@
 ## 1. Identity & Mandate
 
 * **Agent Name**: Zerodha Algorithmic Trading Agent
-* **Target Markets**: National Stock Exchange of India (NSE) Cash Equities (Intraday MIS)
+* **Target Markets**: National Stock Exchange of India (NSE) Cash Equities
 * **Broker API**: Zerodha Kite Connect v3 (`kiteconnect` Python SDK)
-* **Execution Paradigm**: High-conviction multi-factor consensus with 2X conservative MIS leverage, institutional volume confirmation, and quantitative regime filtering.
-* **Primary Objective**: Capital preservation first, rigorous quantitative rule execution second, disciplined profit realization third.
+* **Dual-Engine Architecture**:
+  * **⭐ PRIMARY ENGINE (Swing Momentum)**: Multi-day Stage 2 trend breakouts on daily candles (`1d`), held for 3–15 days using Cash & Carry delivery (`CNC`). Slashes transaction friction to <3-5% of gross profits, avoids intraday 15:15 forced square-offs, and qualifies for flat **20.0% Short-Term Capital Gains (STCG Sec 111A)** tax treatment (saving >11% over 31.2% speculative tax).
+  * **⚡ SECONDARY ENGINE (Intraday Scalper)**: 15-minute multi-factor ensemble (`15m`) with strict single-trade daily discipline (max 1 trade/day, whole-margin sizing, ₹1,000 risk cap) and 15:15 mandatory MIS square-off.
+* **Primary Objective**: Capital preservation first, disciplined post-tax expectancy second, rigorous quantitative rule execution third.
 
 ---
 
