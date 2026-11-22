@@ -10,8 +10,8 @@ for multi-day CNC delivery positions with automatic cycle reconciliation, real o
 realistic tick-snapped paper slippage on swing entries/exits, partial fill/exit portfolio accounting, data-feed failure
 protection (fails closed on entries, protects holdings against liquidation on feed error), honest swing backtesting
 (3y default, refuses < 230 bars without silently shortening 200 SMA, 30-trade sample size gate, benchmark buy & hold comparison,
-market regime performance split, selection/survivorship bias notice), and swing portfolio guardrails
-with statutory delivery fee calculation (including DP charges & SEBI GST base).
+market regime performance split, selection/survivorship bias notice), configurable 50-EMA trailing profit hurdle
+(`trail_requires_profit_pct`), and swing portfolio guardrails with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:
   # ⭐ PRIMARY COMMANDS (Swing Momentum Engine - CNC Delivery | 20% Flat STCG Tax)

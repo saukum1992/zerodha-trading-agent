@@ -131,7 +131,7 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
 * **Multi-Stage Dynamic Exits & Durable GTT Protection**:
   * **Durable Kite GTT Stop-Loss**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a 0.3% limit execution buffer.
   * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
-  * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA.
+  * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA (configurable profit hurdle via `swing.trail_requires_profit_pct`, default `0.05` / +5.0%).
   * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and modifies the exchange GTT trigger.
   * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
   * **GTT Reconciliation & Cleanup**: Exchange GTTs are deleted on exit; startup and per-cycle reconciliation automatically re-arms missing GTTs for open holdings and cancels orphan GTTs.

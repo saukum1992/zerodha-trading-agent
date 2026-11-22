@@ -157,6 +157,7 @@ max_portfolio_risk_pct = 0.08       # Aggregate portfolio open risk cap (8% of b
 max_daily_loss = 1000.0             # Daily loss kill-switch threshold for swing trading
 stop_loss_pct = 0.08               # Initial stop-loss: 8% below buy price
 trail_ema_period = 50              # Dynamic trailing stop: daily close < 50-EMA
+trail_requires_profit_pct = 0.05   # Minimum profit hurdle (+5.0%) before 50-day EMA trailing exit activates
 take_profit_target_1 = 0.15        # +15% First profit target (breakeven lock)
 take_profit_target_2 = 0.25        # +25% Runner target
 ```

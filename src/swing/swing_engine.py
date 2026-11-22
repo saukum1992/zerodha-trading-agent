@@ -58,6 +58,9 @@ class SwingTradingEngine:
         self.order_mgr = order_manager or OrderManager(mode=self.mode, kite_client=kite_client)
 
         self.trail_ema_period = int(config.SWING_TRAIL_EMA_PERIOD)
+        self.trail_requires_profit_pct = float(
+            getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05)
+        )
         self.stop_loss_pct = float(config.SWING_STOP_LOSS_PCT)
         self.target_1_pct = float(config.SWING_TAKE_PROFIT_TARGET_1)
         self.target_2_pct = float(config.SWING_TAKE_PROFIT_TARGET_2)
@@ -423,6 +426,14 @@ class SwingTradingEngine:
                     print(alert_msg)
                     send_telegram_alert(alert_msg)
 
+            trail_hit = False
+            if curr_price < ema_50:
+                if self.trail_requires_profit_pct > 0.0:
+                    if curr_price > entry_price * (1.0 + self.trail_requires_profit_pct):
+                        trail_hit = True
+                else:
+                    trail_hit = True
+
             exit_reason = None
             if critical_risk:
                 exit_reason = (
@@ -430,8 +441,8 @@ class SwingTradingEngine:
                 )
             elif curr_price <= float(pos["initial_stop_loss"]):
                 exit_reason = f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{pos['initial_stop_loss']:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
-            elif curr_price < ema_50 and curr_price > entry_price * 1.05:
-                # Trailing EMA exit applies only after position is in profit
+            elif trail_hit:
+                # Trailing EMA exit applies when below 50-EMA (gated by profit hurdle if configured)
                 exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
             elif curr_price >= float(pos["target_2"]):
                 exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"

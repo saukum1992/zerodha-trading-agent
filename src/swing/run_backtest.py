@@ -24,6 +24,7 @@ def run_swing_backtest_cli(
     period: str = "3y",
     interval: str = "1d",
     initial_capital: float | None = None,
+    trail_requires_profit_pct: float | None = None,
 ) -> dict[str, Any] | None:
     """
     Runs single-asset deterministic Stage 2 Swing Momentum backtest on daily candles.
@@ -68,9 +69,15 @@ def run_swing_backtest_cli(
         return None
 
     # 2. Run Backtest
+    trail_profit_hurdle = (
+        float(trail_requires_profit_pct)
+        if trail_requires_profit_pct is not None
+        else float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05))
+    )
     tester = SwingBacktester(
         initial_capital=init_cap,
         trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        trail_requires_profit_pct=trail_profit_hurdle,
         stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
         target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
         target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
@@ -174,6 +181,7 @@ def run_swing_portfolio_backtest_cli(
     interval: str = "1d",
     train_ratio: float = 0.60,
     initial_capital: float | None = None,
+    trail_requires_profit_pct: float | None = None,
 ) -> dict[str, Any]:
     """
     Runs the full-portfolio shared-capital chronological walk-forward backtest across stocks.md:
@@ -248,6 +256,11 @@ def run_swing_portfolio_backtest_cli(
     )
 
     # 4. Run Shared-Capital Simulation on Out-of-Sample Test Data
+    trail_profit_hurdle = (
+        float(trail_requires_profit_pct)
+        if trail_requires_profit_pct is not None
+        else float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05))
+    )
     tester = SwingPortfolioBacktester(
         initial_capital=init_cap,
         max_open_positions=int(config.SWING_MAX_POSITIONS),
@@ -257,6 +270,7 @@ def run_swing_portfolio_backtest_cli(
         max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
         max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 1000.0)),
         trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        trail_requires_profit_pct=trail_profit_hurdle,
         stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
         target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
         target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),

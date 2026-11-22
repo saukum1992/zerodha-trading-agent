@@ -335,7 +335,7 @@
                         PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
                         ActivePos -.->|Reconciliation| ReconcileGTT["Startup & Per-Cycle GTT Reconciliation (Re-arms Missing, Cancels Orphans)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
-                        DailyMonitor -->|Close < 50-day EMA| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
+                        DailyMonitor -->|Close < 50-day EMA (gated by trail_requires_profit_pct)| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
                         DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
                         DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven & Modify GTT"]
                         DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]

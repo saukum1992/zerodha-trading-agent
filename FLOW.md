@@ -289,7 +289,7 @@ flowchart TD
         SimCNC & GTTStop --> ActiveHolding["Active Swing Holding (CNC Delivery with GTT Protection)"]
         ActiveHolding -.->|Reconcile| ReconcileGTT["Startup & Per-Cycle GTT Reconciliation (Re-arms Missing, Deletes Orphans)"]
         ActiveHolding -.->|Daily Check| Exits{"Exit Evaluation"}
-        Exits -->|Daily Close < 50-day EMA| ExitTrail["Dynamic 50-EMA Breakdown -> SELL CNC"]
+        Exits -->|Daily Close < 50-day EMA (gated by trail_requires_profit_pct)| ExitTrail["Dynamic 50-EMA Breakdown -> SELL CNC"]
         Exits -->|Price <= Entry - 8%| ExitSL["Initial Hard Stop-Loss (-8%) -> SELL CNC"]
         Exits -->|Price >= Entry + 15%| TrailBreakeven["Target 1 Hit (+15%) -> Move SL to Breakeven & Modify GTT"]
         Exits -->|Price >= Entry + 25%| ExitTP["Target 2 Runner Profit (+25%) -> SELL CNC"]

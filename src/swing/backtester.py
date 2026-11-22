@@ -117,6 +117,7 @@ class SwingBacktester:
         self,
         initial_capital: float = 100_000.0,
         trail_ema_period: int = 50,
+        trail_requires_profit_pct: float = 0.05,
         stop_loss_pct: float = 0.08,
         target_1_pct: float = 0.15,
         target_2_pct: float = 0.25,
@@ -130,6 +131,7 @@ class SwingBacktester:
     ):
         self.initial_capital = float(initial_capital)
         self.trail_ema_period = int(trail_ema_period)
+        self.trail_requires_profit_pct = float(trail_requires_profit_pct)
         self.stop_loss_pct = float(stop_loss_pct)
         self.target_1_pct = float(target_1_pct)
         self.target_2_pct = float(target_2_pct)
@@ -371,8 +373,18 @@ class SwingBacktester:
                             cash += (part_exit_p * part_qty) - fee["total_charges"]
                             position.quantity -= part_qty
 
-                # Check D: 50-day EMA Trailing Breakdown Exit (Only after position was in > 5% profit)
-                elif close_p < ema_50 and position.highest_price >= position.entry_price * 1.05:
+                # Check D: 50-day EMA Trailing Breakdown Exit
+                trail_triggered = False
+                if close_p < ema_50:
+                    if self.trail_requires_profit_pct > 0.0:
+                        if position.highest_price >= position.entry_price * (
+                            1.0 + self.trail_requires_profit_pct
+                        ):
+                            trail_triggered = True
+                    else:
+                        trail_triggered = True
+
+                if trail_triggered:
                     exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                     exit_reason = "50-Day EMA Trailing Breakdown"
 
@@ -590,6 +602,7 @@ class SwingPortfolioBacktester:
         max_portfolio_risk_pct: float = 0.03,  # 3.0% of capital
         max_daily_loss: float = 3000.0,
         trail_ema_period: int = 50,
+        trail_requires_profit_pct: float = 0.05,
         stop_loss_pct: float = 0.08,
         target_1_pct: float = 0.15,
         target_2_pct: float = 0.25,
@@ -610,6 +623,7 @@ class SwingPortfolioBacktester:
         self.max_portfolio_risk_pct = float(max_portfolio_risk_pct)
         self.max_daily_loss = float(max_daily_loss)
         self.trail_ema_period = int(trail_ema_period)
+        self.trail_requires_profit_pct = float(trail_requires_profit_pct)
         self.stop_loss_pct = float(stop_loss_pct)
         self.target_1_pct = float(target_1_pct)
         self.target_2_pct = float(target_2_pct)
@@ -934,7 +948,17 @@ class SwingPortfolioBacktester:
                             pos.quantity -= part_qty
 
                 # Check D: 50-day EMA Trailing Breakdown Exit
-                elif close_p < ema_50 and pos.highest_price >= pos.entry_price * 1.05:
+                trail_triggered = False
+                if close_p < ema_50:
+                    if self.trail_requires_profit_pct > 0.0:
+                        if pos.highest_price >= pos.entry_price * (
+                            1.0 + self.trail_requires_profit_pct
+                        ):
+                            trail_triggered = True
+                    else:
+                        trail_triggered = True
+
+                if trail_triggered:
                     exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                     exit_reason = "50-Day EMA Trailing Breakdown"
 

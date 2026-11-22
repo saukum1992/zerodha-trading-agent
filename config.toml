@@ -201,6 +201,7 @@ max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of de
 max_daily_loss = 1000.0            # Daily loss kill-switch threshold for swing trading in INR (5% of ₹20k budget)
 stop_loss_pct = 0.08               # Initial stop-loss: 8.0% below buy price
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
+trail_requires_profit_pct = 0.05   # Minimum profit hurdle (+5.0%) before 50-day EMA trailing exit activates
 take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out / lock gains)
 take_profit_target_2 = 0.25        # +25.0% Second profit target (runner target)
 min_adx = 20.0                     # Minimum Daily ADX(14) hurdle for strong trend filter
