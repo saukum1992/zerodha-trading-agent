@@ -363,14 +363,14 @@ class TestSwingGuardrails(unittest.TestCase):
 
         mock_adx.return_value = pd.Series([30.0] * 100)
         engine = SwingTradingEngine(mode="TEST")
-        dates = pd.date_range("2026-01-01", periods=100, freq="B")
+        dates = pd.date_range("2025-01-01", periods=250, freq="B")
         df = pd.DataFrame(
             {
-                "Open": [100.0] * 100,
-                "High": [105.0] * 100,
-                "Low": [95.0] * 100,
-                "Close": [100.0] * 100,
-                "Volume": [100000.0] * 100,
+                "Open": [100.0] * 250,
+                "High": [105.0] * 250,
+                "Low": [95.0] * 250,
+                "Close": [100.0] * 250,
+                "Volume": [100000.0] * 250,
             },
             index=dates,
         )

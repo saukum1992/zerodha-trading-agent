@@ -27,10 +27,10 @@ IST = pytz.timezone("Asia/Kolkata")
 
 
 def create_synthetic_daily_candles(
-    n_bars: int = 100,
+    n_bars: int = 260,
     base_price: float = 1000.0,
     trend: str = "uptrend",
-    start_date: str = "2025-01-01",
+    start_date: str = "2024-01-01",
 ) -> pd.DataFrame:
     """Helper to generate realistic daily candles with proper OHLCV structure."""
     start_dt = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=IST)
@@ -90,7 +90,7 @@ class TestSwingBacktest(unittest.TestCase):
 
     def test_single_asset_swing_execution(self):
         """Verifies single-asset Stage 2 momentum backtest generates trades with next-day open fill."""
-        df = create_synthetic_daily_candles(n_bars=80, base_price=500.0, trend="uptrend")
+        df = create_synthetic_daily_candles(n_bars=260, base_price=500.0, trend="uptrend")
         tester = SwingBacktester(initial_capital=self.initial_capital)
         result = tester.run("AXISBANK", df)
 
@@ -101,12 +101,12 @@ class TestSwingBacktest(unittest.TestCase):
 
     def test_conservative_gap_down_stop(self):
         """Verifies conservative gap-down stop fills at min(Open, stop_loss) with slippage."""
-        df = create_synthetic_daily_candles(n_bars=40, base_price=1000.0, trend="uptrend")
-        # Force bar 35 to gap down violently below stop loss
+        df = create_synthetic_daily_candles(n_bars=260, base_price=1000.0, trend="uptrend")
+        # Force bar 245 to gap down violently below stop loss
         stop_level = 900.0
-        df.iloc[35, df.columns.get_loc("Open")] = 850.0  # Massive gap down
-        df.iloc[35, df.columns.get_loc("Low")] = 840.0
-        df.iloc[35, df.columns.get_loc("Close")] = 845.0
+        df.iloc[245, df.columns.get_loc("Open")] = 850.0  # Massive gap down
+        df.iloc[245, df.columns.get_loc("Low")] = 840.0
+        df.iloc[245, df.columns.get_loc("Close")] = 845.0
 
         tester = SwingBacktester(initial_capital=self.initial_capital, stop_loss_pct=0.08)
         result = tester.run("RELIANCE", df)
@@ -120,7 +120,7 @@ class TestSwingBacktest(unittest.TestCase):
     def test_target_1_breakeven_lock(self):
         """Verifies that reaching Target 1 (+15%) moves stop-loss to breakeven."""
         # Create strong uptrend that hits +15%
-        df = create_synthetic_daily_candles(n_bars=60, base_price=500.0, trend="uptrend")
+        df = create_synthetic_daily_candles(n_bars=260, base_price=500.0, trend="uptrend")
         tester = SwingBacktester(
             initial_capital=self.initial_capital,
             target_1_pct=0.15,
@@ -136,10 +136,10 @@ class TestSwingBacktest(unittest.TestCase):
     def test_portfolio_backtester_shared_capital_and_limits(self):
         """Verifies shared-capital portfolio constraints: max open positions, sector cap, risk cap."""
         # Generate 4 symbols across 2 sectors
-        df_sym1 = create_synthetic_daily_candles(n_bars=100, base_price=800.0, trend="uptrend")
-        df_sym2 = create_synthetic_daily_candles(n_bars=100, base_price=1200.0, trend="uptrend")
-        df_sym3 = create_synthetic_daily_candles(n_bars=100, base_price=400.0, trend="uptrend")
-        df_sym4 = create_synthetic_daily_candles(n_bars=100, base_price=600.0, trend="uptrend")
+        df_sym1 = create_synthetic_daily_candles(n_bars=260, base_price=800.0, trend="uptrend")
+        df_sym2 = create_synthetic_daily_candles(n_bars=260, base_price=1200.0, trend="uptrend")
+        df_sym3 = create_synthetic_daily_candles(n_bars=260, base_price=400.0, trend="uptrend")
+        df_sym4 = create_synthetic_daily_candles(n_bars=260, base_price=600.0, trend="uptrend")
 
         watchlist_dfs = {
             "ICICIBANK": df_sym1,

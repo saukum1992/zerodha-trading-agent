@@ -66,6 +66,7 @@ class SwingTradeRecord:
     sector: str = ""
     conglomerate: str | None = None
     target_1_hit: bool = False
+    regime: str = "UNKNOWN"
     charges_breakdown: dict[str, float] | None = None
 
     @property
@@ -100,6 +101,7 @@ class SwingActivePosition:
     target_1_hit: bool
     trail_ema: float
     allocated_capital: float
+    regime: str = "UNKNOWN"
 
 
 class SwingBacktester:
@@ -107,6 +109,9 @@ class SwingBacktester:
     Single-stock deterministic Swing Momentum Backtester.
     Simulates Stage 2 breakout momentum trading on daily candles for an isolated symbol.
     """
+
+    MIN_WARMUP_BARS: int = 200
+    DEFAULT_MIN_TEST_WINDOW: int = 30
 
     def __init__(
         self,
@@ -120,6 +125,8 @@ class SwingBacktester:
         slippage_pct: float = 0.0010,  # 10 bps delivery slippage
         use_partial_profit: bool = True,
         partial_ratio: float = 0.50,
+        min_warmup_bars: int = 200,
+        min_test_window: int = 30,
     ):
         self.initial_capital = float(initial_capital)
         self.trail_ema_period = int(trail_ema_period)
@@ -131,6 +138,9 @@ class SwingBacktester:
         self.slippage_pct = float(slippage_pct)
         self.use_partial_profit = use_partial_profit
         self.partial_ratio = float(partial_ratio)
+        self.min_warmup_bars = int(min_warmup_bars)
+        self.min_test_window = int(min_test_window)
+        self.min_required_bars = self.min_warmup_bars + self.min_test_window
 
     def prepare_indicators(
         self, df: pd.DataFrame, benchmark_df: pd.DataFrame | None = None
@@ -141,14 +151,9 @@ class SwingBacktester:
         high = data["High"]
         volume = data["Volume"]
 
-        # 50 EMA & 200 SMA
+        # 50 EMA & 200 SMA (Strict 200-day rolling mean without silent truncation)
         data["EMA_50"] = close.ewm(span=self.trail_ema_period, adjust=False).mean()
-        if len(data) >= 200:
-            data["SMA_200"] = close.rolling(200, min_periods=20).mean()
-        elif len(data) >= 100:
-            data["SMA_200"] = close.rolling(100, min_periods=15).mean()
-        else:
-            data["SMA_200"] = close.rolling(max(5, len(data) // 2), min_periods=5).mean()
+        data["SMA_200"] = close.rolling(200).mean()
 
         # 20-Day High (Breakout Level) computed on prior bars to avoid lookahead
         data["High_20d"] = high.rolling(20, min_periods=5).max().shift(1)
@@ -190,19 +195,13 @@ class SwingBacktester:
         signal_score = 0.0
 
         n = len(data)
-        if n < 30:
-            return {
-                "symbol": clean_sym,
-                "trades": [],
-                "total_trades": 0,
-                "gross_pnl": 0.0,
-                "total_charges": 0.0,
-                "net_pnl": 0.0,
-                "roi_pct": 0.0,
-                "win_rate": 0.0,
-                "profit_factor": 0.0,
-                "max_drawdown_pct": 0.0,
-            }
+        if n < self.min_required_bars:
+            raise ValueError(
+                f"Insufficient historical data for {clean_sym}: {n} bars provided. "
+                f"Requires at least {self.min_required_bars} bars "
+                f"({self.min_warmup_bars}-day indicator warm-up for 200-SMA + {self.min_test_window}-day minimum test window). "
+                f"Refusing to run."
+            )
 
         dates = data.index
         opens = data["Open"].values
@@ -216,11 +215,27 @@ class SwingBacktester:
         adxs = data["ADX"].values
         rs_alphas = data["RS_Alpha"].values
 
+        bench_close_map = {}
+        bench_sma200_map = {}
+        if benchmark_df is not None and not benchmark_df.empty:
+            b_close = benchmark_df["Close"]
+            b_sma200 = b_close.rolling(200).mean()
+            for ts in dates:
+                if ts in b_close.index:
+                    c_val = float(b_close.loc[ts])
+                    s_val = (
+                        float(b_sma200.loc[ts])
+                        if (ts in b_sma200.index and not np.isnan(b_sma200.loc[ts]))
+                        else c_val
+                    )
+                    bench_close_map[ts] = c_val
+                    bench_sma200_map[ts] = s_val
+
         peak_equity = equity
         max_dd = 0.0
         equity_curve = [{"timestamp": dates[0], "equity": equity, "cash": cash}]
 
-        for i in range(20, n):
+        for i in range(self.min_warmup_bars, n):
             curr_date = dates[i]
             open_p = float(opens[i])
             high_p = float(highs[i])
@@ -248,6 +263,14 @@ class SwingBacktester:
                     cost = entry_fill * qty
                     cash -= cost
 
+                    pos_regime = "UNKNOWN"
+                    if curr_date in bench_close_map and curr_date in bench_sma200_map:
+                        pos_regime = (
+                            "BULL"
+                            if bench_close_map[curr_date] >= bench_sma200_map[curr_date]
+                            else "BEAR"
+                        )
+
                     position = SwingActivePosition(
                         symbol=clean_sym,
                         entry_date=curr_date,
@@ -265,6 +288,7 @@ class SwingBacktester:
                         target_1_hit=False,
                         trail_ema=ema_50,
                         allocated_capital=cost,
+                        regime=pos_regime,
                     )
                 pending_signal = False
 
@@ -340,6 +364,7 @@ class SwingBacktester:
                                 sector=position.sector,
                                 conglomerate=position.conglomerate,
                                 target_1_hit=True,
+                                regime=position.regime,
                                 charges_breakdown=fee,
                             )
                             trades.append(t_part)
@@ -379,6 +404,7 @@ class SwingBacktester:
                         sector=position.sector,
                         conglomerate=position.conglomerate,
                         target_1_hit=position.target_1_hit,
+                        regime=position.regime,
                         charges_breakdown=fee,
                     )
                     trades.append(rec)
@@ -444,6 +470,7 @@ class SwingBacktester:
                 sector=position.sector,
                 conglomerate=position.conglomerate,
                 target_1_hit=position.target_1_hit,
+                regime=position.regime,
                 charges_breakdown=fee,
             )
             trades.append(rec)
@@ -466,6 +493,41 @@ class SwingBacktester:
         )
         expectancy = (net_pnl / total_trades) if total_trades > 0 else 0.0
 
+        # Benchmark buy-and-hold return over the backtest window
+        bench_ret_pct = None
+        alpha_pct = None
+        if benchmark_df is not None and not benchmark_df.empty:
+            b_close = benchmark_df["Close"]
+            b_aligned = b_close.reindex(dates).ffill().bfill().dropna()
+            if len(b_aligned) >= 2:
+                b_start = float(b_aligned.iloc[0])
+                b_end = float(b_aligned.iloc[-1])
+                if b_start > 0:
+                    bench_ret_pct = round(((b_end - b_start) / b_start) * 100, 2)
+                    alpha_pct = round(roi_pct - bench_ret_pct, 2)
+
+        # Market regime performance breakdown (Bull vs Bear)
+        regime_breakdown: dict[str, dict[str, Any]] = {}
+        for reg in ("BULL", "BEAR"):
+            reg_trades = [t for t in trades if t.regime == reg]
+            if reg_trades:
+                r_wins = [t for t in reg_trades if t.net_pnl > 0]
+                regime_breakdown[reg] = {
+                    "trades": len(reg_trades),
+                    "winning_trades": len(r_wins),
+                    "win_rate": round(len(r_wins) / len(reg_trades) * 100, 2),
+                    "net_pnl": round(sum(t.net_pnl for t in reg_trades), 2),
+                }
+
+        # Statistical sample-size gating (< 30 closed trades suppresses edge verdict)
+        sample_size_sufficient = total_trades >= 30
+        sample_verdict = "SUFFICIENT SAMPLE" if sample_size_sufficient else "INSUFFICIENT SAMPLE"
+        verdict = (
+            "INSUFFICIENT SAMPLE (< 30 closed trades: statistical edge cannot be confirmed)"
+            if not sample_size_sufficient
+            else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
+        )
+
         return {
             "symbol": clean_sym,
             "strategy": "Swing_Momentum_Stage2",
@@ -483,6 +545,16 @@ class SwingBacktester:
             "profit_factor": round(profit_factor, 2),
             "expectancy_per_trade": round(expectancy, 2),
             "max_drawdown_pct": round(max_dd, 2),
+            "sample_size_sufficient": sample_size_sufficient,
+            "sample_verdict": sample_verdict,
+            "verdict": verdict,
+            "benchmark_buy_and_hold_pct": bench_ret_pct,
+            "alpha_pct": alpha_pct,
+            "regime_breakdown": regime_breakdown,
+            "limitation_notice": (
+                "Survivorship and selection bias present — backtest evaluated on current fixed watchlist "
+                "without point-in-time index constituent reconstitution."
+            ),
             "trades": trades,
             "equity_curve": equity_curve,
         }
@@ -505,6 +577,9 @@ class SwingPortfolioBacktester:
       - Accurate Indian delivery statutory charges + flat 20.0% STCG post-tax analytics
     """
 
+    MIN_WARMUP_BARS: int = 200
+    DEFAULT_MIN_TEST_WINDOW: int = 30
+
     def __init__(
         self,
         initial_capital: float = 100_000.0,
@@ -524,6 +599,8 @@ class SwingPortfolioBacktester:
         use_partial_profit: bool = True,
         partial_ratio: float = 0.50,
         use_macro_filter: bool = True,
+        min_warmup_bars: int = 200,
+        min_test_window: int = 30,
     ):
         self.initial_capital = float(initial_capital)
         self.max_open_positions = int(max_open_positions)
@@ -542,6 +619,9 @@ class SwingPortfolioBacktester:
         self.use_partial_profit = use_partial_profit
         self.partial_ratio = float(partial_ratio)
         self.use_macro_filter = use_macro_filter
+        self.min_warmup_bars = int(min_warmup_bars)
+        self.min_test_window = int(min_test_window)
+        self.min_required_bars = self.min_warmup_bars + self.min_test_window
 
     def prepare_data(
         self,
@@ -553,10 +633,19 @@ class SwingPortfolioBacktester:
             trail_ema_period=self.trail_ema_period,
             min_adx=self.min_adx,
             min_rvol=self.min_rvol,
+            min_warmup_bars=self.min_warmup_bars,
+            min_test_window=self.min_test_window,
         )
         prepared = {}
         for sym, df in watchlist_dfs.items():
-            if df is not None and len(df) >= 20:
+            if df is not None:
+                if len(df) < self.min_required_bars:
+                    raise ValueError(
+                        f"Insufficient historical data for {sym}: {len(df)} bars provided. "
+                        f"Requires at least {self.min_required_bars} bars "
+                        f"({self.min_warmup_bars}-day indicator warm-up for 200-SMA + {self.min_test_window}-day minimum test window). "
+                        f"Refusing to run."
+                    )
                 prepared[sym] = single_tester.prepare_indicators(df, benchmark_df)
         return prepared
 
@@ -576,19 +665,28 @@ class SwingPortfolioBacktester:
             all_timestamps.update(df.index)
         timeline = sorted(list(all_timestamps))
 
-        if len(timeline) < 30:
-            return {"error": "Insufficient historical timeline (< 30 daily bars)."}
+        if len(timeline) < self.min_required_bars:
+            raise ValueError(
+                f"Insufficient historical timeline: {len(timeline)} unique daily bars provided. "
+                f"Requires at least {self.min_required_bars} bars "
+                f"({self.min_warmup_bars}-day indicator warm-up for 200-SMA + {self.min_test_window}-day minimum test window). "
+                f"Refusing to run."
+            )
 
-        # Benchmark 200 SMA series for macro filter
+        # Benchmark 200 SMA series for macro filter (strict 200 SMA without silent shortening)
         bench_close_map = {}
         bench_sma200_map = {}
         if benchmark_df is not None and not benchmark_df.empty:
             b_close = benchmark_df["Close"]
-            b_sma200 = b_close.rolling(min(200, len(b_close)), min_periods=10).mean()
+            b_sma200 = b_close.rolling(200).mean()
             for ts in timeline:
                 if ts in b_close.index:
                     c_val = float(b_close.loc[ts])
-                    s_val = float(b_sma200.loc[ts]) if not np.isnan(b_sma200.loc[ts]) else c_val
+                    s_val = (
+                        float(b_sma200.loc[ts])
+                        if (ts in b_sma200.index and not np.isnan(b_sma200.loc[ts]))
+                        else c_val
+                    )
                     bench_close_map[ts] = c_val
                     bench_sma200_map[ts] = s_val
 
@@ -606,8 +704,8 @@ class SwingPortfolioBacktester:
         # Pending orders generated on Day T close to be executed on Day T+1 Open
         pending_orders: list[dict[str, Any]] = []
 
-        # Replay Timeline Day-by-Day
-        for i in range(20, len(timeline)):
+        # Replay Timeline Day-by-Day (warm-up through index min_warmup_bars)
+        for i in range(self.min_warmup_bars, len(timeline)):
             curr_date = timeline[i]
             day_realized_pnl = 0.0
             orders_today = 0
@@ -719,6 +817,14 @@ class SwingPortfolioBacktester:
                     t2 = snap_to_tick(entry_fill * (1 + self.target_2_pct))
                     ema_val = float(df.loc[curr_date, "EMA_50"])
 
+                    pos_regime = "UNKNOWN"
+                    if curr_date in bench_close_map and curr_date in bench_sma200_map:
+                        pos_regime = (
+                            "BULL"
+                            if bench_close_map[curr_date] >= bench_sma200_map[curr_date]
+                            else "BEAR"
+                        )
+
                     open_positions[sym] = SwingActivePosition(
                         symbol=sym,
                         entry_date=curr_date,
@@ -736,6 +842,7 @@ class SwingPortfolioBacktester:
                         target_1_hit=False,
                         trail_ema=ema_val,
                         allocated_capital=cost,
+                        regime=pos_regime,
                     )
                     orders_today += 1
 
@@ -818,6 +925,7 @@ class SwingPortfolioBacktester:
                                 sector=pos.sector,
                                 conglomerate=pos.conglomerate,
                                 target_1_hit=True,
+                                regime=pos.regime,
                                 charges_breakdown=fee,
                             )
                             completed_trades.append(t_part)
@@ -858,6 +966,7 @@ class SwingPortfolioBacktester:
                         sector=pos.sector,
                         conglomerate=pos.conglomerate,
                         target_1_hit=pos.target_1_hit,
+                        regime=pos.regime,
                         charges_breakdown=fee,
                     )
                     completed_trades.append(rec)
@@ -1014,6 +1123,7 @@ class SwingPortfolioBacktester:
                 sector=pos.sector,
                 conglomerate=pos.conglomerate,
                 target_1_hit=pos.target_1_hit,
+                regime=pos.regime,
                 charges_breakdown=fee,
             )
             completed_trades.append(rec)
@@ -1035,6 +1145,41 @@ class SwingPortfolioBacktester:
             (total_gain / total_loss) if total_loss > 0 else (99.0 if total_gain > 0 else 0.0)
         )
         expectancy = (net_pnl / total_trades) if total_trades > 0 else 0.0
+
+        # Benchmark buy-and-hold return over the backtest window
+        bench_ret_pct = None
+        alpha_pct = None
+        if benchmark_df is not None and not benchmark_df.empty:
+            b_close = benchmark_df["Close"]
+            b_aligned = b_close.reindex(timeline).ffill().bfill().dropna()
+            if len(b_aligned) >= 2:
+                b_start = float(b_aligned.iloc[0])
+                b_end = float(b_aligned.iloc[-1])
+                if b_start > 0:
+                    bench_ret_pct = round(((b_end - b_start) / b_start) * 100, 2)
+                    alpha_pct = round(roi_pct - bench_ret_pct, 2)
+
+        # Market regime performance breakdown (Bull vs Bear)
+        regime_breakdown: dict[str, dict[str, Any]] = {}
+        for reg in ("BULL", "BEAR"):
+            reg_trades = [t for t in completed_trades if t.regime == reg]
+            if reg_trades:
+                r_wins = [t for t in reg_trades if t.net_pnl > 0]
+                regime_breakdown[reg] = {
+                    "trades": len(reg_trades),
+                    "winning_trades": len(r_wins),
+                    "win_rate": round(len(r_wins) / len(reg_trades) * 100, 2),
+                    "net_pnl": round(sum(t.net_pnl for t in reg_trades), 2),
+                }
+
+        # Statistical sample-size gating (< 30 closed trades suppresses edge verdict)
+        sample_size_sufficient = total_trades >= 30
+        sample_verdict = "SUFFICIENT SAMPLE" if sample_size_sufficient else "INSUFFICIENT SAMPLE"
+        verdict = (
+            "INSUFFICIENT SAMPLE (< 30 closed trades: statistical edge cannot be confirmed)"
+            if not sample_size_sufficient
+            else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
+        )
 
         # Annualized Sharpe approximation based on daily equity returns
         eq_series = pd.Series([d["equity"] for d in daily_records])
@@ -1078,6 +1223,16 @@ class SwingPortfolioBacktester:
             "avg_holding_days": round(avg_holding_days, 1),
             "total_rejections": len(rejections),
             "sector_pnl": {k: round(v, 2) for k, v in sector_pnl.items()},
+            "sample_size_sufficient": sample_size_sufficient,
+            "sample_verdict": sample_verdict,
+            "verdict": verdict,
+            "benchmark_buy_and_hold_pct": bench_ret_pct,
+            "alpha_pct": alpha_pct,
+            "regime_breakdown": regime_breakdown,
+            "limitation_notice": (
+                "Survivorship and selection bias present — backtest evaluated on current fixed watchlist "
+                "without point-in-time constituent reconstitution."
+            ),
             "trades": completed_trades,
             "rejections": rejections,
             "equity_curve": equity_curve,

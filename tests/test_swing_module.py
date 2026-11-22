@@ -119,7 +119,7 @@ class TestSwingTradingEngine(unittest.TestCase):
         self.data_dir_patch.stop()
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
-    def _generate_synthetic_stage2_data(self, n_bars: int = 120) -> pd.DataFrame:
+    def _generate_synthetic_stage2_data(self, n_bars: int = 250) -> pd.DataFrame:
         """Generates synthetic daily price history exhibiting a Stage 2 breakout."""
         dates = pd.date_range(end=pd.Timestamp.now(), periods=n_bars, freq="B")
         # Steady uptrend: base price ascending from 100 to 200
@@ -145,7 +145,7 @@ class TestSwingTradingEngine(unittest.TestCase):
 
     def test_compute_swing_metrics(self):
         """Verifies calculation of 50-EMA, 200-SMA, RVol, ADX, and Stage 2 qualification."""
-        df = self._generate_synthetic_stage2_data(120)
+        df = self._generate_synthetic_stage2_data(250)
         metrics = self.engine.compute_swing_metrics(df)
         self.assertIsNotNone(metrics)
         assert metrics is not None
@@ -164,7 +164,7 @@ class TestSwingTradingEngine(unittest.TestCase):
             "reason": "SEBI show-cause notice and forensic audit",
             "flags": ["SEBI Show-Cause Notice"],
         }
-        df = self._generate_synthetic_stage2_data(120)
+        df = self._generate_synthetic_stage2_data(250)
         with patch.object(self.engine, "fetch_daily_candles", return_value=df):
             candidates = self.engine.scan_watchlist()
             self.assertEqual(len(candidates), 0)

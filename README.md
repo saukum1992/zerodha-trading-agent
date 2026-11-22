@@ -83,8 +83,8 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py test` | Instant test swing cycle: validates setup & records test entry regardless of market hours |
 | `python trade.py portfolio` | Displays open swing holdings, buy prices, current prices, unrealized PnL, and trailing 50-EMA stops |
 | `python trade.py history` | Displays closed swing trade history with holding periods and statutory delivery fee breakdowns |
-| `python trade.py backtest` | Runs shared-capital chronological walk-forward portfolio backtest across 33 stocks (1y daily candles) |
-| `python trade.py backtest AXISBANK` | Runs deterministic single-stock Stage 2 swing backtest on historical daily candles |
+| `python trade.py backtest` | Runs shared-capital chronological walk-forward portfolio backtest across watchlist (3y daily candles default, honest sample-size gating, benchmark alpha & regime split) |
+| `python trade.py backtest AXISBANK` | Runs deterministic single-stock Stage 2 swing backtest on historical daily candles (3y default, refuses < 230 bars) |
 
 ### ⚡ Secondary Engine: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
 | Command | Action |

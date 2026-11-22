@@ -379,9 +379,10 @@
                     subgraph SwingDomain ["src.swing (Swing CNC Delivery Engine)"]
                         SEngine["swing_engine.py (SwingTradingEngine)"]
                         SPortfolio["portfolio_manager.py (Segregated CNC Capital Budget)"]
+                        SBacktest["backtester.py & run_backtest.py (Honest 3y Gated Backtester)"]
                         
                         Auth & Config & DataLoader & Indicators & OrderManager & News & Alerts --> SEngine
-                        SPortfolio --> SEngine
+                        SPortfolio & SBacktest --> SEngine
                     end
 
                     subgraph EntryPoints ["User Runners & Entry Points"]

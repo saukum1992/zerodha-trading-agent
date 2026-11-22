@@ -8,7 +8,9 @@ Features deterministic idempotent order execution with sha1 client tags, throttl
 timeout recovery, pre-trade risk controls, rate-limited order accounting, durable Kite GTT stop-loss orders
 for multi-day CNC delivery positions with automatic cycle reconciliation, real order fill price and quantity recording,
 realistic tick-snapped paper slippage on swing entries/exits, partial fill/exit portfolio accounting, data-feed failure
-protection (fails closed on entries, protects holdings against liquidation on feed error), and swing portfolio guardrails
+protection (fails closed on entries, protects holdings against liquidation on feed error), honest swing backtesting
+(3y default, refuses < 230 bars without silently shortening 200 SMA, 30-trade sample size gate, benchmark buy & hold comparison,
+market regime performance split, selection/survivorship bias notice), and swing portfolio guardrails
 with statutory delivery fee calculation (including DP charges & SEBI GST base).
 
 Usage:
@@ -18,6 +20,9 @@ Usage:
   python trade.py run             Run swing execution cycle (gated by market hours, regime, risk caps & PreTradeValidator)
   python trade.py portfolio       View swing open positions, 50-EMA trailing stops & unrealized PnL
   python trade.py history         View closed swing trade ledger & realized PnL
+  python trade.py backtest        Run shared-capital swing portfolio backtest (3y default, honest sample-size gating)
+  python trade.py backtest AXISBANK Run single-stock swing backtest (3y default, refuses < 230 bars)
+  python trade.py backtest ALL 5y Run swing backtest over custom historical period
 
   # ⚡ SECONDARY COMMANDS (Intraday MIS Engine - 15m Candles | Max 1 Trade / Day)
   python trade.py intraday scan      Scan watchlist (15m ensemble strategy + news)
@@ -32,7 +37,6 @@ Usage:
   python trade.py news            View Indian market news & watchlist sentiment
   python trade.py disclosures     Scan live NSE regulatory filings & flag governance issues
   python trade.py alert           Check Telegram bot connection & send test alert
-  python trade.py backtest        Run backtest on a stock or all watchlist stocks
 """
 
 import sys
@@ -65,8 +69,9 @@ All settings are configured in: config.toml
   python trade.py test             Run instant swing test cycle (works off-market / weekends)
   python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
   python trade.py history          View closed swing trade ledger & realized PnL
-  python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest
-  python trade.py backtest AXISBANK Run single-stock swing backtest on historical daily candles
+  python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest (3y default, honest gating)
+  python trade.py backtest AXISBANK Run single-stock swing backtest on historical daily candles (3y default)
+  python trade.py backtest ALL 5y  Run swing portfolio backtest over custom historical period
 
 ⚡ SECONDARY COMMANDS (Intraday MIS Engine - 15m Candles | Max 1 Trade / Day):
   python trade.py intraday scan       Scan watchlist stocks (15m Ensemble + News)
@@ -346,7 +351,7 @@ def cmd_backtest(symbol: str = "ALL", period: str | None = None, interval: str |
             run_swing_portfolio_backtest_cli,
         )
 
-        p = period or config.SWING_LOOKBACK_PERIOD  # "1y"
+        p = period or "3y"
         itv = interval or config.SWING_CANDLE_INTERVAL  # "1d"
 
         if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
@@ -486,10 +491,11 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
         )
 
         sym = arg or "ALL"
+        period = sys.argv[4] if len(sys.argv) > 4 else "3y"
         if sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-            run_swing_portfolio_backtest_cli(period="1y", interval="1d")
+            run_swing_portfolio_backtest_cli(period=period, interval="1d")
         else:
-            run_swing_backtest_cli(symbol=sym, period="1y", interval="1d")
+            run_swing_backtest_cli(symbol=sym, period=period, interval="1d")
     else:
         print(f"\nUnknown swing command: '{sub}'")
         print("Available swing subcommands:")
@@ -497,7 +503,9 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
         print("  python trade.py swing run        - Run swing cycle (manage exits + new buys)")
         print("  python trade.py swing portfolio  - View open swing holdings & trailing stops")
         print("  python trade.py swing history    - View closed swing trades history")
-        print("  python trade.py swing backtest   - Run swing portfolio walk-forward backtest")
+        print(
+            "  python trade.py swing backtest   - Run swing portfolio walk-forward backtest (3y default)"
+        )
 
 
 def main():
@@ -550,8 +558,15 @@ def main():
     elif command in ("alert", "alerts", "telegram"):
         cmd_alert()
     elif command in ("backtest", "bt"):
-        symbol = sys.argv[2] if len(sys.argv) > 2 else "ALL"
-        cmd_backtest(symbol)
+        arg1 = sys.argv[2] if len(sys.argv) > 2 else "ALL"
+        arg2 = sys.argv[3] if len(sys.argv) > 3 else None
+        if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
+            symbol = "ALL"
+            period = arg1
+        else:
+            symbol = arg1
+            period = arg2 or "3y"
+        cmd_backtest(symbol, period=period)
     elif command in ("swing", "longterm", "cnc"):
         subcommand = sys.argv[2] if len(sys.argv) > 2 else "scan"
         arg = sys.argv[3] if len(sys.argv) > 3 else None

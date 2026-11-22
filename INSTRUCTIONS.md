@@ -32,9 +32,10 @@ python trade.py portfolio
 # 6. View Closed Swing Trade History & Net Realized PnL
 python trade.py history
 
-# 7. Run Shared-Capital Walk-Forward Swing Portfolio Backtest across 33 Stocks
+# 7. Run Shared-Capital Walk-Forward Swing Portfolio Backtest across Stocks (3y default, honest gating)
 python trade.py backtest
-python trade.py backtest AXISBANK  # Single-stock isolated swing backtest
+python trade.py backtest AXISBANK  # Single-stock isolated swing backtest (3y default, refuses < 230 bars)
+python trade.py backtest ALL 5y   # Custom historical lookback period
 
 # ⚡ SECONDARY COMMANDS: Intraday Scalper (MIS | 15m Timeframe | Max 1 Trade / Day)
 # 6. Intraday Watchlist Scan (15m Ensemble Consensus + ADX + RVol + News)

@@ -21,7 +21,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "backtest" /
 
 def run_swing_backtest_cli(
     symbol: str = "AXISBANK",
-    period: str = "1y",
+    period: str = "3y",
     interval: str = "1d",
     initial_capital: float | None = None,
 ) -> dict[str, Any] | None:
@@ -34,14 +34,17 @@ def run_swing_backtest_cli(
         else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
     )
     clean_sym = symbol.upper().strip()
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print(
         f"📈 STAGE 2 SWING MOMENTUM BACKTEST: [{clean_sym}] | Period: {period} | Timeframe: {interval}"
     )
     print(
         "   Engine: Cash & Carry (CNC Delivery) | 50-EMA Trail | +15% / +25% Targets | 20% Flat STCG"
     )
-    print("=" * 90)
+    print(
+        "⚠️  LIMITATION NOTICE: Survivorship & Selection Bias Present (Fixed Watchlist Evaluation)"
+    )
+    print("=" * 95)
 
     # 1. Fetch benchmark (NIFTY 50) and symbol candles
     try:
@@ -51,9 +54,10 @@ def run_swing_backtest_cli(
 
     try:
         df = get_historical_candles(clean_sym, period=period, interval=interval)
-        if df is None or len(df) < 30:
+        if df is None or len(df) < 230:
             print(
-                f"❌ Error: Insufficient daily candle history for {clean_sym} ({len(df) if df is not None else 0} bars)."
+                f"❌ Error: Insufficient daily candle history for {clean_sym} ({len(df) if df is not None else 0} bars). "
+                f"Requires at least 230 daily bars (200-day SMA warm-up + 30-day minimum test window). Refusing to run."
             )
             return None
         start_date = pd.Timestamp(str(df.index[0])).strftime("%Y-%m-%d")
@@ -73,14 +77,18 @@ def run_swing_backtest_cli(
         min_adx=float(config.SWING_MIN_ADX),
         min_rvol=float(config.SWING_MIN_RVOL),
     )
-    result = tester.run(clean_sym, df, benchmark_df=benchmark_df)
+    try:
+        result = tester.run(clean_sym, df, benchmark_df=benchmark_df)
+    except ValueError as ve:
+        print(f"❌ Backtest Refused: {ve}")
+        return None
 
     # 3. Print Results Summary
     pnl_sign = "+" if result["net_pnl"] >= 0 else ""
     post_sign = "+" if result["post_tax_pnl"] >= 0 else ""
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print("📊 SWING STRATEGY PERFORMANCE SUMMARY")
-    print("=" * 90)
+    print("=" * 95)
     print("Strategy Name              : Stage 2 Momentum Trend-Following (CNC)")
     print(f"Initial Capital Allocated  : ₹{result['initial_capital']:,.2f}")
     print(f"Ending Equity              : ₹{result['ending_equity']:,.2f}")
@@ -100,7 +108,41 @@ def run_swing_backtest_cli(
     print(f"Profit Factor              : {result['profit_factor']:.2f}")
     print(f"Expectancy Per Trade       : ₹{result['expectancy_per_trade']:+,.2f}")
     print(f"Max Peak-to-Trough DD      : {result['max_drawdown_pct']:.2f}%")
-    print("=" * 90)
+
+    if result.get("benchmark_buy_and_hold_pct") is not None:
+        b_ret = result["benchmark_buy_and_hold_pct"]
+        b_sign = "+" if b_ret >= 0 else ""
+        alpha = result.get("alpha_pct") or 0.0
+        a_sign = "+" if alpha >= 0 else ""
+        print(f"Benchmark (NIFTY 50 B&H)   : {b_sign}{b_ret:.2f}% ROI")
+        print(f"Strategy Alpha vs Benchmark: {a_sign}{alpha:.2f}%")
+
+    reg_break = result.get("regime_breakdown", {})
+    if reg_break:
+        print("\nMarket Regime Performance Breakdown:")
+        for reg, rdata in reg_break.items():
+            r_label = (
+                "Bull Regime (NIFTY >= 200 SMA)"
+                if reg == "BULL"
+                else "Bear Regime (NIFTY < 200 SMA)"
+            )
+            print(
+                f"  • {r_label:<32}: {rdata['trades']} trades | {rdata['win_rate']:.1f}% Win Rate | Net P&L: ₹{rdata['net_pnl']:+,.2f}"
+            )
+
+    if not result.get("sample_size_sufficient", True):
+        print("\n" + "=" * 95)
+        print(
+            f"⚠️  INSUFFICIENT SAMPLE ({result['total_trades']} closed trades < 30 required hurdle)"
+        )
+        print(
+            "    Statistical significance cannot be established. Profitability & edge verdicts suppressed."
+        )
+        print("=" * 95)
+    else:
+        print(f"Sample Size Verdict        : {result.get('sample_verdict', 'SUFFICIENT SAMPLE')}")
+        print(f"Strategy Verdict           : {result.get('verdict', 'EVALUATED')}")
+        print("=" * 95)
 
     # 4. Print Recent Completed Trades
     trades = result.get("trades", [])
@@ -128,7 +170,7 @@ def run_swing_backtest_cli(
 
 def run_swing_portfolio_backtest_cli(
     stocks: list[str] | None = None,
-    period: str = "1y",
+    period: str = "3y",
     interval: str = "1d",
     train_ratio: float = 0.60,
     initial_capital: float | None = None,
@@ -162,6 +204,9 @@ def run_swing_portfolio_backtest_cli(
     print(
         "   Tax Arbitrage Modeled: Flat 20.0% STCG under Section 111A vs 31.2% Speculative Business Income"
     )
+    print(
+        "⚠️  LIMITATION NOTICE: Survivorship & Selection Bias Present (Fixed Watchlist Evaluation without Reconstitution)"
+    )
     print("=" * 115)
 
     # 1. Fetch benchmark (NIFTY 50)
@@ -178,11 +223,11 @@ def run_swing_portfolio_backtest_cli(
     for sym in stocks:
         try:
             df = get_historical_candles(sym, period=period, interval=interval)
-            if df is not None and len(df) >= 30:
+            if df is not None and len(df) >= 230:
                 watchlist_dfs[sym] = df
             else:
                 print(
-                    f"⚠️  {sym:<12} | Skipped: Insufficient candle history ({len(df) if df is not None else 0} bars)."
+                    f"⚠️  {sym:<12} | Skipped: Insufficient candle history ({len(df) if df is not None else 0} bars < 230 required)."
                 )
         except Exception as e:
             print(f"❌ Failed to load candles for {sym}: {e}")
@@ -219,7 +264,12 @@ def run_swing_portfolio_backtest_cli(
         min_rvol=float(config.SWING_MIN_RVOL),
     )
 
-    results = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+    try:
+        results = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+    except ValueError as ve:
+        print(f"❌ Backtest Refused: {ve}")
+        return {}
+
     if "error" in results:
         print(f"❌ Error during simulation: {results['error']}")
         return {}
@@ -252,7 +302,43 @@ def run_swing_portfolio_backtest_cli(
     print(f"Maximum Portfolio Drawdown   : {results['max_drawdown_pct']:.2f}%")
     print(f"Average Trade Holding Period : {results['avg_holding_days']:.1f} days")
     print(f"Total Candidate Rejections   : {results['total_rejections']}")
-    print("=" * 115)
+
+    if results.get("benchmark_buy_and_hold_pct") is not None:
+        b_ret = results["benchmark_buy_and_hold_pct"]
+        b_sign = "+" if b_ret >= 0 else ""
+        alpha = results.get("alpha_pct") or 0.0
+        a_sign = "+" if alpha >= 0 else ""
+        print(f"Benchmark (NIFTY 50 B&H)     : {b_sign}{b_ret:.2f}% ROI")
+        print(f"Strategy Alpha vs Benchmark  : {a_sign}{alpha:.2f}%")
+
+    reg_break = results.get("regime_breakdown", {})
+    if reg_break:
+        print("\nMarket Regime Performance Breakdown:")
+        for reg, rdata in reg_break.items():
+            r_label = (
+                "Bull Regime (NIFTY >= 200 SMA)"
+                if reg == "BULL"
+                else "Bear Regime (NIFTY < 200 SMA)"
+            )
+            print(
+                f"  • {r_label:<32}: {rdata['trades']} trades | {rdata['win_rate']:.1f}% Win Rate | Net P&L: ₹{rdata['net_pnl']:+,.2f}"
+            )
+
+    if not results.get("sample_size_sufficient", True):
+        print("\n" + "=" * 115)
+        print(
+            f"⚠️  INSUFFICIENT SAMPLE ({results['total_trades']} closed trades < 30 required hurdle)"
+        )
+        print(
+            "    Statistical significance cannot be established. Strategy profitability / edge verdict suppressed."
+        )
+        print("=" * 115)
+    else:
+        print(
+            f"Sample Size Verdict          : {results.get('sample_verdict', 'SUFFICIENT SAMPLE')}"
+        )
+        print(f"Strategy Verdict             : {results.get('verdict', 'EVALUATED')}")
+        print("=" * 115)
 
     # Sector Breakdown
     sec_pnl = results.get("sector_pnl", {})

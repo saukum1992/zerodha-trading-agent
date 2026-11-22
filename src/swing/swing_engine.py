@@ -152,13 +152,10 @@ class SwingTradingEngine:
         ema_50_series = close.ewm(span=self.trail_ema_period, adjust=False).mean()
         curr_ema_50 = float(ema_50_series.iloc[-1])
 
-        # 200 SMA (requires at least 150 bars; fall back to 100 SMA if history is shorter)
-        if len(df) >= 200:
-            sma_200 = float(close.rolling(200).mean().iloc[-1])
-        elif len(df) >= 100:
-            sma_200 = float(close.rolling(100).mean().iloc[-1])
-        else:
-            sma_200 = float(close.rolling(len(df) // 2).mean().iloc[-1])
+        # 200 SMA: strict 200-day rolling mean without silent truncation to shorter windows
+        if len(df) < 200:
+            return None
+        sma_200 = float(close.rolling(200).mean().iloc[-1])
 
         # 2. 20-Day High (Breakout Level)
         lookback_bars = min(20, len(df) - 1)
