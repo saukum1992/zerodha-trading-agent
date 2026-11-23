@@ -361,24 +361,33 @@ def cmd_backtest(
 ):
     primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
 
+    clean_sym = symbol.strip()
+    if clean_sym.startswith("-"):
+        clean_sym = "ALL"
+
     is_compare = (
         compare
-        or symbol.upper() in ("--COMPARE", "-COMPARE", "COMPARE", "--ALL-STRATEGIES")
+        or clean_sym.upper() in ("--COMPARE", "-COMPARE", "COMPARE", "--ALL-STRATEGIES")
         or "--compare" in sys.argv
         or "compare" in sys.argv
     )
     is_wfo = (
         wfo
-        or symbol.upper() in ("--WFO", "-WFO", "WFO", "--WALK-FORWARD")
+        or clean_sym.upper() in ("--WFO", "-WFO", "WFO", "--WALK-FORWARD")
         or "--wfo" in sys.argv
         or "wfo" in sys.argv
+        or "--folds" in sys.argv
+        or "-f" in sys.argv
     )
 
     univ = universe
     if not univ:
         for idx, arg in enumerate(sys.argv):
-            if arg.lower() in ("--universe", "-u") and idx + 1 < len(sys.argv):
-                univ = sys.argv[idx + 1]
+            if arg.lower() in ("--universe", "-u"):
+                if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("-"):
+                    univ = sys.argv[idx + 1]
+                else:
+                    univ = "NIFTY50"
                 break
 
     n_folds = folds
@@ -408,12 +417,12 @@ def cmd_backtest(
             )
         elif is_compare:
             run_swing_strategy_comparison_cli(period=p, interval=itv, universe=univ)
-        elif symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+        elif clean_sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
             run_swing_portfolio_backtest_cli(
                 period=p, interval=itv, strategy_type=st, universe=univ
             )
         else:
-            run_swing_backtest_cli(symbol=symbol, period=p, interval=itv, strategy_type=st)
+            run_swing_backtest_cli(symbol=clean_sym, period=p, interval=itv, strategy_type=st)
     else:
         from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
 
@@ -626,38 +635,69 @@ def main():
     elif command in ("alert", "alerts", "telegram"):
         cmd_alert()
     elif command in ("backtest", "bt"):
-        arg1 = sys.argv[2] if len(sys.argv) > 2 else "ALL"
-        arg2 = sys.argv[3] if len(sys.argv) > 3 else None
+        args = sys.argv[2:]
+        symbol = "ALL"
+        period = "3y"
+        wfo = False
+        compare = False
+        universe = None
+        folds = 3
+        strategy = None
 
-        is_wfo_cli = "--wfo" in sys.argv or "-wfo" in sys.argv or arg1.lower() in ("wfo", "--wfo")
-        is_comp_cli = (
-            "--compare" in sys.argv
-            or "-compare" in sys.argv
-            or arg1.lower() in ("compare", "--compare")
+        idx = 0
+        while idx < len(args):
+            arg = args[idx]
+            arg_lower = arg.lower()
+
+            if arg_lower in ("--wfo", "-wfo", "wfo", "--walk-forward"):
+                wfo = True
+                idx += 1
+            elif arg_lower in ("--compare", "-compare", "compare", "--all-strategies"):
+                compare = True
+                idx += 1
+            elif arg_lower in ("--folds", "-f"):
+                wfo = True  # Specifying folds implies walk-forward optimization
+                if idx + 1 < len(args) and not args[idx + 1].startswith("-"):
+                    try:
+                        folds = int(args[idx + 1])
+                        idx += 2
+                        continue
+                    except ValueError:
+                        pass
+                idx += 1
+            elif arg_lower in ("--universe", "-u"):
+                if idx + 1 < len(args) and not args[idx + 1].startswith("-"):
+                    universe = args[idx + 1]
+                    idx += 2
+                else:
+                    universe = "NIFTY50"
+                    idx += 1
+            elif arg_lower in ("--strategy", "-s"):
+                if idx + 1 < len(args) and not args[idx + 1].startswith("-"):
+                    strategy = args[idx + 1]
+                    idx += 2
+                else:
+                    idx += 1
+            elif arg_lower.endswith(("y", "mo", "d")) and (
+                arg_lower[:-1].isdigit() or arg_lower[:-2].isdigit()
+            ):
+                period = arg
+                idx += 1
+            elif not arg.startswith("-"):
+                symbol = arg
+                idx += 1
+            else:
+                idx += 1
+
+        cmd_backtest(
+            symbol=symbol,
+            period=period,
+            strategy_type=strategy,
+            compare=compare,
+            wfo=wfo,
+            universe=universe,
+            folds=folds,
         )
-
-        if is_wfo_cli:
-            p = "3y"
-            if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
-                p = arg1
-            elif arg2 and arg2.endswith(("y", "mo", "d")) and arg2[:-1].isdigit():
-                p = arg2
-            cmd_backtest(wfo=True, period=p)
-        elif is_comp_cli:
-            p = "3y"
-            if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
-                p = arg1
-            elif arg2 and arg2.endswith(("y", "mo", "d")) and arg2[:-1].isdigit():
-                p = arg2
-            cmd_backtest(compare=True, period=p)
-        elif arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
-            symbol = "ALL"
-            period = arg1
-            cmd_backtest(symbol, period=period)
-        else:
-            symbol = arg1
-            period = arg2 if (arg2 and arg2.endswith(("y", "mo", "d"))) else "3y"
-            cmd_backtest(symbol, period=period)
     elif command in ("swing", "longterm", "cnc"):
         subcommand = sys.argv[2] if len(sys.argv) > 2 else "scan"
         arg = sys.argv[3] if len(sys.argv) > 3 else None
