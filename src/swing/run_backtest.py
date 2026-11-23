@@ -865,7 +865,7 @@ def run_swing_rolling_wfo_cli(
     agg_gain = sum(t.net_pnl for t in agg_wins)
     agg_loss = abs(sum(t.net_pnl for t in agg_losses))
     agg_pf = (agg_gain / agg_loss) if agg_loss > 0 else (99.0 if agg_gain > 0 else 0.0)
-    agg_post_tax = sum(t.post_tax_pnl for t in all_wfo_trades)
+    agg_post_tax = total_net_pnl * 0.80 if total_net_pnl > 0 else total_net_pnl
     agg_roi_pct = (total_net_pnl / init_cap) * 100.0
 
     for f in fold_metrics:

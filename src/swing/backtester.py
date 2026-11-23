@@ -844,7 +844,7 @@ class SwingBacktester:
         gross_pnl = sum(t.gross_pnl for t in trades)
         total_charges = sum(t.charges for t in trades)
         net_pnl = sum(t.net_pnl for t in trades)
-        post_tax_pnl = sum(t.post_tax_pnl for t in trades)
+        post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
         total_gain = sum(t.net_pnl for t in wins)
@@ -1879,7 +1879,7 @@ class SwingPortfolioBacktester:
         gross_pnl = sum(t.gross_pnl for t in completed_trades)
         total_charges = sum(t.charges for t in completed_trades)
         net_pnl = sum(t.net_pnl for t in completed_trades)
-        post_tax_pnl = sum(t.post_tax_pnl for t in completed_trades)
+        post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
         total_gain = sum(t.net_pnl for t in wins)
