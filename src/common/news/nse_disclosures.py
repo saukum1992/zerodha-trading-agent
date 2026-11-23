@@ -15,7 +15,7 @@ IST = pytz.timezone("Asia/Kolkata")
 CRITICAL_RED_FLAG_PATTERNS = [
     # Regulatory, Enforcement & Criminal Actions
     (
-        r"\b(sebi|enforcement directorate|ed|cbi|income tax|gst|sfio)\b.*\b(search|raid|seizure|summons|inspection|survey|investigation)\b",
+        r"\b(sebi|enforcement directorate|e\.d\.|cbi|income tax|sfio)\b.*\b(search|raid|seizure|summons|investigation)\b",
         "Regulatory Search / Raid / Investigation",
     ),
     (
@@ -54,7 +54,7 @@ CRITICAL_RED_FLAG_PATTERNS = [
         "Forensic Audit / Accounting Irregularity",
     ),
     (
-        r"\b(closure of plant|strike|lock[\s-]out|factory shutdown|pollution control board order)\b",
+        r"\b(closure of plant|labor strike|labour strike|workers[\s']*\s*strike|strike action|work stoppage|lock[\s-]out|factory shutdown|pollution control board order)\b",
         "Factory Shutdown / Labor Strike / Environmental Order",
     ),
 ]
@@ -332,6 +332,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
             "status": "FAILED",
             "has_critical_issue": True,
             "risk_level": "UNKNOWN",
+            "data_unavailable": True,
             "flags": ["REGULATORY_FEED_ERROR"],
             "reason": f"NSE Regulatory Announcements feed failed/rate-limited ({err}). Failing closed to prevent unverified entry.",
             "disclosures_count": 0,
@@ -342,6 +343,7 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
             "status": "VALID",
             "has_critical_issue": False,
             "risk_level": "SAFE",
+            "data_unavailable": False,
             "flags": [],
             "reason": "No recent exchange disclosures found.",
             "disclosures_count": 0,
@@ -367,6 +369,9 @@ def check_symbol_regulatory_flags(symbol: str, lookback_hours: int = 48) -> dict
             age_hours = (now - filing_dt).total_seconds() / 3600.0
             if age_hours > lookback_hours:
                 continue
+        else:
+            # Unparseable timestamp: skip rather than treating as active forever
+            continue
 
         analysis = _risk_analyzer.analyze_disclosure(d)
         if analysis["critical_flags"]:

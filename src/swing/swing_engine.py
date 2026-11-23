@@ -123,13 +123,36 @@ class SwingTradingEngine:
         return None
 
     def fetch_daily_candles(self, symbol: str) -> pd.DataFrame | None:
-        """Fetches 1-year daily candles for a stock."""
+        """
+        Fetches daily candles for a stock.
+        Drops forming bar during active market hours to prevent repainting.
+        Applies unexplained corporate action gap detection (splits/bonuses).
+        """
+        from datetime import time as dtime
+
+        from src.common.data_loader import check_unexplained_corporate_action_gap
+
         try:
             df = get_historical_candles(
                 symbol=symbol, period=self.lookback_period, interval=self.candle_interval
             )
-            if df is not None and len(df) >= 30:
-                return df
+            if df is None or len(df) < 30:
+                return None
+
+            now = datetime.now(IST)
+            last_bar = pd.Timestamp(df.index[-1]).date()
+            if last_bar == now.date() and now.time() < dtime(15, 35):
+                df = df.iloc[:-1].copy()
+
+            if len(df) < 30:
+                return None
+
+            gap, msg = check_unexplained_corporate_action_gap(df, max_gap_pct=0.15)
+            if gap:
+                print(f"[Swing] {symbol} skipped: {msg} (possible split/bonus)")
+                return None
+
+            return df
         except Exception as e:
             print(f"[Warning] Daily data unavailable for {symbol}: {e}")
         return None
@@ -454,6 +477,87 @@ class SwingTradingEngine:
 
         return {"rearmed": rearmed, "cancelled": cancelled}
 
+    def _place_cnc(
+        self,
+        symbol: str,
+        side: str,
+        qty: int,
+        ref_price: float,
+        stop_loss_price: float | None = None,
+        target_price: float | None = None,
+        sector: str = "",
+        conviction_score: float = 75.0,
+        reason: str = "",
+        idempotency_key: str = "",
+        ignore_hours: bool = False,
+    ) -> tuple[bool, int, float, str | None, str]:
+        """
+        Submits a checked CNC order through OrderManager.
+        Uses a marketable limit (0.5% buffer) in LIVE mode and verifies fill confirmation.
+        Returns (ok, filled_qty, avg_price, gtt_id, reason).
+        Never trusts the ledger without fill confirmation.
+        """
+        if self.mode != "LIVE":
+            res = self.order_mgr.place_order(
+                symbol=symbol,
+                transaction_type=side.upper(),
+                quantity=qty,
+                order_type="MARKET",
+                price=ref_price,
+                product="CNC",
+                stop_loss_price=stop_loss_price,
+                target_price=target_price,
+                sector=sector,
+                conviction_score=conviction_score,
+                reason=reason,
+                idempotency_key=idempotency_key,
+            )
+            if (
+                res.get("status") not in ("success", "partial", "COMPLETE")
+                or int(res.get("quantity", 0)) <= 0
+            ):
+                return False, 0, 0.0, None, str(res.get("reason", "order failed"))
+            return (
+                True,
+                int(res["quantity"]),
+                float(res.get("price", ref_price)),
+                res.get("gtt_id"),
+                "filled",
+            )
+
+        # LIVE mode: strictly gate on market hours
+        is_open, open_reason = is_market_open()
+        if not is_open and not ignore_hours:
+            return False, 0, 0.0, None, f"Market is closed ({open_reason})"
+
+        px = snap_to_tick(ref_price * (1.005 if side.upper() == "BUY" else 0.995))
+        res = self.order_mgr.place_order(
+            symbol=symbol,
+            transaction_type=side.upper(),
+            quantity=qty,
+            order_type="LIMIT",
+            price=px,
+            product="CNC",
+            stop_loss_price=stop_loss_price,
+            target_price=target_price,
+            sector=sector,
+            conviction_score=conviction_score,
+            reason=reason,
+            idempotency_key=idempotency_key,
+        )
+        if (
+            res.get("status") not in ("success", "partial", "COMPLETE")
+            or int(res.get("quantity", 0)) <= 0
+        ):
+            return False, 0, 0.0, None, str(res.get("reason", "order failed"))
+        return (
+            True,
+            int(res["quantity"]),
+            float(res.get("price", ref_price)),
+            res.get("gtt_id"),
+            "filled",
+        )
+
     def manage_open_positions(self, ignore_hours: bool = False) -> list[dict[str, Any]]:
         """
         Evaluates active swing positions against daily candle closes:
@@ -520,12 +624,12 @@ class SwingTradingEngine:
                     trail_hit = True
 
             exit_reason = None
-            stop_price = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
+            active_sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
             if critical_risk:
                 exit_reason = (
                     f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
                 )
-            elif curr_price <= stop_price:
+            elif curr_price <= active_sl:
                 # Check broker net quantity first to avoid double-sell if GTT already executed
                 if self.order_mgr.kite is not None:
                     broker_qty = self.order_mgr.get_broker_cnc_quantity(symbol)
@@ -537,7 +641,7 @@ class SwingTradingEngine:
                             self.order_mgr.gtt_registry.remove_gtt(str(pos["gtt_id"]))
                         trade = self.portfolio_mgr.close_position(
                             symbol=symbol,
-                            exit_price=stop_price,
+                            exit_price=active_sl,
                             reason="GTT Stop-Loss Executed at Broker",
                         )
                         if trade:
@@ -547,7 +651,11 @@ class SwingTradingEngine:
                             f"Broker quantity for `{symbol}` is 0. Position closed in portfolio."
                         )
                         continue
-                exit_reason = f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{stop_price:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+                exit_reason = (
+                    f"Breakeven Stop Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f})"
+                    if pos.get("target_1_hit")
+                    else f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+                )
             elif trail_hit:
                 # Trailing EMA exit applies when below 50-EMA (gated by profit hurdle if configured)
                 exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
@@ -558,9 +666,13 @@ class SwingTradingEngine:
                 print(
                     f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
                 )
-                # Execute SELL order via OrderManager (validates and routes to LIVE or PAPER/TEST with slippage)
-                part_qty = None
-                exit_price_used = curr_price
+                if self.mode == "LIVE":
+                    is_open, open_reason = is_market_open()
+                    if not is_open and not ignore_hours:
+                        alert_msg = f"⚠️ Swing EXIT deferred for {symbol}: Market is closed ({open_reason}). Position still open."
+                        print(alert_msg)
+                        continue
+
                 exit_res = self.order_mgr.place_order(
                     symbol=symbol,
                     transaction_type="SELL",
@@ -569,34 +681,24 @@ class SwingTradingEngine:
                     price=curr_price,
                     product="CNC",
                 )
-                if exit_res.get("status") == "partial":
-                    part_qty = int(exit_res.get("quantity", 0))
-                    exit_price_used = float(exit_res.get("price", curr_price))
-                    rem_qty = pos["quantity"] - part_qty
-                    if rem_qty > 0 and pos.get("gtt_id"):
-                        sl_price = float(
-                            pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0))
-                        )
-                        self.order_mgr.modify_gtt_stop_loss(
-                            gtt_id=str(pos["gtt_id"]),
-                            symbol=symbol,
-                            quantity=rem_qty,
-                            new_trigger_price=sl_price,
-                            last_price=exit_price_used,
-                        )
-                elif exit_res.get("status") != "success":
-                    print(
-                        f"[Swing Exit Failed] Could not exit {symbol}: {exit_res.get('reason')}. Retaining in state."
-                    )
+                if (
+                    exit_res.get("status") not in ("success", "partial", "COMPLETE")
+                    or int(exit_res.get("quantity", 0)) <= 0
+                ):
+                    alert_msg = f"⚠️ Swing EXIT FAILED {symbol}: {exit_res.get('reason', 'order failed')}. Position still open."
+                    print(alert_msg)
+                    send_telegram_alert(alert_msg)
                     continue
-                else:
-                    exit_price_used = float(exit_res.get("price", curr_price))
-                    if pos.get("gtt_id"):
-                        self.order_mgr.delete_gtt_order(str(pos["gtt_id"]))
 
+                if pos.get("gtt_id"):
+                    self.order_mgr.delete_gtt_order(str(pos["gtt_id"]))
+
+                fq = int(exit_res.get("quantity", pos["quantity"]))
+                fpx = float(exit_res.get("price", curr_price))
+                part_qty = fq if fq < pos["quantity"] else None
                 trade = self.portfolio_mgr.close_position(
                     symbol=symbol,
-                    exit_price=exit_price_used,
+                    exit_price=fpx,
                     reason=f"Partial: {exit_reason}" if part_qty else exit_reason,
                     quantity_to_close=part_qty,
                 )
@@ -606,7 +708,7 @@ class SwingTradingEngine:
                     alert_msg = (
                         f"🚪 *[SWING POSITION CLOSED — {self.mode}]*\n"
                         f"• Symbol: `{symbol}` (CNC Delivery)\n"
-                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{exit_price_used:,.2f}\n"
+                        f"• Entry: ₹{entry_price:,.2f} | Exit: ₹{fpx:,.2f}\n"
                         f"• Qty: {trade['quantity']} | Held: {trade['holding_days']} days\n"
                         f"• Net PnL: *{pnl_sign}₹{trade['net_pnl']:,.2f} ({pnl_sign}{trade['roi_pct']:.2f}%)*\n"
                         f"• Reason: _{trade['exit_reason']}_"
@@ -619,12 +721,71 @@ class SwingTradingEngine:
                     "trail_ema": round(ema_50, 2),
                 }
                 if curr_price >= float(pos["target_1"]) and not pos.get("target_1_hit"):
+                    # Scale out 50% if quantity >= 2
+                    half_qty = pos["quantity"] // 2
+                    scale_out_success = False
+                    if half_qty > 0:
+                        if self.mode == "LIVE":
+                            is_open, open_reason = is_market_open()
+                            if not is_open and not ignore_hours:
+                                so_res = {
+                                    "status": "rejected",
+                                    "reason": f"Market closed ({open_reason})",
+                                }
+                            else:
+                                so_res = self.order_mgr.place_order(
+                                    symbol=symbol,
+                                    transaction_type="SELL",
+                                    quantity=half_qty,
+                                    order_type="MARKET",
+                                    price=curr_price,
+                                    product="CNC",
+                                )
+                        else:
+                            so_res = self.order_mgr.place_order(
+                                symbol=symbol,
+                                transaction_type="SELL",
+                                quantity=half_qty,
+                                order_type="MARKET",
+                                price=curr_price,
+                                product="CNC",
+                            )
+
+                        if (
+                            so_res.get("status") in ("success", "partial", "COMPLETE")
+                            and int(so_res.get("quantity", 0)) > 0
+                        ):
+                            fq_so = int(so_res["quantity"])
+                            fpx_so = float(so_res.get("price", curr_price))
+                            scale_out_success = True
+                            partial_trade = self.portfolio_mgr.close_position(
+                                symbol=symbol,
+                                exit_price=fpx_so,
+                                reason="Target 1 Partial Scale-Out (+15.0%)",
+                                quantity_to_close=fq_so,
+                            )
+                            if partial_trade:
+                                exit_actions.append(partial_trade)
+                                send_telegram_alert(
+                                    f"🎯 *[TARGET 1 SCALE-OUT — {self.mode}]*\n"
+                                    f"• Symbol: `{symbol}` | Sold: {fq_so}x @ ₹{fpx_so:,.2f} (+{self.target_1_pct * 100:.1f}%)\n"
+                                    f"• Stop-Loss on remaining {pos['quantity'] - fq_so} shares moved to Breakeven (₹{entry_price:,.2f})"
+                                )
+
+                    rem_qty = pos["quantity"] - (half_qty if scale_out_success else 0)
                     updates["target_1_hit"] = True
-                    # Lock stop-loss at entry price (breakeven)
                     updates["current_stop_loss"] = round(entry_price, 2)
                     print(
                         f"🎯 [SWING TARGET 1 HIT] {symbol} reached +{self.target_1_pct * 100:.1f}%. Moving SL to breakeven (₹{entry_price:,.2f})."
                     )
+                    if pos.get("gtt_id"):
+                        self.order_mgr.modify_gtt_stop_loss(
+                            gtt_id=str(pos["gtt_id"]),
+                            symbol=symbol,
+                            quantity=rem_qty,
+                            new_trigger_price=round(entry_price, 2),
+                            last_price=curr_price,
+                        )
 
                 old_sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
                 new_sl = float(updates.get("current_stop_loss", old_sl))
@@ -721,17 +882,32 @@ class SwingTradingEngine:
             self.max_portfolio_risk_pct * self.portfolio_mgr.capital_budget, 2
         )
 
+        # In LIVE mode, verify available cash margin from broker to prevent reject (C8)
+        available_cash = available_budget
+        if self.mode == "LIVE" and self.order_mgr.kite is not None:
+            try:
+                margins_res = self.order_mgr.kite.margins("equity")
+                if isinstance(margins_res, dict):
+                    avail = margins_res.get("available")
+                    if isinstance(avail, dict):
+                        cash_val = avail.get("cash", avail.get("live_balance"))
+                        if isinstance(cash_val, (int, float)) and cash_val > 0:
+                            available_cash = min(available_cash, float(cash_val))
+            except Exception as me:
+                print(f"[Warning] Failed to verify live cash margin: {me}")
+
         new_entries = []
         slot_budget = round(
             min(
                 self.portfolio_mgr.capital_budget / self.portfolio_mgr.max_positions,
                 available_budget,
+                available_cash,
             ),
             2,
         )
 
         for cand in candidates:
-            if available_slots <= 0 or available_budget < 2000.0:
+            if available_slots <= 0 or available_budget < 2000.0 or available_cash < 2000.0:
                 break
 
             symbol = cand["symbol"]
@@ -819,14 +995,12 @@ class SwingTradingEngine:
                 f"   Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%) | Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)"
             )
 
-            # Execute CNC delivery order via OrderManager (validates and routes to LIVE or PAPER/TEST with slippage)
-            order_res = self.order_mgr.place_order(
+            # Execute checked CNC BUY order via OrderManager (validates and routes with fill confirmation)
+            ok_buy, fill_quantity, entry_fill_price, gtt_id, why_buy = self._place_cnc(
                 symbol=symbol,
-                transaction_type="BUY",
-                quantity=quantity,
-                order_type="MARKET",
-                price=curr_price,
-                product="CNC",
+                side="BUY",
+                qty=quantity,
+                ref_price=curr_price,
                 stop_loss_price=stop_loss,
                 target_price=target_1,
                 sector=cand_sector,
@@ -834,23 +1008,9 @@ class SwingTradingEngine:
                 reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
                 idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
             )
-            if order_res.get("status") == "unknown":
+            if not ok_buy or fill_quantity <= 0:
                 print(
-                    f"[Swing Engine] Order for {symbol} returned UNKNOWN status. Blocked pending broker reconciliation."
-                )
-                self.order_mgr.pending_reconcile_symbols.add(symbol)
-                continue
-            elif order_res.get("status") not in ("success", "partial"):
-                print(
-                    f"[Swing Engine] Order rejected by OrderManager: {order_res.get('reason')}. Skipping position recording."
-                )
-                continue
-
-            entry_fill_price = float(order_res.get("price", curr_price))
-            fill_quantity = int(order_res.get("quantity", quantity))
-            if fill_quantity <= 0:
-                print(
-                    f"[Swing Engine] Order for {symbol} resulted in 0 filled quantity. Skipping position recording."
+                    f"[Swing Engine] Order for {symbol} not executed: {why_buy}. Skipping position recording."
                 )
                 continue
 
@@ -860,7 +1020,6 @@ class SwingTradingEngine:
             actual_target_2 = snap_to_tick(entry_fill_price * (1.0 + self.target_2_pct))
             actual_trade_cost = round(entry_fill_price * fill_quantity, 2)
             actual_risk = round((entry_fill_price - actual_stop_loss) * fill_quantity, 2)
-            gtt_id = order_res.get("gtt_id")
 
             pos_record = self.portfolio_mgr.add_position(
                 symbol=symbol,

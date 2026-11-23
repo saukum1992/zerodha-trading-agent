@@ -171,7 +171,9 @@ class PreTradeValidator:
             eff_margin = 999999.0
 
         # Rule 7: Risk Manager Verification (Daily Loss, MTM, and Capital checks)
-        if self.risk_manager is not None:
+        # Intraday MIS trades go through RiskManager.validate_new_order.
+        # Swing CNC trades are governed by dedicated SwingPortfolioManager, dedicated swing budget, and swing caps.
+        if self.risk_manager is not None and intent_product != "CNC":
             allowed, msg = self.risk_manager.validate_new_order(
                 symbol=intent.symbol,
                 transaction_type=intent.transaction_type,
@@ -187,5 +189,13 @@ class PreTradeValidator:
             )
             if not allowed:
                 return False, f"RMS Pre-Trade Rejection: {msg}"
+        elif intent_product == "CNC" and clean_side == "BUY":
+            order_cost = intent.price * intent.quantity
+            swing_budget = getattr(config, "SWING_CAPITAL_BUDGET", 20000.0)
+            if (deployed_capital + order_cost) > swing_budget * 1.05:
+                return (
+                    False,
+                    f"Swing Budget Veto: Order cost INR {order_cost:,.2f} + deployed INR {deployed_capital:,.2f} exceeds dedicated swing budget INR {swing_budget:,.2f}.",
+                )
 
         return True, "Pre-Trade Intent Approved."

@@ -612,24 +612,41 @@ class OrderManager:
             sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}")
             sdk_order_type = getattr(self.kite, f"ORDER_TYPE_{order_type.upper()}")
 
-            # Exit Race Guard: Check live net position on broker before dispatching SELL
+            # Exit Race Guard: Check live broker holdings + positions before dispatching SELL
             if transaction_type.upper() == "SELL":
                 try:
-                    positions = self.kite.positions().get("net", [])
-                    matching_pos = [
-                        p
-                        for p in positions
-                        if p.get("tradingsymbol") == trading_symbol
-                        and p.get("product") == sdk_product
-                    ]
-                    broker_net_qty = matching_pos[0].get("quantity", 0) if matching_pos else 0
+                    if product.upper() == "CNC":
+                        held = 0
+                        holdings = self.kite.holdings() or []
+                        for h in holdings:
+                            if h.get("tradingsymbol") == trading_symbol:
+                                held += int(h.get("quantity", 0)) + int(h.get("t1_quantity", 0))
+                        pos_cnc = sum(
+                            int(p.get("quantity", 0))
+                            for p in (self.kite.positions().get("net", []) or [])
+                            if p.get("tradingsymbol") == trading_symbol
+                            and p.get("product") == "CNC"
+                        )
+                        broker_net_qty = max(
+                            held, pos_cnc
+                        )  # don't sum: today's buys can show in both
+                    else:
+                        positions = self.kite.positions().get("net", []) or []
+                        m = [
+                            p
+                            for p in positions
+                            if p.get("tradingsymbol") == trading_symbol
+                            and p.get("product") == sdk_product
+                        ]
+                        broker_net_qty = m[0].get("quantity", 0) if m else 0
+
                     if broker_net_qty <= 0:
                         print(
-                            f"🛡️ [Exit Race Guard] Net position for {trading_symbol} is already {broker_net_qty} on broker. Aborting SELL to prevent accidental short position."
+                            f"🛡️ [Exit Race Guard] No {product} holding for {trading_symbol} on broker (Quantity: {broker_net_qty}). Aborting SELL."
                         )
                         return {
-                            "status": "success",
-                            "reason": "Position already closed on exchange (Zero net quantity)",
+                            "status": "rejected",
+                            "reason": f"No {product} holding for {trading_symbol} at broker",
                             "price": exec_price,
                             "quantity": 0,
                             "mode": "LIVE",
@@ -637,7 +654,14 @@ class OrderManager:
                     # Cap quantity to actual net position on broker
                     quantity = min(quantity, broker_net_qty)
                 except Exception as pe:
-                    print(f"[Warning] Could not verify broker net position before SELL: {pe}")
+                    print(f"[Warning] Could not verify broker holdings/positions before SELL: {pe}")
+                    return {
+                        "status": "rejected",
+                        "reason": f"Could not verify holdings: {pe}",
+                        "price": exec_price,
+                        "quantity": 0,
+                        "mode": "LIVE",
+                    }
 
             limit_price = snap_to_tick(price) if (order_type.upper() == "LIMIT" and price) else None
 
