@@ -17,7 +17,10 @@ Usage:
   # ⭐ PRIMARY COMMANDS (Swing Momentum Engine - CNC Delivery | 20% Flat STCG Tax)
   python trade.py                 Scan watchlist for Stage 2 breakouts (Default)
   python trade.py scan            Scan watchlist for Stage 2 breakouts (1d daily candles)
-  python trade.py run             Run swing execution cycle (gated by market hours, regime, risk caps & PreTradeValidator)
+  python trade.py live            Start continuous swing trading loop (Monitors exits & scans buys)
+  python trade.py run             Start continuous swing trading loop (Alias for live)
+  python trade.py cycle           Run single swing execution cycle and exit (Market hours gated)
+  python trade.py test            Run instant swing test cycle (works off-market / weekends)
   python trade.py portfolio       View swing open positions, 50-EMA trailing stops & unrealized PnL
   python trade.py history         View closed swing trade ledger & realized PnL
   python trade.py backtest        Run shared-capital swing portfolio backtest (3y default, honest sample-size gating)
