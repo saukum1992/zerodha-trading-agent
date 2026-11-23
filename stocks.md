@@ -1,65 +1,119 @@
-# 📈 Stock Watchlist by Industry Sector (Filtered: Price ≤ ₹2500 & Portfolio Holdings)
+# 📈 Stock Watchlist by Industry Sector (Liquid Market Leaders & Portfolio Holdings)
 
 This file defines the active watchlist monitored by the Trading Agent, Strategy Scanner, News Engine, and Swing Momentum Screener.
 Evaluated across both Intraday (15m candles with Ensemble Consensus + ADX + RVol + News sentiment) and Long-Term / Swing (1d candles with Stage 2 Momentum Trend-Following + 20d High Breakouts).
-Includes all existing Zerodha portfolio holdings plus liquid market leaders priced up to ₹2500.
+Includes existing Zerodha portfolio holdings plus liquid market leaders across all key industry sectors.
 
 ---
 
 ### 🚗 Automobiles & Auto Ancillaries
-- M&M                 # (In Portfolio) Mahindra & Mahindra - Auto & Farm (₹3,548)
-- HEROMOTOCO          # (In Portfolio) Hero MotoCorp - 2-Wheelers (₹5,520)
-- MOTHERSON           # (In Portfolio) Samvardhana Motherson - Auto Components (₹165)
-- SUNDRMFAST          # (In Portfolio) Sundram Fasteners - Auto Components (₹1,020)
-- KPITTECH            # (In Portfolio) KPIT Technologies - Automotive Software (₹520)
-- BHARATFORG          # Bharat Forge - Global Forging Leader (₹1,749)
-- TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta) (₹266)
-- TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner) (₹456)
+- M&M                 # (In Portfolio) Mahindra & Mahindra - Auto & Farm
+- HEROMOTOCO          # (In Portfolio) Hero MotoCorp - 2-Wheelers
+- MOTHERSON           # (In Portfolio) Samvardhana Motherson - Auto Components
+- SUNDRMFAST          # (In Portfolio) Sundram Fasteners - Auto Components
+- KPITTECH            # (In Portfolio) KPIT Technologies - Automotive Software
+- BHARATFORG          # Bharat Forge - Global Forging Leader
+- TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta)
+- TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner)
+- TATAMOTORS          # Tata Motors Group
+- BAJAJ-AUTO          # Bajaj Auto - Two & Three Wheeler Leader
+- MARUTI              # Maruti Suzuki India - Passenger Car Market Leader
+- EICHERMOT           # Eicher Motors - Royal Enfield & Commercial Vehicles
 
 ---
 
 ### 💻 Information Technology (IT & Software)
-- WIPRO               # (In Portfolio) Wipro Ltd - Global IT Services (₹185)
-- TATAELXSI           # (In Portfolio) Tata Elxsi - Design & Product Engineering (₹3,855)
-- INFY                # Infosys - IT & Digital Consulting (₹1,093)
-- TCS                 # Tata Consultancy Services - IT Market Leader (₹2,380)
+- WIPRO               # (In Portfolio) Wipro Ltd - Global IT Services
+- TATAELXSI           # (In Portfolio) Tata Elxsi - Design & Product Engineering
+- INFY                # Infosys - IT & Digital Consulting
+- TCS                 # Tata Consultancy Services - IT Market Leader
+- TECHM               # Tech Mahindra - Telecom & Enterprise IT
 
 ---
 
 ### 🏦 Banking & Financial Services (BFSI)
-- SBIN                # (In Portfolio) State Bank of India - Largest PSU Bank (₹1,170)
-- JSFB                # (In Portfolio) Jana Small Finance Bank - Retail & MSME Banking (₹430)
-- HDFCBANK            # HDFC Bank - India's Largest Private Bank (₹849)
-- ICICIBANK           # ICICI Bank - Leading Private Bank (₹1,641)
-- AXISBANK            # Axis Bank - Major Private Bank (₹1,448)
+- SBIN                # (In Portfolio) State Bank of India - Largest PSU Bank
+- JSFB                # (In Portfolio) Jana Small Finance Bank - Retail & MSME Banking
+- HDFCBANK            # HDFC Bank - India's Largest Private Bank
+- ICICIBANK           # ICICI Bank - Leading Private Bank
+- AXISBANK            # Axis Bank - Major Private Bank
+- KOTAKBANK           # Kotak Mahindra Bank - Premium Private Bank
+- BAJFINANCE          # Bajaj Finance - Non-Banking Financial Leader
+- BAJAJFINSV          # Bajaj Finserv - Financial Services Holding
+- HDFCLIFE            # HDFC Life Insurance
+- SBILIFE             # SBI Life Insurance
 
 ---
 
 ### ⚡ Power, Utilities & Energy
-- POWERGRID           # (In Portfolio) Power Grid Corporation of India - Transmission Leader (₹268)
-- IOC                 # (In Portfolio) Indian Oil Corporation - Refineries & Fuel Retail (₹150)
-- RELIANCE            # Reliance Industries - Conglomerate, Refining & Telecom (₹1,378)
-- NTPC                # NTPC Ltd - Largest Power Generation Utility (₹321)
-- TATAPOWER           # Tata Power - Renewable Energy & EV Charging (₹341)
-- ONGC                # Oil & Natural Gas Corp - Crude Exploration (₹224)
+- POWERGRID           # (In Portfolio) Power Grid Corporation of India - Transmission Leader
+- IOC                 # (In Portfolio) Indian Oil Corporation - Refineries & Fuel Retail
+- RELIANCE            # Reliance Industries - Conglomerate, Refining & Telecom
+- NTPC                # NTPC Ltd - Largest Power Generation Utility
+- TATAPOWER           # Tata Power - Renewable Energy & EV Charging
+- ONGC                # Oil & Natural Gas Corp - Crude Exploration
+- BPCL                # Bharat Petroleum Corporation - Refineries & Retail
+- COALINDIA           # Coal India - Mining & Power Sector Fuel
 
 ---
 
 ### 🛒 FMCG & Consumer Goods
-- ITC                 # ITC Ltd - Diversified FMCG, Cigarettes & Hotels (₹299)
-- HINDUNILVR          # Hindustan Unilever - Consumer Goods Leader (₹2,055)
+- ITC                 # ITC Ltd - Diversified FMCG, Cigarettes & Hotels
+- HINDUNILVR          # Hindustan Unilever - Consumer Goods Leader
+- NESTLEIND           # Nestle India - Food & Beverages
+- BRITANNIA           # Britannia Industries - Bakery & Dairy
+- TATACONSUM          # Tata Consumer Products - Food & Beverages
 
 ---
 
 ### ⚙️ Metals & Mining
-- TATASTEEL           # Tata Steel - Global Steel Producer (₹178)
-- JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer (₹1,330)
-- HINDALCO            # Hindalco Industries - Aluminum & Copper Giant (₹929)
+- TATASTEEL           # Tata Steel - Global Steel Producer
+- JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer
+- HINDALCO            # Hindalco Industries - Aluminum & Copper Giant
 
 ---
 
 ### 📡 Telecommunications & Digital Infrastructure
-- JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem (₹1,388)
-- BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant (₹2,154)
-- INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure (₹385)
-- TATACOMM            # Tata Communications - Global Cloud & Enterprise Network (₹1,746)
+- JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
+- BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
+- INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
+- TATACOMM            # Tata Communications - Global Cloud & Enterprise Network
+
+---
+
+### 🛡️ Capital Goods & Defense
+- BEL                 # Bharat Electronics Limited - Aerospace & Defense Electronics Leader
+- LT                  # Larsen & Toubro - EPC & Infrastructure Engineering Giant
+
+---
+
+### 💊 Pharmaceuticals & Healthcare
+- SUNPHARMA           # Sun Pharmaceutical Industries - Largest Domestic Pharma
+- CIPLA               # Cipla - Global Respiratory & Generics
+- DIVISLAB            # Divi's Laboratories - Active Pharmaceutical Ingredients (API)
+- DRREDDY             # Dr. Reddy's Laboratories - Global Generics
+- APOLLOHOSP          # Apollo Hospitals - Healthcare Delivery & Pharmacies
+
+---
+
+### 🛍️ Retail & Consumer Discretionary
+- TRENT               # Trent Ltd - High-Growth Tata Retail Chain (Zudio, Westside)
+- TITAN               # Titan Company - Jewelry, Watches & Eyewear Market Leader
+
+---
+
+### 🏗️ Cement & Building Materials
+- ULTRACEMCO          # UltraTech Cement - India's Largest Cement Producer
+- GRASIM              # Grasim Industries - Viscose & Building Materials
+- SHREECEM            # Shree Cement - Northern & Eastern Cement Leader
+
+---
+
+### 🚢 Infrastructure & Logistics
+- ADANIPORTS          # Adani Ports & SEZ - Port Operations & Logistics
+- ADANIENT            # Adani Enterprises - Incubator & Infrastructure
+
+---
+
+### 🎨 Paints & Chemicals
+- ASIANPAINT          # Asian Paints - Decorative & Industrial Coatings Leader

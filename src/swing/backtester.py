@@ -385,6 +385,13 @@ class SwingBacktester:
         # 20-Day Daily Turnover in INR
         data["Turnover_20d"] = (close * volume).rolling(20, min_periods=5).mean()
 
+        # ATR(14) for volatility-adaptive trailing runner stops
+        tr1 = high - low
+        tr2 = (high - close.shift(1)).abs()
+        tr3 = (low - close.shift(1)).abs()
+        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+        data["ATR_14"] = tr.rolling(14, min_periods=5).mean()
+
         # RS Alpha vs Benchmark (60-day window)
         if benchmark_df is not None and not benchmark_df.empty:
             bench_aligned = benchmark_df.reindex(data.index).ffill()
@@ -441,6 +448,7 @@ class SwingBacktester:
         low_52ws = data["Low_52w"].values
         sma_200_20d_agos = data["SMA_200_20d_ago"].values
         turnover_20ds = data["Turnover_20d"].values
+        atr_14s = data["ATR_14"].values if "ATR_14" in data.columns else np.zeros(n)
 
         bench_close_map = {}
         bench_sma200_map = {}
@@ -494,7 +502,9 @@ class SwingBacktester:
                     continue
 
                 entry_fill = snap_to_tick(open_p * (1 + self.slippage_pct))
-                alloc_budget = min(cash, self.initial_capital * 0.20)  # Max 20% slot
+                score_val = float(signal_score) if signal_score > 0 else 70.0
+                alloc_pct = 0.35 if score_val >= 85.0 else 0.20
+                alloc_budget = min(cash, self.initial_capital * alloc_pct)  # Dynamic sizing (35% on >=85 score)
                 qty = int(alloc_budget // entry_fill)
 
                 # Liquidity & Volume Participation Cap (Max 2% of day volume)
@@ -585,7 +595,17 @@ class SwingBacktester:
                         exit_reason = f"RSI(2) Time-Stop Hit (Held {position.days_held}d >= {self.rsi2_max_holding_days}d)"
                 else:
                     # Strategy 1 & 4: Breakout & Sector Rotation Exits
-                    # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
+                    atr_val = (
+                        float(atr_14s[i])
+                        if not np.isnan(atr_14s[i]) and atr_14s[i] > 0
+                        else (position.entry_price * 0.02)
+                    )
+                    # Update Trailing ATR Runner stop once in profit (>=3% gain)
+                    if position.highest_price >= position.entry_price * 1.03:
+                        atr_trail = snap_to_tick(position.highest_price - (2.5 * atr_val))
+                        position.current_stop_loss = max(position.current_stop_loss, atr_trail)
+
+                    # Check A: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
                     if low_p <= position.current_stop_loss:
                         if open_p < position.current_stop_loss:
                             exit_price = snap_to_tick(
@@ -595,11 +615,12 @@ class SwingBacktester:
                             exit_price = snap_to_tick(
                                 position.current_stop_loss * (1 - self.slippage_pct)
                             )
-                        exit_reason = (
-                            "Breakeven Stop Hit"
-                            if position.target_1_hit
-                            else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
-                        )
+                        if position.target_1_hit:
+                            exit_reason = "Trailing ATR Runner Stop Hit"
+                        elif position.current_stop_loss >= position.entry_price:
+                            exit_reason = "Breakeven Trailing Stop Hit"
+                        else:
+                            exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
 
                     # Check B: Target 2 Runner Hit (+25%)
                     elif high_p >= position.target_2:
@@ -1257,9 +1278,21 @@ class SwingPortfolioBacktester:
 
                     pos_strat = po.get("strategy", "STAGE2_BREAKOUT")
 
-                    # Position sizing: 20% max allocation
-                    max_alloc = self.initial_capital * self.max_allocation_per_stock
-                    budget_alloc = min(cash, max_alloc)
+                    # Position sizing: Dynamic allocation based on conviction score (Minervini / O'Neil principle)
+                    score_val = float(po.get("score", 70.0))
+                    if score_val >= 85.0:
+                        alloc_pct = 0.35  # Concentrate capital on Grade-A High Conviction bases (Score >= 85)
+                    elif score_val >= 70.0:
+                        alloc_pct = self.max_allocation_per_stock
+                    else:
+                        alloc_pct = 0.15
+
+                    base_alloc = (
+                        self.initial_capital * alloc_pct
+                        if alloc_pct <= 1.0
+                        else alloc_pct
+                    )
+                    budget_alloc = min(cash, base_alloc)
                     qty = int(budget_alloc // entry_fill)
 
                     # Liquidity & Volume Participation Cap (Max 2% of day volume)
@@ -1455,7 +1488,19 @@ class SwingPortfolioBacktester:
 
                 else:
                     # Stage 2 Breakout / Sector Rotation Exits
-                    # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
+                    atr_val = (
+                        float(df.loc[curr_date, "ATR_14"])
+                        if "ATR_14" in df.columns
+                        and not np.isnan(df.loc[curr_date, "ATR_14"])
+                        and df.loc[curr_date, "ATR_14"] > 0
+                        else (pos.entry_price * 0.02)
+                    )
+                    # Update Trailing ATR Runner stop once in profit (>=3% gain)
+                    if pos.highest_price >= pos.entry_price * 1.03:
+                        atr_trail = snap_to_tick(pos.highest_price - (2.5 * atr_val))
+                        pos.current_stop_loss = max(pos.current_stop_loss, atr_trail)
+
+                    # Check A: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
                     if low_p <= pos.current_stop_loss:
                         if open_p < pos.current_stop_loss:
                             exit_price = snap_to_tick(
@@ -1465,11 +1510,12 @@ class SwingPortfolioBacktester:
                             exit_price = snap_to_tick(
                                 pos.current_stop_loss * (1 - self.slippage_pct)
                             )
-                        exit_reason = (
-                            "Breakeven Stop Hit"
-                            if pos.target_1_hit
-                            else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
-                        )
+                        if pos.target_1_hit:
+                            exit_reason = "Trailing ATR Runner Stop Hit"
+                        elif pos.current_stop_loss >= pos.entry_price:
+                            exit_reason = "Breakeven Trailing Stop Hit"
+                        else:
+                            exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
 
                     # Check B: Target 2 Runner Hit (+25%)
                     elif high_p >= pos.target_2:

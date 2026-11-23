@@ -271,7 +271,7 @@ class TestSwingBacktest(unittest.TestCase):
         """Verifies position sizing respects 2% ADV volume participation cap."""
         df = create_synthetic_daily_candles(n_bars=260, base_price=100.0, trend="uptrend")
         # Artificially restrict volume to 100 shares for all bars after warmup
-        for b in range(205, 260):
+        for b in range(200, 260):
             df.iloc[b, df.columns.get_loc("Volume")] = 100
 
         tester = SwingPortfolioBacktester(
