@@ -24,6 +24,7 @@ Usage:
   python trade.py portfolio       View swing open positions, 50-EMA trailing stops & unrealized PnL
   python trade.py history         View closed swing trade ledger & realized PnL
   python trade.py backtest        Run shared-capital swing portfolio backtest (3y default, honest sample-size gating)
+  python trade.py backtest --compare Run head-to-head backtest comparing all swing strategies
   python trade.py backtest AXISBANK Run single-stock swing backtest (3y default, refuses < 230 bars)
   python trade.py backtest ALL 5y Run swing backtest over custom historical period
 
@@ -73,6 +74,7 @@ All settings are configured in: config.toml
   python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
   python trade.py history          View closed swing trade ledger & realized PnL
   python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest (3y default, honest gating)
+  python trade.py backtest --compare Run head-to-head backtest comparing all 4 swing strategies
   python trade.py backtest AXISBANK Run single-stock swing backtest on historical daily candles (3y default)
   python trade.py backtest ALL 5y  Run swing portfolio backtest over custom historical period
 
@@ -350,20 +352,31 @@ def cmd_backtest(
     period: str | None = None,
     interval: str | None = None,
     strategy_type: str | None = None,
+    compare: bool = False,
 ):
     primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
+
+    is_compare = (
+        compare
+        or symbol.upper() in ("--COMPARE", "-COMPARE", "COMPARE", "--ALL-STRATEGIES")
+        or "--compare" in sys.argv
+        or "compare" in sys.argv
+    )
 
     if primary == "swing":
         from src.swing.run_backtest import (
             run_swing_backtest_cli,
             run_swing_portfolio_backtest_cli,
+            run_swing_strategy_comparison_cli,
         )
 
         p = period or "3y"
         itv = interval or config.SWING_CANDLE_INTERVAL  # "1d"
         st = strategy_type or getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")
 
-        if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+        if is_compare:
+            run_swing_strategy_comparison_cli(period=p, interval=itv)
+        elif symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
             run_swing_portfolio_backtest_cli(period=p, interval=itv, strategy_type=st)
         else:
             run_swing_backtest_cli(symbol=symbol, period=p, interval=itv, strategy_type=st)
@@ -505,12 +518,15 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
         from src.swing.run_backtest import (
             run_swing_backtest_cli,
             run_swing_portfolio_backtest_cli,
+            run_swing_strategy_comparison_cli,
         )
 
         sym = arg or "ALL"
         period = sys.argv[4] if len(sys.argv) > 4 else "3y"
         st = getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")
-        if sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
+        if sym.lower() in ("--compare", "-compare", "compare") or "--compare" in sys.argv:
+            run_swing_strategy_comparison_cli(period=period, interval="1d")
+        elif sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
             run_swing_portfolio_backtest_cli(period=period, interval="1d", strategy_type=st)
         else:
             run_swing_backtest_cli(symbol=sym, period=period, interval="1d", strategy_type=st)
@@ -578,13 +594,16 @@ def main():
     elif command in ("backtest", "bt"):
         arg1 = sys.argv[2] if len(sys.argv) > 2 else "ALL"
         arg2 = sys.argv[3] if len(sys.argv) > 3 else None
-        if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
+        if arg1.lower() in ("--compare", "-compare", "compare") or "--compare" in sys.argv:
+            cmd_backtest(compare=True, period=arg2 or "3y")
+        elif arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
             symbol = "ALL"
             period = arg1
+            cmd_backtest(symbol, period=period)
         else:
             symbol = arg1
             period = arg2 or "3y"
-        cmd_backtest(symbol, period=period)
+            cmd_backtest(symbol, period=period)
     elif command in ("swing", "longterm", "cnc"):
         subcommand = sys.argv[2] if len(sys.argv) > 2 else "scan"
         arg = sys.argv[3] if len(sys.argv) > 3 else None

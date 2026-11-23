@@ -410,3 +410,162 @@ def run_swing_portfolio_backtest_cli(
 
     print(f"\nStructured backtest results saved to: {DATA_DIR}")
     return results
+
+
+def run_swing_strategy_comparison_cli(
+    period: str = "3y",
+    interval: str = "1d",
+    stocks: list[str] | None = None,
+    initial_capital: float | None = None,
+    train_ratio: float = 0.60,
+) -> dict[str, Any]:
+    """
+    Executes a head-to-head comparison across all 4 built-in swing strategies on identical market data:
+      1. STAGE2_BREAKOUT     - Stan Weinstein / Mark Minervini Stage 2 Breakout
+      2. RSI2_MEAN_REVERSION - Larry Connors RSI(2) Oversold Dip Buying
+      3. SECTOR_ROTATION     - Leading Sector Relative Strength Momentum
+      4. MULTI_STRATEGY      - Dynamic Multi-Model Ensemble
+    """
+    if stocks is None:
+        stocks = config.load_watchlist_from_file()
+
+    init_cap = (
+        float(initial_capital)
+        if initial_capital is not None
+        else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
+    )
+
+    print("\n" + "=" * 115)
+    print(
+        f"🏆 SWING MULTI-STRATEGY HEAD-TO-HEAD COMPARISON ({len(stocks)} Stocks | Dedicated Budget: ₹{init_cap:,.0f} | Period: {period})"
+    )
+    print(
+        f"   Out-of-Sample Evaluation: Train {int(train_ratio * 100)}% / Test {int((1 - train_ratio) * 100)}% | CNC Delivery | 20% Flat STCG Tax"
+    )
+    print("=" * 115)
+
+    # 1. Fetch benchmark (NIFTY 50)
+    benchmark_df = None
+    try:
+        benchmark_df = get_historical_candles("NIFTY 50", period=period, interval=interval)
+        print(f" ✓ Benchmark (NIFTY 50): {len(benchmark_df)} daily candles loaded.")
+    except Exception as e:
+        print(f"⚠️  Could not load NIFTY 50 benchmark: {e}")
+
+    # 2. Fetch candle data for all watchlist symbols
+    watchlist_dfs: dict[str, pd.DataFrame] = {}
+    print(f"\nLoading historical daily candles for {len(stocks)} watchlist stocks...")
+    for sym in stocks:
+        try:
+            df = get_historical_candles(sym, period=period, interval=interval)
+            if df is not None and len(df) >= 230:
+                watchlist_dfs[sym] = df
+        except Exception:
+            pass
+
+    if not watchlist_dfs:
+        print("❌ Error: No valid historical candles available for swing strategy comparison.")
+        return {}
+
+    print(f" ✓ Loaded {len(watchlist_dfs)} / {len(stocks)} symbols into swing portfolio pool.")
+
+    # 3. Partition Out-of-Sample
+    _, out_sample_dfs = split_watchlist_dfs_by_time(watchlist_dfs, train_ratio=train_ratio)
+    test_start = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0])[:10]
+    test_end = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1])[:10]
+    print(f"📅 Out-of-Sample Test Window: {test_start} to {test_end}")
+
+    strategies = ["STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"]
+    strategy_results: dict[str, dict[str, Any]] = {}
+
+    print("\nExecuting backtest across all 4 strategies on identical out-of-sample candles...")
+    for strat in strategies:
+        tester = SwingPortfolioBacktester(
+            initial_capital=init_cap,
+            max_open_positions=int(config.SWING_MAX_POSITIONS),
+            max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
+            max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
+            max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+            max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+            max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 1000.0)),
+            trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+            trail_requires_profit_pct=float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05)),
+            stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+            target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+            target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+            min_adx=float(config.SWING_MIN_ADX),
+            min_rvol=float(config.SWING_MIN_RVOL),
+            max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 15)),
+            max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+            strategy_type=strat,
+        )
+        res = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+        strategy_results[strat] = res
+
+    # 4. Print Comparison Scorecard
+    print("\n" + "=" * 115)
+    print("📊 HEAD-TO-HEAD SWING STRATEGY COMPARISON SCORECARD")
+    print("=" * 115)
+    headers = [
+        f"{'Strategy':<20}",
+        f"{'ROI (%)':>9}",
+        f"{'Net P&L (₹)':>13}",
+        f"{'Post-Tax (₹)':>13}",
+        f"{'Trades':>7}",
+        f"{'Win Rate':>9}",
+        f"{'Profit Fac':>11}",
+        f"{'Max DD':>8}",
+        f"{'Sharpe':>7}",
+        f"{'Alpha vs NIFTY':>15}",
+    ]
+    print(" | ".join(headers))
+    print("-" * 115)
+
+    best_strat = None
+    best_roi = -float("inf")
+
+    for strat in strategies:
+        r = strategy_results[strat]
+        roi = r.get("roi_pct", 0.0)
+        net_pnl = r.get("net_pnl", 0.0)
+        post_tax = r.get("post_tax_pnl", 0.0)
+        trades_cnt = r.get("total_trades", 0)
+        wr = r.get("win_rate", 0.0)
+        pf = r.get("profit_factor", 0.0)
+        dd = r.get("max_drawdown_pct", 0.0)
+        sharpe = r.get("annualized_sharpe", 0.0)
+        alpha = r.get("alpha_pct", 0.0)
+
+        roi_str = f"{roi:+.2f}%"
+        pnl_str = f"₹{net_pnl:+,.2f}"
+        tax_str = f"₹{post_tax:+,.2f}"
+        wr_str = f"{wr:.1f}%"
+        pf_str = f"{pf:.2f}"
+        dd_str = f"{dd:.2f}%"
+        sharpe_str = f"{sharpe:.2f}"
+        alpha_str = f"{alpha:+.2f}%"
+
+        row = [
+            f"{strat:<20}",
+            f"{roi_str:>9}",
+            f"{pnl_str:>13}",
+            f"{tax_str:>13}",
+            f"{trades_cnt:>7}",
+            f"{wr_str:>9}",
+            f"{pf_str:>11}",
+            f"{dd_str:>8}",
+            f"{sharpe_str:>7}",
+            f"{alpha_str:>15}",
+        ]
+        print(" | ".join(row))
+
+        if roi > best_roi:
+            best_roi = roi
+            best_strat = strat
+
+    print("=" * 115)
+    if best_strat:
+        print(f"⭐ TOP PERFORMING STRATEGY: {best_strat} (ROI: {best_roi:+.2f}%)")
+    print("=" * 115)
+
+    return strategy_results
