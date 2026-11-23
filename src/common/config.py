@@ -265,7 +265,7 @@ TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))
 
 # Swing Momentum Configuration (Segregated CNC Delivery Portfolio)
 SWING_ENABLED = bool(swing_cfg.get("enabled", True))
-SWING_MODE = str(swing_cfg.get("mode", "PAPER")).upper()
+SWING_MODE = str(swing_cfg.get("mode", TRADING_MODE)).upper()
 SWING_CAPITAL_BUDGET = float(swing_cfg.get("capital_budget", 100000.0))
 SWING_MAX_POSITIONS = int(swing_cfg.get("max_positions", 5))
 SWING_MAX_SECTOR_POSITIONS = int(swing_cfg.get("max_sector_allocation", 2))

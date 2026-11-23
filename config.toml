@@ -35,7 +35,8 @@
 # - "intraday" : Secondary Engine. 15-minute intraday scalper (MIS). Max 1 trade per day.
 primary_engine = "swing"
 
-# Execution Mode: "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
+# Master Execution Mode: "PAPER" (virtual simulation) or "LIVE" (real Zerodha orders)
+# Unified master setting controlling all trading engines (Swing CNC Delivery and Intraday MIS).
 mode = "PAPER"
 
 # Historical & Real-Time Candle Data Feed:
@@ -227,9 +228,9 @@ telegram_enabled = true
 # ==============================================================================
 # Operates independently with segregated capital and delivery orders (CNC).
 # Intraday 15:15 MIS square-off will NEVER touch CNC positions!
+# Execution mode ("PAPER" or "LIVE") is controlled globally by [trading].mode.
 [swing]
 enabled = true
-mode = "PAPER"                     # "PAPER" (virtual simulation) or "LIVE" (real Zerodha CNC delivery orders)
 
 # --- 5.1 Capital Allocation, Slots & Risk Governance ---
 capital_budget = 20000.0           # Dedicated swing capital in INR (₹20,000 systematic allocation)
