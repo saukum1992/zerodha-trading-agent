@@ -21,9 +21,12 @@ if TOML_PATH.exists():
         print(f"[Warning] Could not parse config.toml: {e}")
 
 trading_cfg = toml_config.get("trading", {})
-risk_cfg = toml_config.get("risk", {})
+intraday_cfg = toml_config.get("intraday", {})
+risk_cfg = toml_config.get("risk", intraday_cfg.get("risk", {}))
 alerts_cfg = toml_config.get("alerts", {})
-institutional_cfg = toml_config.get("institutional", {})
+institutional_cfg = toml_config.get(
+    "institutional", intraday_cfg.get("institutional", {})
+)
 swing_cfg = toml_config.get("swing", toml_config.get("longterm", {}))
 longterm_cfg = swing_cfg
 
@@ -189,9 +192,21 @@ TOTP_KEY = os.getenv("ZERODHA_TOTP_KEY", "").strip()
 TRADING_MODE = trading_cfg.get("mode", "PAPER").upper()
 PRIMARY_ENGINE = trading_cfg.get("primary_engine", "swing").lower()
 DATA_SOURCE = trading_cfg.get("data_source", "zerodha").lower()
-STRATEGY = trading_cfg.get("strategy", "ensemble").lower()
-CANDLE_INTERVAL = trading_cfg.get("candle_interval", "15m")
-LOOKBACK_PERIOD = trading_cfg.get("lookback_period", "1mo")
+STRATEGY = str(
+    intraday_cfg.get(
+        "strategy_type",
+        intraday_cfg.get(
+            "strategy",
+            trading_cfg.get("strategy_type", trading_cfg.get("strategy", "ensemble")),
+        ),
+    )
+).lower()
+CANDLE_INTERVAL = str(
+    intraday_cfg.get("candle_interval", trading_cfg.get("candle_interval", "15m"))
+)
+LOOKBACK_PERIOD = str(
+    intraday_cfg.get("lookback_period", trading_cfg.get("lookback_period", "1mo"))
+)
 POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
 USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", True))
 PAPER_SLIPPAGE_PCT = float(trading_cfg.get("paper_slippage_pct", 0.0005))
@@ -204,7 +219,7 @@ DAILY_BUDGET = float(risk_cfg.get("daily_budget", 100000.0))
 MAX_DAILY_LOSS = float(risk_cfg.get("max_daily_loss", 2000.0))
 MAX_RISK_PER_TRADE = float(risk_cfg.get("max_risk_per_trade", 1000.0))
 STOP_LOSS_PCT = float(risk_cfg.get("stop_loss_pct", 0.015))
-TARGET_PCT = float(risk_cfg.get("target_pct", 0.030))
+TARGET_PCT = float(risk_cfg.get("take_profit_pct", risk_cfg.get("target_pct", 0.030)))
 TRAILING_STOP_LOSS = bool(risk_cfg.get("trailing_stop_loss", True))
 TRAILING_TRIGGER_PCT = float(risk_cfg.get("trailing_trigger_pct", 0.015))
 MAX_OPEN_POSITIONS = int(risk_cfg.get("max_open_positions", 1))
@@ -236,9 +251,13 @@ TIME_OF_DAY_TARGET_DECAY = bool(institutional_cfg.get("time_of_day_target_decay"
 # Institutional Quantitative Enhancements
 USE_VWAP_FILTER = bool(institutional_cfg.get("use_vwap_filter", True))
 USE_ADX_FILTER = bool(institutional_cfg.get("use_adx_filter", True))
-ADX_THRESHOLD = float(institutional_cfg.get("adx_threshold", 22.0))
+ADX_THRESHOLD = float(
+    institutional_cfg.get("min_adx", institutional_cfg.get("adx_threshold", 22.0))
+)
 USE_VOLUME_FILTER = bool(institutional_cfg.get("use_volume_filter", True))
-VOLUME_MULTIPLIER = float(institutional_cfg.get("volume_multiplier", 1.25))
+VOLUME_MULTIPLIER = float(
+    institutional_cfg.get("min_rvol", institutional_cfg.get("volume_multiplier", 1.25))
+)
 USE_MARKET_REGIME = bool(institutional_cfg.get("use_market_regime", True))
 BENCHMARK_INDEX = str(institutional_cfg.get("benchmark_index", "NIFTY 50"))
 USE_ATR_VOLATILITY_SIZING = bool(institutional_cfg.get("use_atr_volatility_sizing", True))
@@ -268,7 +287,9 @@ SWING_ENABLED = bool(swing_cfg.get("enabled", True))
 SWING_MODE = str(swing_cfg.get("mode", TRADING_MODE)).upper()
 SWING_CAPITAL_BUDGET = float(swing_cfg.get("capital_budget", 100000.0))
 SWING_MAX_POSITIONS = int(swing_cfg.get("max_positions", 5))
-SWING_MAX_SECTOR_POSITIONS = int(swing_cfg.get("max_sector_allocation", 2))
+SWING_MAX_SECTOR_POSITIONS = int(
+    swing_cfg.get("max_sector_allocation", MAX_SECTOR_ALLOCATION)
+)
 SWING_MAX_CONGLOMERATE_POSITIONS = int(swing_cfg.get("max_conglomerate_allocation", 1))
 SWING_MAX_ALLOCATION_PER_STOCK = float(swing_cfg.get("max_allocation_per_stock", 0.20))
 SWING_MAX_PORTFOLIO_RISK_PCT = float(swing_cfg.get("max_portfolio_risk_pct", 0.03))
