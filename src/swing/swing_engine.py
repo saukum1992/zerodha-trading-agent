@@ -70,6 +70,15 @@ class SwingTradingEngine:
         self.candle_interval = str(config.SWING_CANDLE_INTERVAL)
         self.max_portfolio_risk_pct = float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.03))
         self.max_daily_loss = float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0))
+        self.min_dist_to_52w_high_pct = float(
+            getattr(config, "SWING_MIN_DIST_TO_52W_HIGH_PCT", 0.80)
+        )
+        self.min_dist_from_52w_low_pct = float(
+            getattr(config, "SWING_MIN_DIST_FROM_52W_LOW_PCT", 0.15)
+        )
+        self.sma_200_slope_positive = bool(getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True))
+        self.min_daily_turnover_cr = float(getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0))
+        self.max_holding_days = int(getattr(config, "SWING_MAX_HOLDING_DAYS", 30))
         self.kill_switch_triggered = False
         self.kill_reason = ""
         self._reg_feed_alert_timestamps: dict[str, float] = {}
@@ -212,21 +221,55 @@ class SwingTradingEngine:
         adx_pass = curr_adx >= self.min_adx
         rvol_pass = rvol >= self.min_rvol
 
+        # 6. Minervini Stage 2 Template: 52-Week High & Low Proximity
+        high_52w = float(high.max())
+        low_52w = float(df["Low"].min())
+        dist_to_52w_high = curr_close / high_52w if high_52w > 0 else 0.0
+        dist_from_52w_low = (curr_close - low_52w) / low_52w if low_52w > 0 else 0.0
+        within_52w_high = dist_to_52w_high >= self.min_dist_to_52w_high_pct
+        above_52w_low = dist_from_52w_low >= self.min_dist_from_52w_low_pct
+
+        # 7. 200-Day SMA Slope (Flat or rising over last 20 sessions)
+        sma_200_series = close.rolling(200).mean()
+        if self.sma_200_slope_positive and len(sma_200_series.dropna()) >= 20:
+            sma_200_20d = float(sma_200_series.dropna().iloc[-20])
+            sma_200_slope_pass = sma_200 >= sma_200_20d * 0.995
+        else:
+            sma_200_slope_pass = True
+
+        # 8. Delivery Liquidity / Turnover Floor (20-day average daily turnover in INR)
+        turnover_20d = (
+            float((close * volume).iloc[-20:].mean())
+            if len(df) >= 20
+            else float(curr_close * curr_volume)
+        )
+        turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
+        turnover_pass = turnover_20d >= turnover_floor
+
         # Composite Conviction Scoring (0 to 100)
         score = 0.0
         if is_stage_2:
-            score += 35.0
+            score += 30.0
         if is_breakout:
-            score += 25.0
+            score += 20.0
         score += min(15.0, (curr_adx / 25.0) * 15.0) if adx_pass else 5.0
         score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
         score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+        if within_52w_high and above_52w_low:
+            score += 5.0
+        if sma_200_slope_pass:
+            score += 5.0
 
         return {
             "current_price": round(curr_close, 2),
             "ema_50": round(curr_ema_50, 2),
             "sma_200": round(sma_200, 2),
             "high_20d": round(high_20d, 2),
+            "high_52w": round(high_52w, 2),
+            "low_52w": round(low_52w, 2),
+            "dist_to_52w_high": round(dist_to_52w_high, 2),
+            "dist_from_52w_low": round(dist_from_52w_low, 2),
+            "turnover_20d_cr": round(turnover_20d / 10_000_000.0, 2),
             "rvol": rvol,
             "adx": round(curr_adx, 1),
             "rs_alpha": round(rs_alpha, 2),
@@ -235,8 +278,22 @@ class SwingTradingEngine:
             "adx_pass": adx_pass,
             "rvol_pass": rvol_pass,
             "rs_pass": rs_pass,
+            "within_52w_high": within_52w_high,
+            "above_52w_low": above_52w_low,
+            "sma_200_slope_pass": sma_200_slope_pass,
+            "turnover_pass": turnover_pass,
             "conviction_score": round(min(100.0, score), 1),
-            "qualifies": is_stage_2 and is_breakout and adx_pass and rvol_pass and rs_pass,
+            "qualifies": (
+                is_stage_2
+                and is_breakout
+                and adx_pass
+                and rvol_pass
+                and rs_pass
+                and within_52w_high
+                and above_52w_low
+                and sma_200_slope_pass
+                and turnover_pass
+            ),
         }
 
     def scan_watchlist(self) -> list[dict[str, Any]]:
@@ -623,6 +680,22 @@ class SwingTradingEngine:
                 else:
                     trail_hit = True
 
+            # Calculate holding period (days) for Time-Stop evaluation
+            holding_days = 0
+            entry_time_str = str(pos.get("entry_time") or pos.get("entry_date") or "")
+            if entry_time_str:
+                try:
+                    entry_dt = datetime.fromisoformat(entry_time_str.split()[0]).date()
+                    holding_days = max(0, (datetime.now(IST).date() - entry_dt).days)
+                except Exception:
+                    pass
+
+            time_stop_hit = False
+            if self.max_holding_days > 0 and holding_days >= self.max_holding_days:
+                # If position has not reached Target 1 and return is flat/stagnant (< +5% gain)
+                if not pos.get("target_1_hit") and curr_price < entry_price * 1.05:
+                    time_stop_hit = True
+
             exit_reason = None
             active_sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
             if critical_risk:
@@ -661,6 +734,8 @@ class SwingTradingEngine:
                 exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
             elif curr_price >= float(pos["target_2"]):
                 exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+            elif time_stop_hit:
+                exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
 
             if exit_reason:
                 print(

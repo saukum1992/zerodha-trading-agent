@@ -283,6 +283,11 @@ SWING_MIN_ADX = float(swing_cfg.get("min_adx", 20.0))
 SWING_MIN_RVOL = float(swing_cfg.get("min_rvol", 1.3))
 SWING_CANDLE_INTERVAL = str(swing_cfg.get("candle_interval", "1d"))
 SWING_LOOKBACK_PERIOD = str(swing_cfg.get("lookback_period", "1y"))
+SWING_MIN_DIST_TO_52W_HIGH_PCT = float(swing_cfg.get("min_dist_to_52w_high_pct", 0.80))
+SWING_MIN_DIST_FROM_52W_LOW_PCT = float(swing_cfg.get("min_dist_from_52w_low_pct", 0.15))
+SWING_SMA_200_SLOPE_POSITIVE = bool(swing_cfg.get("sma_200_slope_positive", True))
+SWING_MIN_DAILY_TURNOVER_CR = float(swing_cfg.get("min_daily_turnover_cr", 1.0))
+SWING_MAX_HOLDING_DAYS = int(swing_cfg.get("max_holding_days", 30))
 
 # Backwards-compatibility aliases for legacy references
 LONGTERM_ENABLED = SWING_ENABLED
