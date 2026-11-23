@@ -225,3 +225,36 @@ def calculate_bollinger_bands(
     upper = mid + (num_std * std)
     lower = mid - (num_std * std)
     return upper, mid, lower
+
+
+def calculate_rsi(data: pd.Series | pd.DataFrame, period: int = 14) -> pd.Series:
+    """
+    Calculates Relative Strength Index (RSI) using Wilder's exponential smoothing.
+    Works for any period (e.g. RSI(14) standard or RSI(2) for Connors mean-reversion).
+    Formula: RSI = 100 - (100 / (1 + RS)), where RS = avg_gain / avg_loss
+    """
+    close = data["Close"] if isinstance(data, pd.DataFrame) else data
+    if len(close) < period + 1:
+        return pd.Series(50.0, index=close.index)
+
+    delta = close.diff()
+    gain = delta.clip(lower=0.0)
+    loss = -delta.clip(upper=0.0)
+
+    # Wilder's exponential smoothing: alpha = 1 / period
+    alpha = 1.0 / period
+    avg_gain = gain.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=alpha, min_periods=period, adjust=False).mean()
+
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+
+    # Boundary conditions:
+    # If both avg_loss == 0 and avg_gain == 0 -> 50.0
+    # If zero loss and avg_gain > 0 -> 100.0
+    # If zero gain and avg_loss > 0 -> 0.0
+    both_zero = (avg_gain == 0) & (avg_loss == 0)
+    rsi = rsi.where(~((avg_loss == 0) & (avg_gain > 0)), 100.0)
+    rsi = rsi.where(~((avg_gain == 0) & (avg_loss > 0)), 0.0)
+    rsi = rsi.where(~both_zero, 50.0)
+    return rsi.fillna(50.0)

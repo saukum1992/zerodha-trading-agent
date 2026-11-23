@@ -183,6 +183,7 @@ class SwingPortfolioManager:
         conviction_score: float = 0.0,
         notes: str = "",
         gtt_id: str | None = None,
+        strategy: str = "STAGE2_BREAKOUT",
     ) -> dict[str, Any]:
         """Adds a newly executed swing position to the persistent portfolio."""
         clean_sym = symbol.upper().strip()
@@ -207,6 +208,7 @@ class SwingPortfolioManager:
             "conviction_score": round(conviction_score, 1),
             "gtt_id": gtt_id,
             "notes": notes,
+            "strategy": strategy,
         }
 
         portfolio[clean_sym] = pos_record

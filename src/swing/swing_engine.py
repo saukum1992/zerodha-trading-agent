@@ -17,7 +17,11 @@ from src.common import config
 from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
 from src.common.data_loader import get_historical_candles
 from src.common.events import is_market_open
-from src.common.indicators import calculate_adx, calculate_relative_strength
+from src.common.indicators import (
+    calculate_adx,
+    calculate_relative_strength,
+    calculate_rsi,
+)
 from src.common.market_regime import MarketRegimeDetector
 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 from src.common.order_manager import OrderManager, snap_to_tick
@@ -79,6 +83,13 @@ class SwingTradingEngine:
         self.sma_200_slope_positive = bool(getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True))
         self.min_daily_turnover_cr = float(getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0))
         self.max_holding_days = int(getattr(config, "SWING_MAX_HOLDING_DAYS", 30))
+        self.strategy_type = str(getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")).upper()
+        self.rsi2_entry_threshold = float(getattr(config, "SWING_RSI2_ENTRY_THRESHOLD", 10.0))
+        self.rsi2_exit_threshold = float(getattr(config, "SWING_RSI2_EXIT_THRESHOLD", 70.0))
+        self.rsi2_sma_exit_period = int(getattr(config, "SWING_RSI2_SMA_EXIT_PERIOD", 5))
+        self.rsi2_max_holding_days = int(getattr(config, "SWING_RSI2_MAX_HOLDING_DAYS", 7))
+        self.sector_rotation_top_n = int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 2))
+        self.sector_rotation_min_rs = float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0))
         self.kill_switch_triggered = False
         self.kill_reason = ""
         self._reg_feed_alert_timestamps: dict[str, float] = {}
@@ -246,6 +257,20 @@ class SwingTradingEngine:
         turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
         turnover_pass = turnover_20d >= turnover_floor
 
+        # 9. Strategy 2: Larry Connors 2-Period RSI Mean-Reversion Indicators
+        rsi2_series = calculate_rsi(df, period=2)
+        curr_rsi2 = float(rsi2_series.iloc[-1]) if not rsi2_series.empty else 50.0
+        sma_5_series = close.rolling(self.rsi2_sma_exit_period).mean()
+        curr_sma_5 = (
+            float(sma_5_series.iloc[-1]) if len(df) >= self.rsi2_sma_exit_period else curr_close
+        )
+        is_rsi2_setup = (
+            (curr_close > sma_200)
+            and (curr_close < curr_sma_5)
+            and (curr_rsi2 <= self.rsi2_entry_threshold)
+            and turnover_pass
+        )
+
         # Composite Conviction Scoring (0 to 100)
         score = 0.0
         if is_stage_2:
@@ -264,6 +289,7 @@ class SwingTradingEngine:
             "current_price": round(curr_close, 2),
             "ema_50": round(curr_ema_50, 2),
             "sma_200": round(sma_200, 2),
+            "sma_5": round(curr_sma_5, 2),
             "high_20d": round(high_20d, 2),
             "high_52w": round(high_52w, 2),
             "low_52w": round(low_52w, 2),
@@ -272,9 +298,11 @@ class SwingTradingEngine:
             "turnover_20d_cr": round(turnover_20d / 10_000_000.0, 2),
             "rvol": rvol,
             "adx": round(curr_adx, 1),
+            "rsi2": round(curr_rsi2, 1),
             "rs_alpha": round(rs_alpha, 2),
             "is_stage_2": is_stage_2,
             "is_breakout": is_breakout,
+            "is_rsi2_setup": is_rsi2_setup,
             "adx_pass": adx_pass,
             "rvol_pass": rvol_pass,
             "rs_pass": rs_pass,
@@ -298,18 +326,54 @@ class SwingTradingEngine:
 
     def scan_watchlist(self) -> list[dict[str, Any]]:
         """
-        Scans all stocks in stocks.md for Stage 2 Swing Momentum setups.
+        Scans all stocks in stocks.md for swing trade setups:
+          - STAGE2_BREAKOUT: Stage 2 Momentum Breakouts
+          - RSI2_MEAN_REVERSION: Larry Connors RSI(2) oversold bounce in 200-SMA bull trend
+          - SECTOR_ROTATION: Top leading sector momentum rotation setups
+          - MULTI_STRATEGY: Evaluates both breakout/rotation and RSI(2) mean-reversion setups
         Filters out any stocks with active critical regulatory red flags.
         Returns ranked list of candidate setups.
         """
         print(f"\n{'=' * 75}")
-        print("📈 [SWING SCAN] Screening Watchlist for Stage 2 Momentum Trend-Following")
+        print(f"📈 [SWING SCAN] Screening Watchlist (Strategy: {self.strategy_type})")
         print(
             f"   Timeframe: {self.candle_interval} | Min ADX: {self.min_adx} | Min RVol: {self.min_rvol}x | Mode: {self.mode}"
         )
         print(f"{'=' * 75}")
 
         bench_df = self._get_benchmark_candles()
+
+        # Compute Sector Relative Strength Rankings for Sector Rotation Strategy
+        leading_sectors: set[str] = set()
+        sector_rs_rankings: dict[str, float] = {}
+        if self.strategy_type in ("SECTOR_ROTATION", "MULTI_STRATEGY"):
+            sector_scores: dict[str, list[float]] = {}
+            for symbol in self.watchlist:
+                clean_sym = symbol.upper().strip()
+                sec = config.KNOWN_SECTOR_MAP.get(clean_sym, "")
+                if sec:
+                    df_sec = self.fetch_daily_candles(clean_sym)
+                    if df_sec is not None and not df_sec.empty and bench_df is not None:
+                        rs = calculate_relative_strength(
+                            stock_df=df_sec,
+                            benchmark_df=bench_df,
+                            window=min(60, len(df_sec) - 2),
+                        )
+                        sector_scores.setdefault(sec, []).append(rs)
+            for sec, scores in sector_scores.items():
+                if scores:
+                    sector_rs_rankings[sec] = round(sum(scores) / len(scores), 2)
+            sorted_sectors = sorted(sector_rs_rankings.items(), key=lambda x: x[1], reverse=True)
+            leading_sectors = {
+                sec
+                for sec, avg_rs in sorted_sectors[: self.sector_rotation_top_n]
+                if avg_rs >= self.sector_rotation_min_rs
+            }
+            if leading_sectors:
+                print(
+                    f"🏆 [SECTOR ROTATION] Leading Outperforming Sectors: {', '.join(leading_sectors)}"
+                )
+
         candidates = []
 
         for symbol in self.watchlist:
@@ -333,18 +397,70 @@ class SwingTradingEngine:
             metrics["symbol"] = clean_sym
             metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
 
-            if metrics["qualifies"]:
+            stock_sector = config.KNOWN_SECTOR_MAP.get(clean_sym, "")
+            is_qualified = False
+            strat_label = "STAGE2_BREAKOUT"
+
+            if self.strategy_type == "STAGE2_BREAKOUT":
+                is_qualified = bool(metrics["qualifies"])
+                strat_label = "STAGE2_BREAKOUT"
+            elif self.strategy_type == "RSI2_MEAN_REVERSION":
+                is_qualified = bool(metrics["is_rsi2_setup"])
+                strat_label = "RSI2_MEAN_REVERSION"
+                if is_qualified:
+                    # Score RSI(2) mean reversion: lower RSI2 and higher distance above 200 SMA -> higher conviction
+                    sma_dist = (
+                        (metrics["current_price"] - metrics["sma_200"]) / metrics["sma_200"]
+                    ) * 50.0
+                    rsi_bonus = max(0.0, (10.0 - metrics["rsi2"])) * 3.0
+                    metrics["conviction_score"] = round(
+                        min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1
+                    )
+            elif self.strategy_type == "SECTOR_ROTATION":
+                is_in_leading = not leading_sectors or stock_sector in leading_sectors
+                is_qualified = bool(metrics["qualifies"]) and is_in_leading
+                strat_label = "SECTOR_ROTATION"
+                if is_qualified:
+                    metrics["conviction_score"] = min(100.0, metrics["conviction_score"] + 10.0)
+            elif self.strategy_type == "MULTI_STRATEGY":
+                if metrics["is_rsi2_setup"]:
+                    is_qualified = True
+                    strat_label = "RSI2_MEAN_REVERSION"
+                    sma_dist = (
+                        (metrics["current_price"] - metrics["sma_200"]) / metrics["sma_200"]
+                    ) * 50.0
+                    rsi_bonus = max(0.0, (10.0 - metrics["rsi2"])) * 3.0
+                    metrics["conviction_score"] = round(
+                        min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1
+                    )
+                elif metrics["qualifies"]:
+                    is_qualified = True
+                    if stock_sector in leading_sectors:
+                        strat_label = "SECTOR_ROTATION"
+                        metrics["conviction_score"] = min(100.0, metrics["conviction_score"] + 10.0)
+                    else:
+                        strat_label = "STAGE2_BREAKOUT"
+
+            metrics["strategy"] = strat_label
+            metrics["sector"] = stock_sector
+
+            if is_qualified:
                 candidates.append(metrics)
-                status_icon = "🔥 [MOMENTUM BUY SETUP]"
+                if strat_label == "RSI2_MEAN_REVERSION":
+                    status_icon = "🌊 [RSI(2) OVERSOLD BOUNCE]"
+                elif strat_label == "SECTOR_ROTATION":
+                    status_icon = "👑 [SECTOR LEADER BUY]"
+                else:
+                    status_icon = "🔥 [MOMENTUM BUY SETUP]"
             elif metrics["is_stage_2"]:
                 status_icon = "👀 [STAGE 2 WATCH]"
             else:
                 status_icon = "⚪ [CONSOLIDATION]"
 
             print(
-                f"{status_icon:<24} {clean_sym:<10} CMP: ₹{metrics['current_price']:<9,.2f} "
+                f"{status_icon:<26} {clean_sym:<10} CMP: ₹{metrics['current_price']:<9,.2f} "
                 f"50-EMA: ₹{metrics['ema_50']:<8,.2f} RVol: {metrics['rvol']:<4.2f}x "
-                f"ADX: {metrics['adx']:<4.1f} RS: {metrics['rs_alpha']:+5.1f}% Score: {metrics['conviction_score']}/100"
+                f"ADX: {metrics['adx']:<4.1f} RSI(2): {metrics['rsi2']:<4.1f} Score: {metrics['conviction_score']}/100"
             )
 
         # Sort qualified candidates by conviction score descending
@@ -696,46 +812,71 @@ class SwingTradingEngine:
                 if not pos.get("target_1_hit") and curr_price < entry_price * 1.05:
                     time_stop_hit = True
 
+            pos_strat = pos.get("strategy", "STAGE2_BREAKOUT")
             exit_reason = None
             active_sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
-            if critical_risk:
-                exit_reason = (
-                    f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
+
+            if pos_strat == "RSI2_MEAN_REVERSION":
+                # Strategy 2: Larry Connors RSI(2) Mean-Reversion Exits
+                rsi2_series = calculate_rsi(df, period=2)
+                curr_rsi2 = float(rsi2_series.iloc[-1]) if not rsi2_series.empty else 50.0
+                sma_5 = (
+                    float(df["Close"].rolling(self.rsi2_sma_exit_period).mean().iloc[-1])
+                    if len(df) >= self.rsi2_sma_exit_period
+                    else curr_price
                 )
-            elif curr_price <= active_sl:
-                # Check broker net quantity first to avoid double-sell if GTT already executed
-                if self.order_mgr.kite is not None:
-                    broker_qty = self.order_mgr.get_broker_cnc_quantity(symbol)
-                    if broker_qty <= 0:
-                        print(
-                            f"ℹ️ [GTT Already Executed] Broker net quantity for {symbol} is 0. Position already exited on exchange."
-                        )
-                        if pos.get("gtt_id"):
-                            self.order_mgr.gtt_registry.remove_gtt(str(pos["gtt_id"]))
-                        trade = self.portfolio_mgr.close_position(
-                            symbol=symbol,
-                            exit_price=active_sl,
-                            reason="GTT Stop-Loss Executed at Broker",
-                        )
-                        if trade:
-                            exit_actions.append(trade)
-                        send_telegram_alert(
-                            f"ℹ️ *[GTT EXECUTED AT BROKER — {self.mode}]*\n"
-                            f"Broker quantity for `{symbol}` is 0. Position closed in portfolio."
-                        )
-                        continue
-                exit_reason = (
-                    f"Breakeven Stop Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f})"
-                    if pos.get("target_1_hit")
-                    else f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
-                )
-            elif trail_hit:
-                # Trailing EMA exit applies when below 50-EMA (gated by profit hurdle if configured)
-                exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
-            elif curr_price >= float(pos["target_2"]):
-                exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
-            elif time_stop_hit:
-                exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
+
+                if critical_risk:
+                    exit_reason = (
+                        f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
+                    )
+                elif curr_price <= active_sl:
+                    exit_reason = f"RSI(2) Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+                elif curr_price >= sma_5:
+                    exit_reason = f"RSI(2) Mean-Reversion Target Hit (Close ₹{curr_price:,.2f} >= 5-SMA ₹{sma_5:,.2f})"
+                elif curr_rsi2 >= self.rsi2_exit_threshold:
+                    exit_reason = f"RSI(2) Overbought Target Hit (RSI(2) {curr_rsi2:.1f} >= {self.rsi2_exit_threshold:.1f})"
+                elif self.rsi2_max_holding_days > 0 and holding_days >= self.rsi2_max_holding_days:
+                    exit_reason = f"RSI(2) Time-Stop Hit (Held {holding_days} days >= {self.rsi2_max_holding_days} days)"
+            else:
+                if critical_risk:
+                    exit_reason = (
+                        f"Emergency Regulatory Exit: {reg_risk.get('reason', 'Critical red flag')}"
+                    )
+                elif curr_price <= active_sl:
+                    # Check broker net quantity first to avoid double-sell if GTT already executed
+                    if self.order_mgr.kite is not None:
+                        broker_qty = self.order_mgr.get_broker_cnc_quantity(symbol)
+                        if broker_qty <= 0:
+                            print(
+                                f"ℹ️ [GTT Already Executed] Broker net quantity for {symbol} is 0. Position already exited on exchange."
+                            )
+                            if pos.get("gtt_id"):
+                                self.order_mgr.gtt_registry.remove_gtt(str(pos["gtt_id"]))
+                            trade = self.portfolio_mgr.close_position(
+                                symbol=symbol,
+                                exit_price=active_sl,
+                                reason="GTT Stop-Loss Executed at Broker",
+                            )
+                            if trade:
+                                exit_actions.append(trade)
+                            send_telegram_alert(
+                                f"ℹ️ *[GTT EXECUTED AT BROKER — {self.mode}]*\n"
+                                f"Broker quantity for `{symbol}` is 0. Position closed in portfolio."
+                            )
+                            continue
+                    exit_reason = (
+                        f"Breakeven Stop Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f})"
+                        if pos.get("target_1_hit")
+                        else f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
+                    )
+                elif trail_hit:
+                    # Trailing EMA exit applies when below 50-EMA (gated by profit hurdle if configured)
+                    exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
+                elif curr_price >= float(pos["target_2"]):
+                    exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+                elif time_stop_hit:
+                    exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
 
             if exit_reason:
                 print(
@@ -795,7 +936,11 @@ class SwingTradingEngine:
                     "highest_price": round(highest_price, 2),
                     "trail_ema": round(ema_50, 2),
                 }
-                if curr_price >= float(pos["target_1"]) and not pos.get("target_1_hit"):
+                if (
+                    pos_strat != "RSI2_MEAN_REVERSION"
+                    and curr_price >= float(pos["target_1"])
+                    and not pos.get("target_1_hit")
+                ):
                     # Scale out 50% if quantity >= 2
                     half_qty = pos["quantity"] // 2
                     scale_out_success = False
@@ -992,8 +1137,10 @@ class SwingTradingEngine:
                 )
                 continue
 
-            # 4. Relative Strength Floor (RS > 0)
-            if cand.get("rs_alpha", 0.0) <= 0.0:
+            pos_strat = cand.get("strategy", "STAGE2_BREAKOUT")
+
+            # 4. Relative Strength Floor (RS > 0 for Breakout / Sector Rotation)
+            if pos_strat != "RSI2_MEAN_REVERSION" and cand.get("rs_alpha", 0.0) <= 0.0:
                 print(
                     f"[Swing RS Gate] {symbol} RS alpha {cand.get('rs_alpha', 0.0):+.1f}% <= 0.0 (RS floor breached). Skipping."
                 )
@@ -1016,11 +1163,18 @@ class SwingTradingEngine:
                 print(f"[Swing Risk Gate] Cannot open {symbol}: {reason}")
                 continue
 
-            # Calculate SL and Targets
-            stop_loss = round(curr_price * (1.0 - self.stop_loss_pct), 2)
-            trail_ema = cand["ema_50"]
-            target_1 = round(curr_price * (1.0 + self.target_1_pct), 2)
-            target_2 = round(curr_price * (1.0 + self.target_2_pct), 2)
+            # Calculate SL and Targets based on strategy
+            if pos_strat == "RSI2_MEAN_REVERSION":
+                sl_pct = min(self.stop_loss_pct, 0.05)
+                stop_loss = round(curr_price * (1.0 - sl_pct), 2)
+                trail_ema = round(curr_price * 0.98, 2)
+                target_1 = round(curr_price * 1.05, 2)
+                target_2 = round(curr_price * 1.08, 2)
+            else:
+                stop_loss = round(curr_price * (1.0 - self.stop_loss_pct), 2)
+                trail_ema = cand["ema_50"]
+                target_1 = round(curr_price * (1.0 + self.target_1_pct), 2)
+                target_2 = round(curr_price * (1.0 + self.target_2_pct), 2)
 
             # 4. Aggregate Portfolio Risk Cap Gate
             cand_risk = round((curr_price - stop_loss) * quantity, 2)
@@ -1044,7 +1198,7 @@ class SwingTradingEngine:
                 target_price=target_1,
                 sector=cand_sector,
                 conviction_score=cand.get("conviction_score", 75.0),
-                reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
+                reason=f"{pos_strat} (Score: {cand.get('conviction_score', 75.0):.1f})",
                 idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
             )
 
@@ -1080,7 +1234,7 @@ class SwingTradingEngine:
                 target_price=target_1,
                 sector=cand_sector,
                 conviction_score=cand.get("conviction_score", 75.0),
-                reason=f"Stage 2 Breakout (Score: {cand.get('conviction_score', 75.0):.1f})",
+                reason=f"{pos_strat} (Score: {cand.get('conviction_score', 75.0):.1f})",
                 idempotency_key=str(cand.get("candle_timestamp") or cand.get("date") or ""),
             )
             if not ok_buy or fill_quantity <= 0:
@@ -1090,11 +1244,28 @@ class SwingTradingEngine:
                 continue
 
             # Recompute stop and targets from actual fill price (reflecting slippage & partial fill)
-            actual_stop_loss = snap_to_tick(entry_fill_price * (1.0 - self.stop_loss_pct))
-            actual_target_1 = snap_to_tick(entry_fill_price * (1.0 + self.target_1_pct))
-            actual_target_2 = snap_to_tick(entry_fill_price * (1.0 + self.target_2_pct))
+            if pos_strat == "RSI2_MEAN_REVERSION":
+                sl_pct = min(self.stop_loss_pct, 0.05)
+                actual_stop_loss = snap_to_tick(entry_fill_price * (1.0 - sl_pct))
+                actual_target_1 = snap_to_tick(entry_fill_price * 1.05)
+                actual_target_2 = snap_to_tick(entry_fill_price * 1.08)
+            else:
+                actual_stop_loss = snap_to_tick(entry_fill_price * (1.0 - self.stop_loss_pct))
+                actual_target_1 = snap_to_tick(entry_fill_price * (1.0 + self.target_1_pct))
+                actual_target_2 = snap_to_tick(entry_fill_price * (1.0 + self.target_2_pct))
+
             actual_trade_cost = round(entry_fill_price * fill_quantity, 2)
             actual_risk = round((entry_fill_price - actual_stop_loss) * fill_quantity, 2)
+
+            notes_str = (
+                f"RSI(2) Mean Reversion | RSI {cand.get('rsi2', 0.0):.1f} | 5-SMA ₹{cand.get('sma_5', 0.0):.2f}"
+                if pos_strat == "RSI2_MEAN_REVERSION"
+                else (
+                    f"Sector Rotation ({cand.get('sector', cand_sector)}) | RS {cand.get('rs_alpha', 0.0):+0.1f}% | RVol {cand.get('rvol', 1.0)}x"
+                    if pos_strat == "SECTOR_ROTATION"
+                    else f"Stage 2 Breakout | ADX {cand['adx']} | RVol {cand['rvol']}x | RS {cand['rs_alpha']:+0.1f}%"
+                )
+            )
 
             pos_record = self.portfolio_mgr.add_position(
                 symbol=symbol,
@@ -1106,7 +1277,8 @@ class SwingTradingEngine:
                 target_2=actual_target_2,
                 conviction_score=cand["conviction_score"],
                 gtt_id=gtt_id,
-                notes=f"Stage 2 Breakout | ADX {cand['adx']} | RVol {cand['rvol']}x | RS {cand['rs_alpha']:+0.1f}%",
+                strategy=pos_strat,
+                notes=notes_str,
             )
             new_entries.append(pos_record)
 

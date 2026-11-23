@@ -283,11 +283,22 @@ SWING_MIN_ADX = float(swing_cfg.get("min_adx", 20.0))
 SWING_MIN_RVOL = float(swing_cfg.get("min_rvol", 1.3))
 SWING_CANDLE_INTERVAL = str(swing_cfg.get("candle_interval", "1d"))
 SWING_LOOKBACK_PERIOD = str(swing_cfg.get("lookback_period", "1y"))
+SWING_STRATEGY_TYPE = str(swing_cfg.get("strategy_type", "STAGE2_BREAKOUT")).upper()
 SWING_MIN_DIST_TO_52W_HIGH_PCT = float(swing_cfg.get("min_dist_to_52w_high_pct", 0.80))
 SWING_MIN_DIST_FROM_52W_LOW_PCT = float(swing_cfg.get("min_dist_from_52w_low_pct", 0.15))
 SWING_SMA_200_SLOPE_POSITIVE = bool(swing_cfg.get("sma_200_slope_positive", True))
 SWING_MIN_DAILY_TURNOVER_CR = float(swing_cfg.get("min_daily_turnover_cr", 1.0))
 SWING_MAX_HOLDING_DAYS = int(swing_cfg.get("max_holding_days", 30))
+
+# Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters
+SWING_RSI2_ENTRY_THRESHOLD = float(swing_cfg.get("rsi2_entry_threshold", 10.0))
+SWING_RSI2_EXIT_THRESHOLD = float(swing_cfg.get("rsi2_exit_threshold", 70.0))
+SWING_RSI2_SMA_EXIT_PERIOD = int(swing_cfg.get("rsi2_sma_exit_period", 5))
+SWING_RSI2_MAX_HOLDING_DAYS = int(swing_cfg.get("rsi2_max_holding_days", 7))
+
+# Strategy 4: Sector Momentum Rotation Parameters
+SWING_SECTOR_ROTATION_TOP_N = int(swing_cfg.get("sector_rotation_top_n", 2))
+SWING_SECTOR_ROTATION_MIN_RS = float(swing_cfg.get("sector_rotation_min_rs", 0.0))
 
 # Backwards-compatibility aliases for legacy references
 LONGTERM_ENABLED = SWING_ENABLED
