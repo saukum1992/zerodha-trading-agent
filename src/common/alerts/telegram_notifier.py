@@ -1,6 +1,7 @@
 import html
 import os
 import re
+import time
 from datetime import datetime
 
 import pytz
@@ -25,6 +26,9 @@ class TelegramNotifier:
             self.enabled and self.bot_token and self.chat_id and self.chat_id != "ZeroTradeStockBot"
         )
         self.last_update_id = 0
+        self.start_timestamp = time.time()
+        if self.is_configured:
+            self.flush_updates()
 
     def send_message(self, message: str) -> bool:
         """
@@ -208,10 +212,37 @@ class TelegramNotifier:
 
         return results
 
+    def flush_updates(self) -> None:
+        """
+        Acknowledges and clears stale pending updates from before this session started.
+        Prevents old commands (e.g. /kill sent in a previous session) from triggering immediately.
+        """
+        if not self.is_configured:
+            return
+        try:
+            url = f"https://api.telegram.org/bot{self.bot_token}/getUpdates"
+            resp = requests.get(url, params={"offset": -1, "timeout": 0}, timeout=5).json()
+            if resp.get("ok"):
+                results = resp.get("result", [])
+                if results:
+                    latest_id = results[-1].get("update_id", 0)
+                    if latest_id:
+                        self.last_update_id = latest_id
+                        # Confirm acknowledgment to Telegram server
+                        requests.get(
+                            url,
+                            params={"offset": latest_id + 1, "timeout": 0},
+                            timeout=5,
+                        )
+        except Exception:
+            pass
+
     def poll_commands(self) -> list:
         """
         Polls Telegram getUpdates for new incoming commands sent by the authorized user.
-        STRICT SECURITY: Only messages from self.chat_id are accepted.
+        STRICT SECURITY:
+          1. Only messages from self.chat_id are accepted.
+          2. Only messages sent AFTER this session started (start_timestamp) are accepted.
         """
         if not self.is_configured:
             return []
@@ -227,12 +258,16 @@ class TelegramNotifier:
 
             if resp.get("ok"):
                 for upd in resp.get("result", []):
-                    self.last_update_id = upd.get("update_id", self.last_update_id)
+                    upd_id = upd.get("update_id", self.last_update_id)
+                    self.last_update_id = max(self.last_update_id, upd_id)
                     msg = upd.get("message")
                     if msg:
                         sender_id = str(msg.get("chat", {}).get("id", ""))
-                        # Authenticate sender against authorized chat ID
-                        if sender_id == str(self.chat_id):
+                        msg_date = msg.get("date", 0)
+                        # Authenticate sender and verify message was sent during the active session
+                        if sender_id == str(self.chat_id) and msg_date >= (
+                            self.start_timestamp - 5
+                        ):
                             text = msg.get("text", "").strip()
                             if text:
                                 commands.append(text)

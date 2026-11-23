@@ -1408,6 +1408,7 @@ class SwingTradingEngine:
           - Automatically pauses outside market hours and resumes at 9:15 AM IST
         """
         notifier = get_telegram_notifier()
+        notifier.flush_updates()
         print("\n" + "=" * 80)
         print("🚀 STARTING SWING MOMENTUM AGENT IN CONTINUOUS MODE")
         print(f"   Mode: {self.mode} (CNC Delivery) | Poll Interval: {poll_interval_seconds}s")
