@@ -209,14 +209,15 @@ min_adx = 20.0                     # Minimum Daily ADX(14) hurdle for strong tre
 min_rvol = 1.3                     # Minimum Relative Volume vs 50-day SMA Volume for breakout confirmation
 candle_interval = "1d"             # Daily candles for swing timeframe
 lookback_period = "1y"             # 1-year historical lookback for 50 EMA and 200 SMA calculation
-strategy_type = "MULTI_STRATEGY"   # Strategy: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", or "MULTI_STRATEGY"
+strategy_type = "STAGE2_BREAKOUT"  # Strategy: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", or "MULTI_STRATEGY"
 
 # --- CNC Specific Hardening & Minervini Stage 2 Filters ---
 min_dist_to_52w_high_pct = 0.80     # Price must be within 20% of 52-week high (momentum leaders)
 min_dist_from_52w_low_pct = 0.15    # Price must be at least 15% above 52-week low (stage 2 base)
 sma_200_slope_positive = true       # 200-day SMA must be flat or rising over the last 20 sessions
 min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily turnover for liquid delivery exits
-max_holding_days = 30               # Maximum holding period in days; exits stagnant positions (<5% gain)
+max_holding_days = 15               # Maximum holding period in days; exits stagnant positions (<5% gain)
+max_extension_pct = 0.10            # Maximum extension above 50-EMA (10%) to prevent chasing parabolic moves
 
 # --- Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters ---
 rsi2_entry_threshold = 10.0         # Daily RSI(2) <= 10 for extreme oversold dip entry in bull trend

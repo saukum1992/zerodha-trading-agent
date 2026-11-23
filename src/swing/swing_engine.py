@@ -83,6 +83,7 @@ class SwingTradingEngine:
         self.sma_200_slope_positive = bool(getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True))
         self.min_daily_turnover_cr = float(getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0))
         self.max_holding_days = int(getattr(config, "SWING_MAX_HOLDING_DAYS", 30))
+        self.max_extension_pct = float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10))
         self.strategy_type = str(getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")).upper()
         self.rsi2_entry_threshold = float(getattr(config, "SWING_RSI2_ENTRY_THRESHOLD", 10.0))
         self.rsi2_exit_threshold = float(getattr(config, "SWING_RSI2_EXIT_THRESHOLD", 70.0))
@@ -271,6 +272,9 @@ class SwingTradingEngine:
             and turnover_pass
         )
 
+        # 10. Overextension / Chase Filter (Close <= EMA_50 * (1 + max_extension_pct))
+        extension_pass = curr_close <= (curr_ema_50 * (1.0 + self.max_extension_pct))
+
         # Composite Conviction Scoring (0 to 100)
         score = 0.0
         if is_stage_2:
@@ -310,6 +314,7 @@ class SwingTradingEngine:
             "above_52w_low": above_52w_low,
             "sma_200_slope_pass": sma_200_slope_pass,
             "turnover_pass": turnover_pass,
+            "extension_pass": extension_pass,
             "conviction_score": round(min(100.0, score), 1),
             "qualifies": (
                 is_stage_2
@@ -321,6 +326,7 @@ class SwingTradingEngine:
                 and above_52w_low
                 and sma_200_slope_pass
                 and turnover_pass
+                and extension_pass
             ),
         }
 

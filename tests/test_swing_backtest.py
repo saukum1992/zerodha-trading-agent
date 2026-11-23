@@ -156,6 +156,7 @@ class TestSwingBacktest(unittest.TestCase):
             max_allocation_per_stock=0.20,
             max_portfolio_risk_pct=0.10,
             min_rvol=1.0,
+            max_extension_pct=0.50,
         )
         results = tester.run(watchlist_dfs)
 

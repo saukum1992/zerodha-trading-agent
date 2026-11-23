@@ -140,6 +140,7 @@ class SwingBacktester:
         rsi2_exit_threshold: float | None = None,
         rsi2_sma_exit_period: int | None = None,
         rsi2_max_holding_days: int | None = None,
+        max_extension_pct: float | None = None,
     ):
         self.initial_capital = float(initial_capital)
         self.trail_ema_period = int(trail_ema_period)
@@ -185,6 +186,11 @@ class SwingBacktester:
             max_holding_days
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
+        )
+        self.max_extension_pct = float(
+            max_extension_pct
+            if max_extension_pct is not None
+            else getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)
         )
         self.rsi2_entry_threshold = float(
             rsi2_entry_threshold
@@ -583,6 +589,7 @@ class SwingBacktester:
 
                 turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
                 turnover_pass = turnover_20d >= turnover_floor if turnover_20d > 0 else True
+                extension_pass = close_p <= (ema_50 * (1.0 + self.max_extension_pct))
 
                 qualifies_breakout = (
                     is_stage_2
@@ -594,6 +601,7 @@ class SwingBacktester:
                     and above_52w_low
                     and sma_200_slope_pass
                     and turnover_pass
+                    and extension_pass
                 )
 
                 is_rsi2 = (
@@ -835,6 +843,7 @@ class SwingPortfolioBacktester:
         rsi2_max_holding_days: int | None = None,
         sector_rotation_top_n: int | None = None,
         sector_rotation_min_rs: float | None = None,
+        max_extension_pct: float | None = None,
     ):
         self.initial_capital = float(initial_capital)
         self.max_open_positions = int(max_open_positions)
@@ -888,6 +897,11 @@ class SwingPortfolioBacktester:
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
+        self.max_extension_pct = float(
+            max_extension_pct
+            if max_extension_pct is not None
+            else getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)
+        )
         self.rsi2_entry_threshold = float(
             rsi2_entry_threshold
             if rsi2_entry_threshold is not None
@@ -937,6 +951,7 @@ class SwingPortfolioBacktester:
             sma_200_slope_positive=self.sma_200_slope_positive,
             min_daily_turnover_cr=self.min_daily_turnover_cr,
             max_holding_days=self.max_holding_days,
+            max_extension_pct=self.max_extension_pct,
             rsi2_entry_threshold=self.rsi2_entry_threshold,
             rsi2_exit_threshold=self.rsi2_exit_threshold,
             rsi2_sma_exit_period=self.rsi2_sma_exit_period,
@@ -1461,6 +1476,7 @@ class SwingPortfolioBacktester:
 
                     turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
                     turnover_pass = turnover_20d >= turnover_floor if turnover_20d > 0 else True
+                    extension_pass = close_p <= (ema_50 * (1.0 + self.max_extension_pct))
 
                     qualifies_breakout = (
                         is_stage_2
@@ -1472,6 +1488,7 @@ class SwingPortfolioBacktester:
                         and above_52w_low
                         and sma_200_slope_pass
                         and turnover_pass
+                        and extension_pass
                     )
 
                     is_rsi2 = (

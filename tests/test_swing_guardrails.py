@@ -265,6 +265,9 @@ class TestSwingGuardrails(unittest.TestCase):
         )
 
         engine = SwingTradingEngine(mode="PAPER")
+        engine.capital_budget = 100000.0
+        engine.max_portfolio_risk_pct = 0.03
+        engine.max_allocation_per_stock = 0.20
         # Candidate TCS: price 2000. Slot budget = min(20000, 90000) = 20000 -> qty = 10.
         # Initial SL = 2000 * 0.92 = 1840.
         # Cand risk = (2000 - 1840) * 10 = ₹1,600.
