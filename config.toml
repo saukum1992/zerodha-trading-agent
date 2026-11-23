@@ -1,11 +1,37 @@
 # ==============================================================================
 # 🛠️ Zerodha Trading Agent — Master Configuration (config.toml)
-# Edit your settings here. No need to pass runtime flags on the command line!
+# ==============================================================================
+# All runtime settings, risk rules, and strategy parameters are configured here.
+# Changes take effect on the next agent start or market cycle.
+#
+# Table of Contents:
+# ------------------------------------------------------------------------------
+# 1. [trading]       - Core Routing, Primary Engine & Execution Modes
+# 2. [risk]          - Intraday (MIS) Margin Allocation, Caps & Risk Limits
+# 3. [institutional] - Intraday Quantitative Gates & Microstructure Filters
+#    ├── 3.1 Macro & Market Regime Gatekeepers
+#    ├── 3.2 Technical Signal & Trend Confirmation
+#    ├── 3.3 Session Timing & Blackout Windows
+#    └── 3.4 Dynamic Volatility & Trade Management
+# 4. [alerts]        - Real-Time Telegram Notifications & Remote Control
+# 5. [swing]         - Swing Momentum Delivery Engine (CNC Delivery)
+#    ├── 5.1 Capital Allocation, Slots & Risk Governance
+#    ├── 5.2 Timeframe & Strategy Architecture
+#    ├── 5.3 Minervini Stage 2 Breakout Filters
+#    ├── 5.4 Stop-Loss, Exchange GTT & Profit Targets
+#    ├── 5.5 Strategy 2: Larry Connors RSI(2) Mean Reversion
+#    └── 5.6 Strategy 4: Sector Momentum Rotation
+# 6. [watchlist]     - Stock Universe & Asset Universe Mapping
 # ==============================================================================
 
+
+# ==============================================================================
+# 1. [trading] — Core Routing, Primary Engine & Execution Modes
+# ==============================================================================
 [trading]
 # Primary Strategy Architecture:
-# - "swing"    : PRIMARY RECOMMENDED ENGINE. Multi-day Stage 2 momentum breakouts (CNC delivery). Low turnover, zero 15:15 square-off panic, 20% flat STCG tax.
+# - "swing"    : PRIMARY RECOMMENDED ENGINE. Multi-day Stage 2 momentum breakouts (CNC delivery).
+#                Low turnover, zero 15:15 square-off panic, flat 20.0% STCG tax under Section 111A.
 # - "intraday" : Secondary Engine. 15-minute intraday scalper (MIS). Max 1 trade per day.
 primary_engine = "swing"
 
@@ -13,98 +39,123 @@ primary_engine = "swing"
 mode = "PAPER"
 
 # Historical & Real-Time Candle Data Feed:
-# - "zerodha" : Recommended. Direct exchange candles via Zerodha Kite Connect API (True NSE ticks, zero latency)
+# - "zerodha" : Recommended. Direct exchange candles via Zerodha Kite Connect API (true NSE ticks, zero latency)
 # - "yfinance": Public Yahoo Finance API (free fallback)
 data_source = "zerodha"
 
-# Strategy Engine:
+# Strategy Engine for Intraday (MIS):
 # - "ensemble"   : Recommended. SuperTrend + EMA Crossover + RSI in majority voting consensus.
 # - "supertrend" : ATR Trend-Following
 # - "rsi"        : RSI Oversold/Overbought Mean Reversion
 # - "ema"        : 9/21 Exponential Moving Average Crossover
 strategy = "ensemble"
 
-# Timeframe for Strategy Candles:
-# - "15m" : Recommended for intraday trading
+# Timeframe for Intraday Candles:
+# - "15m" : Recommended for intraday trading (filters intra-bar noise)
 # - "5m"  : Scalping
 # - "1h"  : Hourly trend
-# - "1d"  : Daily swing trading
 candle_interval = "15m"
 
-# Historical lookback period: "1mo", "3mo", "6mo", "1y", "2y"
+# Historical Lookback Period: "1mo", "3mo", "6mo", "1y", "2y"
 lookback_period = "1mo"
 
-# Polling interval in seconds during continuous live market hours loop
+# Polling Interval (in seconds) during continuous live market hours loop
 poll_interval_sec = 60
 
 # Dual-Filter News Gatekeeper:
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true
 
-# Realistic paper trading execution slippage (0.05% = 0.0005)
+# Realistic Paper Trading Execution Slippage (0.05% = 0.0005)
 paper_slippage_pct = 0.0005
 
+
+# ==============================================================================
+# 2. [risk] — Intraday (MIS) Margin Allocation, Caps & Risk Limits
+# ==============================================================================
 [risk]
-# Dynamic Portfolio Margin Allocation:
-# When true, the agent dynamically fetches your actual live available margin (net equity margin)
+# --- Dynamic Portfolio Margin Allocation ---
+# When true, dynamically fetches actual live available margin (net equity margin)
 # from Zerodha Kite Connect and uses it as the daily trading budget instead of a static number.
 use_live_portfolio_margin = true
 margin_utilization_pct = 0.90   # Deploy 90% of available margin (10% safety buffer for intraday MTM swings)
 
 # Intraday MIS Leverage Multiplier:
 # SEBI allows up to 5x leverage for MIS. Setting to 2.0x deploys a conservative 2x exposure
-# (e.g. ₹77k net cash x 2.0 = ~₹1,54,000 total exposure across 3 slots = ~₹51,300 per slot)
+# (e.g. ₹77k net cash x 2.0 = ~₹1,54,000 total exposure across slots)
 mis_leverage_multiplier = 2.0
 
 # Fallback daily budget in INR (used if Zerodha API is unreachable or in offline simulation)
 daily_budget = 100000.0
 
-# Automatic Kill-Switch: Halts all trading if today's net loss hits this amount in INR (calibrated 2x for ₹1.5L exposure)
+# --- Automatic Hard Kill-Switches ---
+# Halts all intraday trading if today's net loss hits this threshold in INR
 max_daily_loss = 2000.0
 
-# Maximum allowed capital loss on any single trade in INR
-# Calibrated to ₹1,000 for single-stock whole-margin deployment (allows deploying 100% cash margin while capping loss within ₹2,000 daily kill-switch)
+# Maximum allowed capital loss on any single intraday trade in INR
+# Calibrated for single-stock whole-margin deployment to cap loss within the daily kill-switch
 max_risk_per_trade = 1000.0
 
-# Pre-set Stop-Loss and Target percentages (Calibrated for 15m Intraday Reality)
-stop_loss_pct = 0.015       # 1.5% Stop-Loss below buy price
-target_pct = 0.030          # 3.0% Profit Target above buy price (1:2 Risk/Reward)
+# --- Intraday Stop-Loss & Target Thresholds ---
+stop_loss_pct = 0.015           # 1.5% Stop-Loss below buy price
+target_pct = 0.030              # 3.0% Profit Target above buy price (1:2 Risk/Reward)
 
 # Dynamic Trailing Stop-Loss:
-# Protects open profits by moving Stop-Loss upward as price rallies
-trailing_stop_loss = true   # Set to true to activate dynamic trailing stop-loss
-trailing_trigger_pct = 0.015 # Trail activates once position reaches +1.5% profit (allows intraday breathing room)
+trailing_stop_loss = true       # Set to true to activate dynamic trailing stop-loss
+trailing_trigger_pct = 0.015     # Trail activates once position reaches +1.5% profit
 
-# Maximum concurrent open positions (guarantees equal capital slicing)
+# --- Position & Frequency Caps ---
 # Capital concentrated into 1 slot for high-conviction sniper execution (only 1 trade at a time)
 max_open_positions = 1
 
 # Maximum intraday trades per day:
-# Strictly enforces the "1 trade per day" rule: after 1 entry is taken,
-# no further BUY orders are allowed for the rest of the day to eliminate overtrading and brokerage drag.
+# Strictly enforces the "1 trade per day" rule to eliminate overtrading and brokerage drag
 max_daily_trades = 1
 
-# Minimum Composite Conviction Hurdle (0 to 100):
-# Calibrated to 70.0 so setups with 2/3 consensus, institutional volume, VWAP support,
-# and strong ADX can qualify even when benchmark alpha is neutral.
+# Minimum Composite Conviction Hurdle (0.0 to 100.0):
+# Requires multi-indicator consensus, institutional volume, VWAP support, and ADX strength
 min_conviction_score = 70.0
 
+# Sort candidate BUY signals by Composite Conviction Score before deploying capital
+rank_by_conviction = true
+
+# --- Sector Concentration & Governance ---
 # Maximum allowed concurrent positions from the same industry sector
-# Prevents overexposure to a single sector (e.g., max 2 Auto or max 2 IT stocks)
 max_sector_allocation = 2
 
-# Sector Whitelist / Blacklist Governance:
 # Excludes chronic high-drag / whipsaw sectors from intraday trend following
-# Out-of-sample backtest evidence proved Telecom incurred 55% of all losses (-₹3,315 net P&L, 9.1% WR)
+# Out-of-sample backtest evidence proved Telecom incurred 55% of all intraday losses
 sector_blacklist = ["Telecommunications & Digital Infrastructure"]
 sector_whitelist = []
 
-# Conviction Ranking Engine:
-# When true, candidate BUY signals are evaluated and sorted by Composite Conviction Score
-# (Strategy Consensus + Relative Strength + News Sentiment + VWAP + RSI) before deploying capital
-rank_by_conviction = true
 
+# ==============================================================================
+# 3. [institutional] — Intraday Quantitative Gates & Microstructure Filters
+# ==============================================================================
 [institutional]
+# --- 3.1 Macro & Market Regime Gatekeepers ---
+# Analyzes the benchmark index (NIFTY 50 via Zerodha Kite) before individual stock execution.
+# Halts new long buys if the broader index is in a sharp intraday downtrend or opening gap-down.
+use_market_regime = true
+benchmark_index = "NIFTY 50"
+
+# India VIX Volatility Governor:
+# If India VIX > 22.0 (high market fear / volatile whipsaws), automatically cuts daily_budget
+# by 50% to shield capital from oversized drawdowns.
+use_vix_governor = true
+vix_symbol = "INDIA VIX"
+vix_threshold = 22.0
+vix_budget_reduction_pct = 0.50
+
+# Authoritative FII/DII Institutional Flow Gatekeeper:
+# Queries official NSE institutional flow data. In LIVE mode, fails closed if data is unavailable.
+use_fii_dii_flow = true
+
+# --- 3.2 Technical Signal & Trend Confirmation ---
+# Evaluates technical consensus signals strictly on closed candles (iloc[-2])
+# to prevent intra-bar repainting and false breakout whipsaws.
+use_closed_candles = true
+
 # Institutional VWAP Filter:
 # Only confirms BUY signals if the stock price is trading above its intraday VWAP.
 # Prevents buying into institutional distribution.
@@ -122,16 +173,24 @@ adx_threshold = 22.0
 use_volume_filter = true
 volume_multiplier = 1.25
 
-# Macro Market Regime Gatekeeper:
-# Analyzes the benchmark index (NIFTY 50 via Zerodha Kite) before individual stock execution.
-# Halts new long buys if the broader index is in a sharp intraday downtrend or severe opening gap-down.
-use_market_regime = true
-benchmark_index = "NIFTY 50"
+# Relative Strength (RS) vs Benchmark:
+# Boosts conviction for stocks displaying positive alpha / outperformance over NIFTY 50.
+use_relative_strength = true
 
+# --- 3.3 Session Timing & Blackout Windows (IST) ---
+# Enforces disciplined execution windows:
+# - Entry window: 09:45 to 14:15 IST (avoids opening 09:15-09:45 chaos and late afternoon unwinds)
+# - Midday Blackout (11:30 - 13:15 IST): Freezes new entries during low-volume lunch consolidation chop
+use_time_window_filter = true
+entry_start_time = "09:45"
+entry_end_time = "14:15"
+use_midday_blackout = true
+midday_blackout_start = "11:30"
+midday_blackout_end = "13:15"
+
+# --- 3.4 Dynamic Volatility & Trade Management ---
 # Volatility Parity Sizing (ATR Dynamic Risk):
 # Dynamically adjusts Stop-Loss and position size based on Average True Range (ATR).
-# High-beta stocks (e.g. ADANIENT) get wider SL and smaller quantity,
-# low-beta stocks get tighter SL and larger quantity, equalizing risk at ₹500.
 use_atr_volatility_sizing = true
 atr_sl_multiplier = 1.2        # SL distance = entry - (1.2 * ATR)
 atr_tp_multiplier = 2.0        # Target distance = entry + (2.0 * ATR)
@@ -146,89 +205,78 @@ breakeven_trigger_atr = 0.8
 breakeven_buffer_pct = 0.001
 
 # Volatility-Adjusted Target Sizing:
-# 1. Afternoon time-of-day decay: scales target distance down after 13:00 IST to match remaining session runway
-# 2. Upper Volatility Band Cap: caps Target 2 at 20-period Upper Bollinger Band (2.0 sigma) to prevent aiming beyond statistical exhaustion
+# 1. Afternoon time-of-day decay: scales target distance down after 13:00 IST
+# 2. Upper Volatility Band Cap: caps Target 2 at 20-period Upper Bollinger Band (2.0 sigma)
 use_volatility_adjusted_targets = true
 volatility_target_band_cap = true
 time_of_day_target_decay = true
 
-# Closed-Candle Signal Integrity:
-# Evaluates technical consensus signals on closed candles (iloc[-2]) to prevent
-# intra-bar repainting and false breakout whipsaws on 15m candles.
-use_closed_candles = true
 
-# Relative Strength (RS) vs Benchmark:
-# Boosts conviction for stocks displaying positive alpha / outperformance over NIFTY 50.
-use_relative_strength = true
-
-# Intraday Trading Time Windows & Midday Blackout (IST):
-# - Entry window: 09:45 to 14:15 IST
-# - Midday Blackout (11:30 - 13:15 IST): Freezes new entries during low-volume lunch consolidation chop
-use_time_window_filter = true
-entry_start_time = "09:45"
-entry_end_time = "14:15"
-use_midday_blackout = true
-midday_blackout_start = "11:30"
-midday_blackout_end = "13:15"
-
-# India VIX Volatility Governor:
-# Checks India VIX (INDIA VIX via Zerodha Kite). If VIX > 22.0 (high market fear / volatile whipsaws),
-# automatically cuts daily_budget by 50% to shield capital from oversized drawdowns.
-use_vix_governor = true
-vix_symbol = "INDIA VIX"
-vix_threshold = 22.0
-vix_budget_reduction_pct = 0.50
-
-# Authoritative FII/DII Institutional Flow Gatekeeper:
-# When enabled, queries official NSE institutional flow data.
-# In LIVE mode, if FII/DII flow fails to fetch or validate, fails closed and blocks new entries.
-use_fii_dii_flow = true
-
+# ==============================================================================
+# 4. [alerts] — Real-Time Telegram Notifications & Remote Control
+# ==============================================================================
 [alerts]
-# Real-time Telegram alerts for trade executions, exits, and kill-switch
-telegram_enabled = true    # Set to true after adding TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env
+# Sends real-time trade fills, trailing stop adjustments, target hits, and kill-switch triggers.
+# Also enables bidirectional remote commands (/status, /kill) via Telegram bot.
+# Configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env file.
+telegram_enabled = true
 
-[swing]
-# Swing Momentum Trend-Following Strategy
+
+# ==============================================================================
+# 5. [swing] — Swing Momentum Delivery Engine (CNC Delivery)
+# ==============================================================================
 # Operates independently with segregated capital and delivery orders (CNC).
 # Intraday 15:15 MIS square-off will NEVER touch CNC positions!
+[swing]
 enabled = true
 mode = "PAPER"                     # "PAPER" (virtual simulation) or "LIVE" (real Zerodha CNC delivery orders)
-capital_budget = 20000.0           # Dedicated swing capital in INR (₹20,000 monthly systematic allocation)
-max_positions = 2                  # Maximum 2 concurrent swing positions (₹10,000 per slot for high-conviction momentum leaders)
+
+# --- 5.1 Capital Allocation, Slots & Risk Governance ---
+capital_budget = 20000.0           # Dedicated swing capital in INR (₹20,000 systematic allocation)
+max_positions = 2                  # Maximum 2 concurrent swing positions (₹10,000 per slot)
 max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single stock (₹10,000 per position)
-max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of dedicated capital = ₹1,600 max portfolio open risk across 2 positions)
-max_daily_loss = 1000.0            # Daily loss kill-switch threshold for swing trading in INR (5% of ₹20k budget)
-stop_loss_pct = 0.08               # Initial stop-loss: 8.0% below buy price
+max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of dedicated capital = ₹1,600 max risk)
+max_daily_loss = 1000.0            # Daily loss kill-switch threshold for swing trading in INR (5% of budget)
+max_sector_allocation = 2          # Maximum concurrent swing positions within the same industry sector
+max_conglomerate_allocation = 1    # Maximum concurrent swing positions under the same parent conglomerate (e.g. Tata)
+
+# --- 5.2 Timeframe & Strategy Architecture ---
+candle_interval = "1d"             # Daily candles for swing timeframe
+lookback_period = "1y"             # 1-year historical lookback for 50 EMA and 200 SMA calculation
+strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+min_adx = 20.0                     # Minimum Daily ADX(14) hurdle for strong trend filter
+min_rvol = 1.3                     # Minimum Relative Volume vs 50-day SMA Volume for breakout confirmation
+
+# --- 5.3 Minervini Stage 2 Breakout Filters ---
+min_dist_to_52w_high_pct = 0.80     # Price must be within 20% of 52-week high (momentum leaders)
+min_dist_from_52w_low_pct = 0.15    # Price must be at least 15% above 52-week low (stage 2 base foundation)
+sma_200_slope_positive = true       # 200-day SMA must be flat or rising over the last 20 sessions
+min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily turnover for liquid delivery exits
+max_holding_days = 15               # Maximum holding period in days; cuts stagnant positions (<5% gain)
+max_extension_pct = 0.10            # Anti-Chase Filter: Maximum 10% extension above 50-EMA to prevent buying exhausted climaxes
+
+# --- 5.4 Stop-Loss, Exchange GTT & Profit Targets ---
+stop_loss_pct = 0.08               # Initial hard stop-loss: 8.0% below buy price
 gtt_limit_buffer_pct = 0.04        # Limit price buffer for exchange GTT stops (4% below trigger for overnight gap absorption)
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 trail_requires_profit_pct = 0.05   # Minimum profit hurdle (+5.0%) before 50-day EMA trailing exit activates
-take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out / lock gains)
+take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out 50% & lock breakeven stop)
 take_profit_target_2 = 0.25        # +25.0% Second profit target (runner target)
-min_adx = 20.0                     # Minimum Daily ADX(14) hurdle for strong trend filter
-min_rvol = 1.3                     # Minimum Relative Volume vs 50-day SMA Volume for breakout confirmation
-candle_interval = "1d"             # Daily candles for swing timeframe
-lookback_period = "1y"             # 1-year historical lookback for 50 EMA and 200 SMA calculation
-strategy_type = "STAGE2_BREAKOUT"  # Strategy: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", or "MULTI_STRATEGY"
 
-# --- CNC Specific Hardening & Minervini Stage 2 Filters ---
-min_dist_to_52w_high_pct = 0.80     # Price must be within 20% of 52-week high (momentum leaders)
-min_dist_from_52w_low_pct = 0.15    # Price must be at least 15% above 52-week low (stage 2 base)
-sma_200_slope_positive = true       # 200-day SMA must be flat or rising over the last 20 sessions
-min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily turnover for liquid delivery exits
-max_holding_days = 15               # Maximum holding period in days; exits stagnant positions (<5% gain)
-max_extension_pct = 0.10            # Maximum extension above 50-EMA (10%) to prevent chasing parabolic moves
-
-# --- Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters ---
+# --- 5.5 Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters ---
 rsi2_entry_threshold = 10.0         # Daily RSI(2) <= 10 for extreme oversold dip entry in bull trend
 rsi2_exit_threshold = 70.0          # Daily RSI(2) >= 70 for take-profit exit
 rsi2_sma_exit_period = 5            # Exit when daily close crosses above 5-day SMA
 rsi2_max_holding_days = 7           # Time-stop for mean-reversion trades (max 7 calendar days)
 
-# --- Strategy 4: Sector Momentum Rotation Parameters ---
+# --- 5.6 Strategy 4: Sector Momentum Rotation Parameters ---
 sector_rotation_top_n = 2           # Only consider momentum breakout setups from the top N leading sectors
 sector_rotation_min_rs = 0.0        # Sector average Relative Strength alpha must be positive (> 0.0%)
 
+
+# ==============================================================================
+# 6. [watchlist] — Stock Universe & Asset Universe Mapping
+# ==============================================================================
 [watchlist]
-# Path to categorized stock symbols file
+# Path to categorized stock symbols markdown file (relative to project root)
 source_file = "stocks.md"
