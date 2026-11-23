@@ -246,6 +246,77 @@ class TestSwingBacktest(unittest.TestCase):
         self.assertNotIn("error", res_rot)
         self.assertEqual(res_rot["strategy_type"], "SECTOR_ROTATION")
 
+    def test_circuit_locked_rejection_and_microstructure(self):
+        """Verifies candidate rejection when frozen in upper/lower circuit (zero liquidity)."""
+        df = create_synthetic_daily_candles(n_bars=260, base_price=500.0, trend="uptrend")
+        # Freeze bars 205 through 259 in circuit: Open == High == Low == Close
+        for b in range(205, 260):
+            cp = float(df.iloc[b]["Close"])
+            df.iloc[b, df.columns.get_loc("Open")] = cp
+            df.iloc[b, df.columns.get_loc("High")] = cp
+            df.iloc[b, df.columns.get_loc("Low")] = cp
+            df.iloc[b, df.columns.get_loc("Close")] = cp
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0, min_rvol=1.0, max_extension_pct=0.30
+        )
+        res = tester.run({"AXISBANK": df})
+        rejections = res.get("rejections", [])
+        circuit_rejections = [
+            r for r in rejections if "CIRCUIT_LOCKED" in getattr(r, "reason", "")
+        ]
+        self.assertGreaterEqual(len(circuit_rejections), 1)
+
+    def test_volume_participation_cap(self):
+        """Verifies position sizing respects 2% ADV volume participation cap."""
+        df = create_synthetic_daily_candles(n_bars=260, base_price=100.0, trend="uptrend")
+        # Artificially restrict volume to 100 shares for all bars after warmup
+        for b in range(205, 260):
+            df.iloc[b, df.columns.get_loc("Volume")] = 100
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            max_allocation_per_stock=20_000.0,
+            min_rvol=1.0,
+            max_extension_pct=0.30,
+        )
+        res = tester.run({"RELIANCE": df})
+        trades = res.get("trades", [])
+        for t in trades:
+            self.assertLessEqual(t.quantity, 2)
+
+    def test_rolling_wfo_window_and_institutional_metrics(self):
+        """Verifies out-of-sample window restriction and institutional metric calculations."""
+        df1 = create_synthetic_daily_candles(n_bars=260, base_price=600.0, trend="uptrend")
+        df2 = create_synthetic_daily_candles(n_bars=260, base_price=1200.0, trend="uptrend")
+        bench = create_synthetic_daily_candles(n_bars=260, base_price=22000.0, trend="uptrend")
+
+        t_start = df1.index[220]
+        t_end = df1.index[250]
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0, min_rvol=1.0, max_extension_pct=0.30
+        )
+        res = tester.run(
+            {"ICICIBANK": df1, "INFY": df2},
+            benchmark_df=bench,
+            test_start_date=t_start,
+            test_end_date=t_end,
+        )
+
+        # Check that institutional metrics exist in results
+        self.assertIn("annualized_sortino", res)
+        self.assertIn("calmar_ratio", res)
+        self.assertIn("cagr_pct", res)
+        self.assertIn("max_underwater_days", res)
+        self.assertIn("payoff_ratio", res)
+        self.assertIn("recovery_factor", res)
+
+        # Check trades occurred within the bounded window
+        for t in res.get("trades", []):
+            self.assertGreaterEqual(t.entry_date, t_start)
+            self.assertLessEqual(t.entry_date, t_end)
+
 
 if __name__ == "__main__":
     unittest.main()

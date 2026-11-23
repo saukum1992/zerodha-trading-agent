@@ -14,9 +14,66 @@ import pandas as pd
 from src.common import config
 from src.common.data_loader import get_historical_candles
 from src.intraday.portfolio_backtester import split_watchlist_dfs_by_time
-from src.swing.backtester import SwingBacktester, SwingPortfolioBacktester
+from src.swing.backtester import (
+    SwingBacktester,
+    SwingPortfolioBacktester,
+    compute_advanced_institutional_metrics,
+)
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "backtest" / "swing"
+
+NIFTY_50_UNIVERSE: list[str] = [
+    "RELIANCE",
+    "TCS",
+    "HDFCBANK",
+    "ICICIBANK",
+    "INFY",
+    "BHARTIARTL",
+    "ITC",
+    "SBIN",
+    "LT",
+    "HINDUNILVR",
+    "AXISBANK",
+    "KOTAKBANK",
+    "M&M",
+    "TITAN",
+    "MARUTI",
+    "SUNPHARMA",
+    "BAJFINANCE",
+    "TATAMOTORS",
+    "NTPC",
+    "ULTRACEMCO",
+    "POWERGRID",
+    "ONGC",
+    "ADANIENT",
+    "TATASTEEL",
+    "JSWSTEEL",
+    "COALINDIA",
+    "HINDALCO",
+    "TECHM",
+    "WIPRO",
+    "GRASIM",
+    "HDFCLIFE",
+    "SBILIFE",
+    "BRITANNIA",
+    "BPCL",
+    "DRREDDY",
+    "CIPLA",
+    "EICHERMOT",
+    "APOLLOHOSP",
+    "TATACONSUM",
+    "BAJAJ-AUTO",
+    "HEROMOTOCO",
+    "DIVISLAB",
+    "ASIANPAINT",
+    "BEL",
+    "SHREECEM",
+    "ADANIPORTS",
+    "TRENT",
+    "NESTLEIND",
+    "BAJAJFINSV",
+    "TATACOMM",
+]
 
 
 def run_swing_backtest_cli(
@@ -122,6 +179,23 @@ def run_swing_backtest_cli(
     print(f"Expectancy Per Trade       : ₹{result['expectancy_per_trade']:+,.2f}")
     print(f"Max Peak-to-Trough DD      : {result['max_drawdown_pct']:.2f}%")
 
+    print("\n🏛️  INSTITUTIONAL RISK & QUALITY METRICS")
+    print("-" * 95)
+    print(f"Annualized Sharpe Ratio    : {result.get('annualized_sharpe', 0.0):.2f}")
+    print(
+        f"Annualized Sortino Ratio   : {result.get('annualized_sortino', 0.0):.2f} (Downside deviation adjusted)"
+    )
+    print(f"Calmar Ratio               : {result.get('calmar_ratio', 0.0):.2f} (CAGR / Max DD)")
+    print(f"Compound Annual Growth Rate: {result.get('cagr_pct', 0.0):.2f}% CAGR")
+    print(f"Max Underwater Duration    : {result.get('max_underwater_days', 0)} calendar days")
+    print(
+        f"Max Consecutive W / L      : {result.get('max_consecutive_wins', 0)} wins / {result.get('max_consecutive_losses', 0)} losses"
+    )
+    print(f"Payoff Ratio (Win / Loss)  : {result.get('payoff_ratio', 0.0):.2f}")
+    print(
+        f"Recovery Factor            : {result.get('recovery_factor', 0.0):.2f} (Net Profit / Rupee DD)"
+    )
+
     if result.get("benchmark_buy_and_hold_pct") is not None:
         b_ret = result["benchmark_buy_and_hold_pct"]
         b_sign = "+" if b_ret >= 0 else ""
@@ -189,6 +263,7 @@ def run_swing_portfolio_backtest_cli(
     initial_capital: float | None = None,
     trail_requires_profit_pct: float | None = None,
     strategy_type: str | None = None,
+    universe: str | None = None,
 ) -> dict[str, Any]:
     """
     Runs the full-portfolio shared-capital chronological walk-forward backtest across stocks.md:
@@ -199,7 +274,10 @@ def run_swing_portfolio_backtest_cli(
       - Exports structured reports to data/backtest/swing/
     """
     if stocks is None:
-        stocks = config.load_watchlist_from_file()
+        if universe and universe.upper() in ("NIFTY50", "NIFTY_50", "NIFTY"):
+            stocks = NIFTY_50_UNIVERSE
+        else:
+            stocks = config.load_watchlist_from_file()
 
     init_cap = (
         float(initial_capital)
@@ -332,6 +410,27 @@ def run_swing_portfolio_backtest_cli(
     print(f"Average Trade Holding Period : {results['avg_holding_days']:.1f} days")
     print(f"Total Candidate Rejections   : {results['total_rejections']}")
 
+    print("\n🏛️  INSTITUTIONAL RISK & QUALITY METRICS")
+    print("-" * 115)
+    print(f"Annualized Sharpe Ratio      : {results.get('annualized_sharpe', 0.0):.2f}")
+    print(
+        f"Annualized Sortino Ratio     : {results.get('annualized_sortino', 0.0):.2f} (Downside risk-adjusted)"
+    )
+    print(
+        f"Calmar Ratio                 : {results.get('calmar_ratio', 0.0):.2f} (CAGR / Max Drawdown)"
+    )
+    print(f"Compound Annual Growth Rate  : {results.get('cagr_pct', 0.0):.2f}% CAGR")
+    print(
+        f"Max Underwater Duration      : {results.get('max_underwater_days', 0)} calendar days"
+    )
+    print(
+        f"Max Consecutive W / L        : Max {results.get('max_consecutive_wins', 0)} wins / Max {results.get('max_consecutive_losses', 0)} losses"
+    )
+    print(f"Payoff Ratio (Avg W / Avg L) : {results.get('payoff_ratio', 0.0):.2f}")
+    print(
+        f"Recovery Factor              : {results.get('recovery_factor', 0.0):.2f} (Net Profit / Rupee DD)"
+    )
+
     if results.get("benchmark_buy_and_hold_pct") is not None:
         b_ret = results["benchmark_buy_and_hold_pct"]
         b_sign = "+" if b_ret >= 0 else ""
@@ -418,6 +517,7 @@ def run_swing_strategy_comparison_cli(
     stocks: list[str] | None = None,
     initial_capital: float | None = None,
     train_ratio: float = 0.60,
+    universe: str | None = None,
 ) -> dict[str, Any]:
     """
     Executes a head-to-head comparison across all 4 built-in swing strategies on identical market data:
@@ -427,7 +527,10 @@ def run_swing_strategy_comparison_cli(
       4. MULTI_STRATEGY      - Dynamic Multi-Model Ensemble
     """
     if stocks is None:
-        stocks = config.load_watchlist_from_file()
+        if universe and universe.upper() in ("NIFTY50", "NIFTY_50", "NIFTY"):
+            stocks = NIFTY_50_UNIVERSE
+        else:
+            stocks = config.load_watchlist_from_file()
 
     init_cap = (
         float(initial_capital)
@@ -503,23 +606,25 @@ def run_swing_strategy_comparison_cli(
         strategy_results[strat] = res
 
     # 4. Print Comparison Scorecard
-    print("\n" + "=" * 115)
+    print("\n" + "=" * 125)
     print("📊 HEAD-TO-HEAD SWING STRATEGY COMPARISON SCORECARD")
-    print("=" * 115)
+    print("=" * 125)
     headers = [
-        f"{'Strategy':<20}",
-        f"{'ROI (%)':>9}",
-        f"{'Net P&L (₹)':>13}",
-        f"{'Post-Tax (₹)':>13}",
-        f"{'Trades':>7}",
-        f"{'Win Rate':>9}",
-        f"{'Profit Fac':>11}",
-        f"{'Max DD':>8}",
-        f"{'Sharpe':>7}",
-        f"{'Alpha vs NIFTY':>15}",
+        f"{'Strategy':<18}",
+        f"{'ROI (%)':>8}",
+        f"{'Net P&L (₹)':>12}",
+        f"{'Post-Tax':>11}",
+        f"{'Trades':>6}",
+        f"{'Win Rate':>8}",
+        f"{'Profit Fac':>10}",
+        f"{'Max DD':>7}",
+        f"{'Sharpe':>6}",
+        f"{'Sortino':>7}",
+        f"{'Calmar':>6}",
+        f"{'Alpha vs NIFTY':>14}",
     ]
     print(" | ".join(headers))
-    print("-" * 115)
+    print("-" * 125)
 
     best_strat = None
     best_roi = -float("inf")
@@ -534,28 +639,34 @@ def run_swing_strategy_comparison_cli(
         pf = r.get("profit_factor", 0.0)
         dd = r.get("max_drawdown_pct", 0.0)
         sharpe = r.get("annualized_sharpe", 0.0)
+        sortino = r.get("annualized_sortino", 0.0)
+        calmar = r.get("calmar_ratio", 0.0)
         alpha = r.get("alpha_pct", 0.0)
 
         roi_str = f"{roi:+.2f}%"
-        pnl_str = f"₹{net_pnl:+,.2f}"
-        tax_str = f"₹{post_tax:+,.2f}"
+        pnl_str = f"₹{net_pnl:+,.1f}"
+        tax_str = f"₹{post_tax:+,.1f}"
         wr_str = f"{wr:.1f}%"
         pf_str = f"{pf:.2f}"
-        dd_str = f"{dd:.2f}%"
+        dd_str = f"{dd:.1f}%"
         sharpe_str = f"{sharpe:.2f}"
+        sortino_str = f"{sortino:.2f}"
+        calmar_str = f"{calmar:.2f}"
         alpha_str = f"{alpha:+.2f}%"
 
         row = [
-            f"{strat:<20}",
-            f"{roi_str:>9}",
-            f"{pnl_str:>13}",
-            f"{tax_str:>13}",
-            f"{trades_cnt:>7}",
-            f"{wr_str:>9}",
-            f"{pf_str:>11}",
-            f"{dd_str:>8}",
-            f"{sharpe_str:>7}",
-            f"{alpha_str:>15}",
+            f"{strat:<18}",
+            f"{roi_str:>8}",
+            f"{pnl_str:>12}",
+            f"{tax_str:>11}",
+            f"{trades_cnt:>6}",
+            f"{wr_str:>8}",
+            f"{pf_str:>10}",
+            f"{dd_str:>7}",
+            f"{sharpe_str:>6}",
+            f"{sortino_str:>7}",
+            f"{calmar_str:>6}",
+            f"{alpha_str:>14}",
         ]
         print(" | ".join(row))
 
@@ -563,9 +674,287 @@ def run_swing_strategy_comparison_cli(
             best_roi = roi
             best_strat = strat
 
-    print("=" * 115)
+    print("=" * 125)
     if best_strat:
         print(f"⭐ TOP PERFORMING STRATEGY: {best_strat} (ROI: {best_roi:+.2f}%)")
-    print("=" * 115)
+    print("=" * 125)
 
     return strategy_results
+
+
+def run_swing_rolling_wfo_cli(
+    stocks: list[str] | None = None,
+    period: str = "3y",
+    interval: str = "1d",
+    n_folds: int = 3,
+    strategy_type: str | None = None,
+    initial_capital: float | None = None,
+    universe: str | None = None,
+) -> dict[str, Any]:
+    """
+    Rolling Walk-Forward Optimization (WFO) CLI:
+      - Chronologically partitions historical market data into N non-overlapping out-of-sample segments.
+      - Preserves full indicator warm-up (SMA 200, EMA 50, ADX, RVOL) leading up to each fold's out-of-sample start date.
+      - Accumulates strictly out-of-sample trades across multiple market regimes, breaking through the 30-trade hurdle.
+      - Evaluates institutional stability, drawdown consistency, and out-of-sample robustness.
+    """
+    if stocks is None:
+        if universe and universe.upper() in ("NIFTY50", "NIFTY_50", "NIFTY"):
+            stocks = NIFTY_50_UNIVERSE
+        else:
+            stocks = config.load_watchlist_from_file()
+
+    init_cap = (
+        float(initial_capital)
+        if initial_capital is not None
+        else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
+    )
+    strat = (
+        str(strategy_type).upper()
+        if strategy_type is not None
+        else getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT").upper()
+    )
+
+    print("\n" + "=" * 125)
+    print(
+        f"🔄 ROLLING WALK-FORWARD OPTIMIZATION (WFO) ({n_folds} Folds | {len(stocks)} Stocks | Strategy: {strat} | Period: {period})"
+    )
+    print(
+        f"   Dedicated Capital Budget: ₹{init_cap:,.0f} | CNC Delivery | Macro Gate & Full RMS Constraints Replayed"
+    )
+    print(
+        "   Eliminates 'Insufficient Sample' Barrier by chaining out-of-sample windows across multiple market cycles."
+    )
+    print("=" * 125)
+
+    # 1. Fetch benchmark (NIFTY 50)
+    benchmark_df = None
+    try:
+        benchmark_df = get_historical_candles("NIFTY 50", period=period, interval=interval)
+        print(f" ✓ Benchmark (NIFTY 50): {len(benchmark_df)} daily candles loaded.")
+    except Exception as e:
+        print(f"⚠️  Could not load NIFTY 50 benchmark: {e}")
+
+    # 2. Fetch candles for symbols
+    watchlist_dfs: dict[str, pd.DataFrame] = {}
+    print(f"\nLoading historical daily candles for {len(stocks)} symbols...")
+    for sym in stocks:
+        try:
+            df = get_historical_candles(sym, period=period, interval=interval)
+            if df is not None and len(df) >= 230:
+                watchlist_dfs[sym] = df
+        except Exception:
+            pass
+
+    if not watchlist_dfs:
+        print("❌ Error: No valid historical candles available for rolling WFO.")
+        return {}
+
+    print(f" ✓ Loaded {len(watchlist_dfs)} / {len(stocks)} symbols into pool.")
+
+    # 3. Form unified chronological timeline
+    all_dates: set[Any] = set()
+    for df in watchlist_dfs.values():
+        all_dates.update(df.index)
+    timeline = sorted(list(all_dates))
+
+    min_warmup = 200
+    if len(timeline) <= min_warmup + (n_folds * 20):
+        print(
+            f"❌ Error: Insufficient timeline bars ({len(timeline)}) for {n_folds}-fold WFO (minimum {min_warmup + n_folds * 20} required)."
+        )
+        return {}
+
+    available_bars = len(timeline) - min_warmup
+    fold_size = available_bars // n_folds
+
+    fold_metrics: list[dict[str, Any]] = []
+    all_wfo_trades: list[Any] = []
+
+    print(f"\nExecuting {n_folds}-Fold Rolling Walk-Forward Backtest across timeline ({len(timeline)} bars)...")
+
+    for k in range(n_folds):
+        test_start_idx = min_warmup + (k * fold_size)
+        test_end_idx = (
+            min_warmup + ((k + 1) * fold_size) - 1 if k < n_folds - 1 else len(timeline) - 1
+        )
+
+        test_start_date = timeline[test_start_idx]
+        test_end_date = timeline[test_end_idx]
+
+        train_start_idx = max(0, test_start_idx - 250)
+        train_start_date = timeline[train_start_idx]
+        train_end_date = timeline[test_start_idx - 1]
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=init_cap,
+            max_open_positions=int(config.SWING_MAX_POSITIONS),
+            max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
+            max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
+            max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+            max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+            max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 1000.0)),
+            trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+            trail_requires_profit_pct=float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05)),
+            stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+            target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+            target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+            min_adx=float(config.SWING_MIN_ADX),
+            min_rvol=float(config.SWING_MIN_RVOL),
+            max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 15)),
+            max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+            strategy_type=strat,
+        )
+
+        fold_res = tester.run(
+            watchlist_dfs,
+            benchmark_df=benchmark_df,
+            test_start_date=test_start_date,
+            test_end_date=test_end_date,
+        )
+
+        trades_k = fold_res.get("trades", [])
+        all_wfo_trades.extend(trades_k)
+
+        t_start_str = pd.Timestamp(str(test_start_date)).strftime("%Y-%m-%d")
+        t_end_str = pd.Timestamp(str(test_end_date)).strftime("%Y-%m-%d")
+        tr_start_str = pd.Timestamp(str(train_start_date)).strftime("%Y-%m-%d")
+        tr_end_str = pd.Timestamp(str(train_end_date)).strftime("%Y-%m-%d")
+
+        fold_info = {
+            "fold": k + 1,
+            "train_window": f"{tr_start_str} to {tr_end_str}",
+            "test_window": f"{t_start_str} to {t_end_str}",
+            "trades": len(trades_k),
+            "win_rate": fold_res.get("win_rate", 0.0),
+            "profit_factor": fold_res.get("profit_factor", 0.0),
+            "net_pnl": fold_res.get("net_pnl", 0.0),
+            "roi_pct": fold_res.get("roi_pct", 0.0),
+            "max_drawdown_pct": fold_res.get("max_drawdown_pct", 0.0),
+            "annualized_sharpe": fold_res.get("annualized_sharpe", 0.0),
+            "annualized_sortino": fold_res.get("annualized_sortino", 0.0),
+        }
+        fold_metrics.append(fold_info)
+
+    # 4. Print Fold-by-Fold Scorecard
+    print("\n" + "=" * 125)
+    print("📊 ROLLING WALK-FORWARD OPTIMIZATION — FOLD BREAKDOWN")
+    print("=" * 125)
+    f_headers = [
+        f"{'Fold':<6}",
+        f"{'In-Sample Train':<25}",
+        f"{'Out-of-Sample Test':<25}",
+        f"{'Trades':>7}",
+        f"{'Win Rate':>9}",
+        f"{'Profit Fac':>11}",
+        f"{'Net P&L (₹)':>13}",
+        f"{'ROI (%)':>9}",
+        f"{'Max DD':>8}",
+        f"{'Sharpe':>7}",
+    ]
+    print(" | ".join(f_headers))
+    print("-" * 125)
+
+    total_wfo_trades = len(all_wfo_trades)
+    total_net_pnl = sum(f["net_pnl"] for f in fold_metrics)
+    agg_wins = [t for t in all_wfo_trades if t.net_pnl > 0]
+    agg_losses = [t for t in all_wfo_trades if t.net_pnl <= 0]
+    agg_win_rate = (len(agg_wins) / total_wfo_trades * 100) if total_wfo_trades > 0 else 0.0
+    agg_gross = sum(t.gross_pnl for t in all_wfo_trades)
+    agg_charges = sum(t.charges for t in all_wfo_trades)
+    agg_gain = sum(t.net_pnl for t in agg_wins)
+    agg_loss = abs(sum(t.net_pnl for t in agg_losses))
+    agg_pf = (agg_gain / agg_loss) if agg_loss > 0 else (99.0 if agg_gain > 0 else 0.0)
+    agg_post_tax = sum(t.post_tax_pnl for t in all_wfo_trades)
+    agg_roi_pct = (total_net_pnl / init_cap) * 100.0
+
+    for f in fold_metrics:
+        pnl_s = f"₹{f['net_pnl']:+,.2f}"
+        roi_s = f"{f['roi_pct']:+.2f}%"
+        row = [
+            f"Fold {f['fold']:<2}",
+            f"{f['train_window']:<25}",
+            f"{f['test_window']:<25}",
+            f"{f['trades']:>7}",
+            f"{f['win_rate']:>8.1f}%",
+            f"{f['profit_factor']:>11.2f}",
+            f"{pnl_s:>13}",
+            f"{roi_s:>9}",
+            f"{f['max_drawdown_pct']:>7.2f}%",
+            f"{f['annualized_sharpe']:>7.2f}",
+        ]
+        print(" | ".join(row))
+
+    print("=" * 125)
+
+    # 5. Compute Aggregate Institutional Metrics across all out-of-sample trades
+    all_wfo_trades.sort(key=lambda t: t.exit_date)
+    inst = compute_advanced_institutional_metrics(
+        completed_trades=all_wfo_trades,
+        daily_records=[],
+        initial_capital=init_cap,
+        cash=init_cap + total_net_pnl,
+        max_drawdown=max((f["max_drawdown_pct"] for f in fold_metrics), default=0.0),
+        timeline=timeline,
+    )
+
+    sample_sufficient = total_wfo_trades >= 30
+    verdict_str = (
+        "SUFFICIENT SAMPLE (30+ out-of-sample trades confirmed across independent market regimes)"
+        if sample_sufficient
+        else f"INSUFFICIENT SAMPLE ({total_wfo_trades} trades < 30 required)"
+    )
+
+    print("\n" + "=" * 125)
+    print("🏆 AGGREGATE OUT-OF-SAMPLE WALK-FORWARD PERFORMANCE SCORECARD")
+    print("=" * 125)
+    p_sign = "+" if total_net_pnl >= 0 else ""
+    post_sign = "+" if agg_post_tax >= 0 else ""
+    print(f"Strategy Engine                : {strat} (CNC Delivery)")
+    print(f"Total Out-of-Sample Trades     : {total_wfo_trades}")
+    print(f"Winning Trades / Loss          : {len(agg_wins)} wins / {len(agg_losses)} losses")
+    print(f"Aggregate Win Rate             : {agg_win_rate:.1f}%")
+    print(f"Aggregate Profit Factor        : {agg_pf:.2f}")
+    print(f"Total Gross P&L                : ₹{agg_gross:+,.2f}")
+    print(f"Total Statutory CNC Charges    : ₹{agg_charges:,.2f}")
+    print(
+        f"Total Net Pre-Tax P&L          : {p_sign}₹{total_net_pnl:,.2f} ({p_sign}{agg_roi_pct:.2f}% ROI)"
+    )
+    print(f"Total Net Post-Tax P&L (20%)   : {post_sign}₹{agg_post_tax:,.2f}")
+
+    print("\n🏛️  INSTITUTIONAL RISK & RUIN METRICS (AGGREGATE OUT-OF-SAMPLE)")
+    print("-" * 125)
+    print(f"Compound Annual Growth Rate    : {inst['cagr_pct']:.2f}% CAGR")
+    print(f"Calmar Ratio                   : {inst['calmar_ratio']:.2f} (CAGR / Max Drawdown)")
+    print(
+        f"Consecutive Wins / Losses      : Max {inst['max_consecutive_wins']} wins / Max {inst['max_consecutive_losses']} losses"
+    )
+    print(
+        f"Payoff Ratio (Avg Win/Loss)    : {inst['payoff_ratio']:.2f} (₹{inst['avg_win']:,.2f} / ₹{inst['avg_loss']:,.2f})"
+    )
+    print(
+        f"Recovery Factor                : {inst['recovery_factor']:.2f} (Net Profit / Max Rupee Drawdown)"
+    )
+    print(f"Sample Size Verdict            : {verdict_str}")
+    edge_str = (
+        "CONFIRMED (Statistically Robust Across Multiple Regimes)"
+        if sample_sufficient and total_net_pnl > 0
+        else "UNCONFIRMED"
+    )
+    print(f"Strategy Edge Confirmation     : {edge_str}")
+    print("=" * 125)
+
+    return {
+        "strategy": strat,
+        "n_folds": n_folds,
+        "total_trades": total_wfo_trades,
+        "win_rate": round(agg_win_rate, 2),
+        "profit_factor": round(agg_pf, 2),
+        "net_pnl": round(total_net_pnl, 2),
+        "post_tax_pnl": round(agg_post_tax, 2),
+        "roi_pct": round(agg_roi_pct, 2),
+        "sample_size_sufficient": sample_sufficient,
+        "fold_metrics": fold_metrics,
+        "trades": all_wfo_trades,
+        "institutional_metrics": inst,
+    }

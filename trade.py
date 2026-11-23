@@ -74,7 +74,9 @@ All settings are configured in: config.toml
   python trade.py portfolio        View open swing positions, 50-EMA trailing stops & PnL
   python trade.py history          View closed swing trade ledger & realized PnL
   python trade.py backtest         Run shared-capital walk-forward swing portfolio backtest (3y default, honest gating)
+  python trade.py backtest --wfo   Run Rolling Walk-Forward Optimization across multi-cycle out-of-sample folds
   python trade.py backtest --compare Run head-to-head backtest comparing all 4 swing strategies
+  python trade.py backtest --universe nifty50 Run backtest across expanded Nifty 50 universe
   python trade.py backtest AXISBANK Run single-stock swing backtest on historical daily candles (3y default)
   python trade.py backtest ALL 5y  Run swing portfolio backtest over custom historical period
 
@@ -353,6 +355,9 @@ def cmd_backtest(
     interval: str | None = None,
     strategy_type: str | None = None,
     compare: bool = False,
+    wfo: bool = False,
+    universe: str | None = None,
+    folds: int = 3,
 ):
     primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
 
@@ -362,11 +367,34 @@ def cmd_backtest(
         or "--compare" in sys.argv
         or "compare" in sys.argv
     )
+    is_wfo = (
+        wfo
+        or symbol.upper() in ("--WFO", "-WFO", "WFO", "--WALK-FORWARD")
+        or "--wfo" in sys.argv
+        or "wfo" in sys.argv
+    )
+
+    univ = universe
+    if not univ:
+        for idx, arg in enumerate(sys.argv):
+            if arg.lower() in ("--universe", "-u") and idx + 1 < len(sys.argv):
+                univ = sys.argv[idx + 1]
+                break
+
+    n_folds = folds
+    for idx, arg in enumerate(sys.argv):
+        if arg.lower() in ("--folds", "-f") and idx + 1 < len(sys.argv):
+            try:
+                n_folds = int(sys.argv[idx + 1])
+            except ValueError:
+                pass
+            break
 
     if primary == "swing":
         from src.swing.run_backtest import (
             run_swing_backtest_cli,
             run_swing_portfolio_backtest_cli,
+            run_swing_rolling_wfo_cli,
             run_swing_strategy_comparison_cli,
         )
 
@@ -374,10 +402,16 @@ def cmd_backtest(
         itv = interval or config.SWING_CANDLE_INTERVAL  # "1d"
         st = strategy_type or getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")
 
-        if is_compare:
-            run_swing_strategy_comparison_cli(period=p, interval=itv)
+        if is_wfo:
+            run_swing_rolling_wfo_cli(
+                period=p, interval=itv, n_folds=n_folds, strategy_type=st, universe=univ
+            )
+        elif is_compare:
+            run_swing_strategy_comparison_cli(period=p, interval=itv, universe=univ)
         elif symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-            run_swing_portfolio_backtest_cli(period=p, interval=itv, strategy_type=st)
+            run_swing_portfolio_backtest_cli(
+                period=p, interval=itv, strategy_type=st, universe=univ
+            )
         else:
             run_swing_backtest_cli(symbol=symbol, period=p, interval=itv, strategy_type=st)
     else:
@@ -594,15 +628,35 @@ def main():
     elif command in ("backtest", "bt"):
         arg1 = sys.argv[2] if len(sys.argv) > 2 else "ALL"
         arg2 = sys.argv[3] if len(sys.argv) > 3 else None
-        if arg1.lower() in ("--compare", "-compare", "compare") or "--compare" in sys.argv:
-            cmd_backtest(compare=True, period=arg2 or "3y")
+
+        is_wfo_cli = "--wfo" in sys.argv or "-wfo" in sys.argv or arg1.lower() in ("wfo", "--wfo")
+        is_comp_cli = (
+            "--compare" in sys.argv
+            or "-compare" in sys.argv
+            or arg1.lower() in ("compare", "--compare")
+        )
+
+        if is_wfo_cli:
+            p = "3y"
+            if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
+                p = arg1
+            elif arg2 and arg2.endswith(("y", "mo", "d")) and arg2[:-1].isdigit():
+                p = arg2
+            cmd_backtest(wfo=True, period=p)
+        elif is_comp_cli:
+            p = "3y"
+            if arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
+                p = arg1
+            elif arg2 and arg2.endswith(("y", "mo", "d")) and arg2[:-1].isdigit():
+                p = arg2
+            cmd_backtest(compare=True, period=p)
         elif arg1.endswith(("y", "mo", "d")) and arg1[:-1].isdigit():
             symbol = "ALL"
             period = arg1
             cmd_backtest(symbol, period=period)
         else:
             symbol = arg1
-            period = arg2 or "3y"
+            period = arg2 if (arg2 and arg2.endswith(("y", "mo", "d"))) else "3y"
             cmd_backtest(symbol, period=period)
     elif command in ("swing", "longterm", "cnc"):
         subcommand = sys.argv[2] if len(sys.argv) > 2 else "scan"

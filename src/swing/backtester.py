@@ -106,6 +106,125 @@ class SwingActivePosition:
     strategy: str = "STAGE2_BREAKOUT"
 
 
+def compute_advanced_institutional_metrics(
+    completed_trades: list[SwingTradeRecord],
+    daily_records: list[dict[str, Any]],
+    initial_capital: float,
+    cash: float,
+    max_drawdown: float,
+    timeline: list[Any],
+) -> dict[str, Any]:
+    """
+    Computes institutional risk, performance, and ruin statistics:
+      - Annualized Sortino Ratio (downside risk deviation)
+      - Calmar Ratio (CAGR / Max Drawdown)
+      - Compound Annual Growth Rate (CAGR)
+      - Max Underwater Duration (Calendar days below high-water mark)
+      - Max Consecutive Losses & Wins
+      - Payoff Ratio (Avg Win / Avg Loss)
+      - Recovery Factor (Net Profit / Rupee Drawdown)
+    """
+    _total_trades = len(completed_trades)
+    wins = [t for t in completed_trades if t.net_pnl > 0]
+    losses = [t for t in completed_trades if t.net_pnl <= 0]
+    total_gain = sum(t.net_pnl for t in wins)
+    total_loss = abs(sum(t.net_pnl for t in losses))
+    net_pnl = sum(t.net_pnl for t in completed_trades)
+
+    # 1. Daily return stats
+    eq_series = (
+        pd.Series([d["equity"] for d in daily_records])
+        if daily_records
+        else pd.Series([initial_capital])
+    )
+    daily_ret = eq_series.pct_change().dropna()
+    daily_mean = float(daily_ret.mean()) if not daily_ret.empty else 0.0
+    daily_std = float(daily_ret.std()) if not daily_ret.empty else 0.0
+    annualized_sharpe = (
+        float((daily_mean / daily_std) * np.sqrt(252)) if daily_std > 0.0 else 0.0
+    )
+
+    # 2. Sortino Ratio (downside deviation)
+    neg_ret = daily_ret[daily_ret < 0]
+    downside_std = (
+        float(neg_ret.std()) if not neg_ret.empty and len(neg_ret) > 1 else 0.0
+    )
+    annualized_sortino = (
+        float((daily_mean / downside_std) * np.sqrt(252))
+        if downside_std > 0.0
+        else (annualized_sharpe if daily_mean > 0 else 0.0)
+    )
+
+    # 3. CAGR & Calmar Ratio
+    if len(timeline) > 1:
+        n_days = max((pd.Timestamp(timeline[-1]) - pd.Timestamp(timeline[0])).days, 1)
+    else:
+        n_days = max(len(daily_records), 1)
+    years = max(n_days / 365.25, 0.1)
+    cagr_pct = (
+        float((((cash / initial_capital) ** (1.0 / years)) - 1.0) * 100.0)
+        if cash > 0
+        else -100.0
+    )
+    calmar_ratio = float(cagr_pct / max_drawdown) if max_drawdown > 0 else 0.0
+
+    # 4. Max Underwater Duration (calendar days below equity peak)
+    max_underwater_days = 0
+    if daily_records:
+        first_dt = daily_records[0].get("timestamp") or daily_records[0].get("date")
+        peak_date = pd.Timestamp(first_dt) if first_dt is not None else pd.Timestamp.now()
+        peak_val = initial_capital
+        for d in daily_records:
+            curr_dt_val = d.get("timestamp") or d.get("date")
+            dt = pd.Timestamp(curr_dt_val) if curr_dt_val is not None else peak_date
+            eq = d["equity"]
+            if eq >= peak_val:
+                peak_val = eq
+                peak_date = dt
+            else:
+                curr_uw = (dt - peak_date).days
+                if curr_uw > max_underwater_days:
+                    max_underwater_days = curr_uw
+
+    # 5. Consecutive Wins and Losses
+    max_consec_losses = 0
+    max_consec_wins = 0
+    curr_l = 0
+    curr_w = 0
+    for t in completed_trades:
+        if t.net_pnl > 0:
+            curr_w += 1
+            curr_l = 0
+            if curr_w > max_consec_wins:
+                max_consec_wins = curr_w
+        else:
+            curr_l += 1
+            curr_w = 0
+            if curr_l > max_consec_losses:
+                max_consec_losses = curr_l
+
+    # 6. Payoff Ratio & Recovery Factor
+    avg_win = (total_gain / len(wins)) if wins else 0.0
+    avg_loss = (total_loss / len(losses)) if losses else 0.0
+    payoff_ratio = (avg_win / avg_loss) if avg_loss > 0 else 0.0
+    max_dd_rupees = initial_capital * (max_drawdown / 100.0)
+    recovery_factor = (net_pnl / max_dd_rupees) if max_dd_rupees > 0 else 0.0
+
+    return {
+        "annualized_sharpe": round(annualized_sharpe, 2),
+        "annualized_sortino": round(annualized_sortino, 2),
+        "cagr_pct": round(cagr_pct, 2),
+        "calmar_ratio": round(calmar_ratio, 2),
+        "max_underwater_days": int(max_underwater_days),
+        "max_consecutive_losses": int(max_consec_losses),
+        "max_consecutive_wins": int(max_consec_wins),
+        "payoff_ratio": round(payoff_ratio, 2),
+        "recovery_factor": round(recovery_factor, 2),
+        "avg_win": round(avg_win, 2),
+        "avg_loss": round(avg_loss, 2),
+    }
+
+
 class SwingBacktester:
     """
     Single-stock deterministic Swing Momentum Backtester.
@@ -295,6 +414,7 @@ class SwingBacktester:
         highs = data["High"].values
         lows = data["Low"].values
         closes = data["Close"].values
+        volumes = data["Volume"].values if "Volume" in data.columns else np.zeros(n)
         ema_50s = data["EMA_50"].values
         sma_200s = data["SMA_200"].values
         sma_5s = data["SMA_5"].values
@@ -353,9 +473,22 @@ class SwingBacktester:
             # 1. EXECUTE PENDING ENTRY FROM PRIOR BAR SIGNAL (Next-Day Open Fill)
             # -----------------------------------------------------------------
             if pending_signal and position is None:
+                # Circuit Lock Check (Frozen in circuit: zero liquidity / no counterparty)
+                if (open_p == high_p == low_p == close_p) or (high_p == low_p):
+                    pending_signal = False
+                    signal_strat = None
+                    continue
+
                 entry_fill = snap_to_tick(open_p * (1 + self.slippage_pct))
                 alloc_budget = min(cash, self.initial_capital * 0.20)  # Max 20% slot
                 qty = int(alloc_budget // entry_fill)
+
+                # Liquidity & Volume Participation Cap (Max 2% of day volume)
+                day_vol = float(volumes[i]) if not np.isnan(volumes[i]) else 0.0
+                if day_vol > 0:
+                    max_allowed_qty = int(day_vol * 0.02)
+                    if max_allowed_qty > 0 and qty > max_allowed_qty:
+                        qty = max_allowed_qty
 
                 if qty > 0:
                     if signal_strat == "RSI2_MEAN_REVERSION":
@@ -756,6 +889,15 @@ class SwingBacktester:
             else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
         )
 
+        inst_metrics = compute_advanced_institutional_metrics(
+            completed_trades=trades,
+            daily_records=equity_curve,
+            initial_capital=self.initial_capital,
+            cash=cash,
+            max_drawdown=max_dd,
+            timeline=dates,
+        )
+
         return {
             "symbol": clean_sym,
             "strategy": self.strategy_type,
@@ -774,6 +916,15 @@ class SwingBacktester:
             "profit_factor": round(profit_factor, 2),
             "expectancy_per_trade": round(expectancy, 2),
             "max_drawdown_pct": round(max_dd, 2),
+            "annualized_sharpe": inst_metrics["annualized_sharpe"],
+            "annualized_sortino": inst_metrics["annualized_sortino"],
+            "cagr_pct": inst_metrics["cagr_pct"],
+            "calmar_ratio": inst_metrics["calmar_ratio"],
+            "max_underwater_days": inst_metrics["max_underwater_days"],
+            "max_consecutive_losses": inst_metrics["max_consecutive_losses"],
+            "max_consecutive_wins": inst_metrics["max_consecutive_wins"],
+            "payoff_ratio": inst_metrics["payoff_ratio"],
+            "recovery_factor": inst_metrics["recovery_factor"],
             "sample_size_sufficient": sample_size_sufficient,
             "sample_verdict": sample_verdict,
             "verdict": verdict,
@@ -974,6 +1125,8 @@ class SwingPortfolioBacktester:
         self,
         watchlist_dfs: dict[str, pd.DataFrame],
         benchmark_df: pd.DataFrame | None = None,
+        test_start_date: Any | None = None,
+        test_end_date: Any | None = None,
     ) -> dict[str, Any]:
         """Runs chronological shared-capital multi-symbol portfolio simulation."""
         prepared_dfs = self.prepare_data(watchlist_dfs, benchmark_df)
@@ -1025,9 +1178,19 @@ class SwingPortfolioBacktester:
         # Pending orders generated on Day T close to be executed on Day T+1 Open
         pending_orders: list[dict[str, Any]] = []
 
-        # Replay Timeline Day-by-Day (warm-up through index min_warmup_bars)
-        for i in range(self.min_warmup_bars, len(timeline)):
+        start_idx = self.min_warmup_bars
+        if test_start_date is not None:
+            # Find index of first date >= test_start_date (while respecting indicator warmup)
+            for idx, ts in enumerate(timeline):
+                if ts >= test_start_date and idx >= self.min_warmup_bars:
+                    start_idx = idx
+                    break
+
+        # Replay Timeline Day-by-Day (warm-up through index start_idx)
+        for i in range(start_idx, len(timeline)):
             curr_date = timeline[i]
+            if test_end_date is not None and curr_date > test_end_date:
+                break
             day_realized_pnl = 0.0
             orders_today = 0
 
@@ -1057,6 +1220,23 @@ class SwingPortfolioBacktester:
                         continue
 
                     open_price = float(df.loc[curr_date, "Open"])
+                    high_price = float(df.loc[curr_date, "High"])
+                    low_price = float(df.loc[curr_date, "Low"])
+                    close_price = float(df.loc[curr_date, "Close"])
+
+                    # Circuit Lock Check (Frozen in circuit: zero liquidity / no counterparty)
+                    if (open_price == high_price == low_price == close_price) or (high_price == low_price):
+                        rejections.append(
+                            SwingRejectionRecord(
+                                timestamp=curr_date,
+                                symbol=sym,
+                                reason="CIRCUIT_LOCKED (Frozen in Circuit: Zero Counterparty Liquidity)",
+                                score=po["score"],
+                                price=open_price,
+                            )
+                        )
+                        continue
+
                     entry_fill = snap_to_tick(open_price * (1 + self.slippage_pct))
 
                     pos_strat = po.get("strategy", "STAGE2_BREAKOUT")
@@ -1065,6 +1245,17 @@ class SwingPortfolioBacktester:
                     max_alloc = self.initial_capital * self.max_allocation_per_stock
                     budget_alloc = min(cash, max_alloc)
                     qty = int(budget_alloc // entry_fill)
+
+                    # Liquidity & Volume Participation Cap (Max 2% of day volume)
+                    day_vol = (
+                        float(df.loc[curr_date, "Volume"])
+                        if "Volume" in df.columns
+                        else 0.0
+                    )
+                    if day_vol > 0:
+                        max_allowed_qty = int(day_vol * 0.02)
+                        if max_allowed_qty > 0 and qty > max_allowed_qty:
+                            qty = max_allowed_qty
 
                     if qty <= 0:
                         rejections.append(
@@ -1733,15 +1924,6 @@ class SwingPortfolioBacktester:
             else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
         )
 
-        # Annualized Sharpe approximation based on daily equity returns
-        eq_series = pd.Series([d["equity"] for d in daily_records])
-        daily_ret = eq_series.pct_change().dropna()
-        daily_std_val = float(daily_ret.std()) if not daily_ret.empty else 0.0
-        daily_mean_val = float(daily_ret.mean()) if not daily_ret.empty else 0.0
-        annualized_sharpe = (
-            float((daily_mean_val / daily_std_val) * np.sqrt(252)) if daily_std_val > 0.0 else 0.0
-        )
-
         # Sector PnL Breakdown
         sector_pnl: dict[str, float] = {}
         for t in completed_trades:
@@ -1772,6 +1954,15 @@ class SwingPortfolioBacktester:
                 "charges": round(sum(t.charges for t in st_trades), 2),
             }
 
+        inst_metrics = compute_advanced_institutional_metrics(
+            completed_trades=completed_trades,
+            daily_records=daily_records,
+            initial_capital=self.initial_capital,
+            cash=cash,
+            max_drawdown=max_drawdown,
+            timeline=timeline,
+        )
+
         return {
             "strategy": self.strategy_type,
             "strategy_type": self.strategy_type,
@@ -1790,7 +1981,15 @@ class SwingPortfolioBacktester:
             "roi_pct": round(roi_pct, 2),
             "expectancy_per_trade": round(expectancy, 2),
             "max_drawdown_pct": round(max_drawdown, 2),
-            "annualized_sharpe": round(annualized_sharpe, 2),
+            "annualized_sharpe": inst_metrics["annualized_sharpe"],
+            "annualized_sortino": inst_metrics["annualized_sortino"],
+            "cagr_pct": inst_metrics["cagr_pct"],
+            "calmar_ratio": inst_metrics["calmar_ratio"],
+            "max_underwater_days": inst_metrics["max_underwater_days"],
+            "max_consecutive_losses": inst_metrics["max_consecutive_losses"],
+            "max_consecutive_wins": inst_metrics["max_consecutive_wins"],
+            "payoff_ratio": inst_metrics["payoff_ratio"],
+            "recovery_factor": inst_metrics["recovery_factor"],
             "avg_holding_days": round(avg_holding_days, 1),
             "total_rejections": len(rejections),
             "sector_pnl": {k: round(v, 2) for k, v in sector_pnl.items()},
