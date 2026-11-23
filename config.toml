@@ -240,7 +240,7 @@ telegram_enabled = true
 enabled = true
 
 # --- 6.1 Capital Allocation, Slots & Risk Governance ---
-capital_budget = 20000.0           # Dedicated swing capital in INR (₹20,000 systematic allocation)
+capital_budget = 100000.0          # Dedicated swing capital in INR (systematic allocation)
 max_positions = 2                  # Maximum 2 concurrent swing positions (₹10,000 per slot)
 max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single stock (₹10,000 per position)
 max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of dedicated capital = ₹1,600 max risk)
