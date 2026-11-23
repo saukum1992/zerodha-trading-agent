@@ -113,12 +113,14 @@ def compute_advanced_institutional_metrics(
     cash: float,
     max_drawdown: float,
     timeline: list[Any],
+    post_tax_pnl: float | None = None,
 ) -> dict[str, Any]:
     """
     Computes institutional risk, performance, and ruin statistics:
       - Annualized Sortino Ratio (downside risk deviation)
       - Calmar Ratio (CAGR / Max Drawdown)
       - Compound Annual Growth Rate (CAGR)
+      - Post-Tax Annualized XIRR (20% STCG Section 111A)
       - Max Underwater Duration (Calendar days below high-water mark)
       - Max Consecutive Losses & Wins
       - Payoff Ratio (Avg Win / Avg Loss)
@@ -155,7 +157,7 @@ def compute_advanced_institutional_metrics(
         else (annualized_sharpe if daily_mean > 0 else 0.0)
     )
 
-    # 3. CAGR & Calmar Ratio
+    # 3. CAGR, Post-Tax XIRR & Calmar Ratio
     if len(timeline) > 1:
         n_days = max((pd.Timestamp(timeline[-1]) - pd.Timestamp(timeline[0])).days, 1)
     else:
@@ -164,6 +166,17 @@ def compute_advanced_institutional_metrics(
     cagr_pct = (
         float((((cash / initial_capital) ** (1.0 / years)) - 1.0) * 100.0)
         if cash > 0
+        else -100.0
+    )
+    post_tax_val = (
+        post_tax_pnl
+        if post_tax_pnl is not None
+        else (net_pnl * 0.80 if net_pnl > 0 else net_pnl)
+    )
+    post_tax_end_val = initial_capital + post_tax_val
+    post_tax_xirr_pct = (
+        float((((post_tax_end_val / initial_capital) ** (1.0 / years)) - 1.0) * 100.0)
+        if post_tax_end_val > 0 and initial_capital > 0
         else -100.0
     )
     calmar_ratio = float(cagr_pct / max_drawdown) if max_drawdown > 0 else 0.0
@@ -214,6 +227,7 @@ def compute_advanced_institutional_metrics(
         "annualized_sharpe": round(annualized_sharpe, 2),
         "annualized_sortino": round(annualized_sortino, 2),
         "cagr_pct": round(cagr_pct, 2),
+        "post_tax_xirr_pct": round(post_tax_xirr_pct, 2),
         "calmar_ratio": round(calmar_ratio, 2),
         "max_underwater_days": int(max_underwater_days),
         "max_consecutive_losses": int(max_consec_losses),
@@ -896,6 +910,7 @@ class SwingBacktester:
             cash=cash,
             max_drawdown=max_dd,
             timeline=dates,
+            post_tax_pnl=post_tax_pnl,
         )
 
         return {
@@ -919,6 +934,7 @@ class SwingBacktester:
             "annualized_sharpe": inst_metrics["annualized_sharpe"],
             "annualized_sortino": inst_metrics["annualized_sortino"],
             "cagr_pct": inst_metrics["cagr_pct"],
+            "post_tax_xirr_pct": inst_metrics["post_tax_xirr_pct"],
             "calmar_ratio": inst_metrics["calmar_ratio"],
             "max_underwater_days": inst_metrics["max_underwater_days"],
             "max_consecutive_losses": inst_metrics["max_consecutive_losses"],
@@ -1961,6 +1977,7 @@ class SwingPortfolioBacktester:
             cash=cash,
             max_drawdown=max_drawdown,
             timeline=timeline,
+            post_tax_pnl=post_tax_pnl,
         )
 
         return {
@@ -1984,6 +2001,7 @@ class SwingPortfolioBacktester:
             "annualized_sharpe": inst_metrics["annualized_sharpe"],
             "annualized_sortino": inst_metrics["annualized_sortino"],
             "cagr_pct": inst_metrics["cagr_pct"],
+            "post_tax_xirr_pct": inst_metrics["post_tax_xirr_pct"],
             "calmar_ratio": inst_metrics["calmar_ratio"],
             "max_underwater_days": inst_metrics["max_underwater_days"],
             "max_consecutive_losses": inst_metrics["max_consecutive_losses"],

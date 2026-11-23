@@ -186,7 +186,10 @@ def run_swing_backtest_cli(
         f"Annualized Sortino Ratio   : {result.get('annualized_sortino', 0.0):.2f} (Downside deviation adjusted)"
     )
     print(f"Calmar Ratio               : {result.get('calmar_ratio', 0.0):.2f} (CAGR / Max DD)")
-    print(f"Compound Annual Growth Rate: {result.get('cagr_pct', 0.0):.2f}% CAGR")
+    print(f"Compound Annual Growth Rate: {result.get('cagr_pct', 0.0):.2f}% CAGR (Pre-Tax)")
+    post_xirr = result.get("post_tax_xirr_pct", 0.0)
+    post_xirr_sign = "+" if post_xirr >= 0 else ""
+    print(f"Post-Tax Annualized XIRR   : {post_xirr_sign}{post_xirr:.2f}% XIRR (20% STCG Section 111A)")
     print(f"Max Underwater Duration    : {result.get('max_underwater_days', 0)} calendar days")
     print(
         f"Max Consecutive W / L      : {result.get('max_consecutive_wins', 0)} wins / {result.get('max_consecutive_losses', 0)} losses"
@@ -399,7 +402,11 @@ def run_swing_portfolio_backtest_cli(
     print(
         f"Net Pre-Tax Portfolio P&L    : {pnl_sign}₹{results['net_pnl']:,.2f} ({pnl_sign}{results['roi_pct']:.2f}% ROI)"
     )
-    print(f"Net Post-Tax P&L (20% STCG)  : {post_sign}₹{results['post_tax_pnl']:,.2f}")
+    post_xirr = results.get("post_tax_xirr_pct", 0.0)
+    post_xirr_sign = "+" if post_xirr >= 0 else ""
+    print(
+        f"Net Post-Tax P&L (20% STCG)  : {post_sign}₹{results['post_tax_pnl']:,.2f} ({post_xirr_sign}{post_xirr:.2f}% XIRR)"
+    )
     print(f"Total Out-of-Sample Trades   : {results['total_trades']}")
     print(
         f"Win Rate / Profit Factor     : {results['win_rate']:.1f}% | Profit Factor: {results['profit_factor']:.2f}"
@@ -419,7 +426,12 @@ def run_swing_portfolio_backtest_cli(
     print(
         f"Calmar Ratio                 : {results.get('calmar_ratio', 0.0):.2f} (CAGR / Max Drawdown)"
     )
-    print(f"Compound Annual Growth Rate  : {results.get('cagr_pct', 0.0):.2f}% CAGR")
+    print(
+        f"Compound Annual Growth Rate  : {results.get('cagr_pct', 0.0):.2f}% CAGR (Pre-Tax)"
+    )
+    print(
+        f"Post-Tax Annualized XIRR     : {post_xirr_sign}{post_xirr:.2f}% XIRR (20% STCG Section 111A)"
+    )
     print(
         f"Max Underwater Duration      : {results.get('max_underwater_days', 0)} calendar days"
     )
@@ -896,6 +908,7 @@ def run_swing_rolling_wfo_cli(
         cash=init_cap + total_net_pnl,
         max_drawdown=max((f["max_drawdown_pct"] for f in fold_metrics), default=0.0),
         timeline=timeline,
+        post_tax_pnl=agg_post_tax,
     )
 
     sample_sufficient = total_wfo_trades >= 30
@@ -910,6 +923,8 @@ def run_swing_rolling_wfo_cli(
     print("=" * 125)
     p_sign = "+" if total_net_pnl >= 0 else ""
     post_sign = "+" if agg_post_tax >= 0 else ""
+    post_wfo_xirr = inst.get("post_tax_xirr_pct", 0.0)
+    post_wfo_sign = "+" if post_wfo_xirr >= 0 else ""
     print(f"Strategy Engine                : {strat} (CNC Delivery)")
     print(f"Total Out-of-Sample Trades     : {total_wfo_trades}")
     print(f"Winning Trades / Loss          : {len(agg_wins)} wins / {len(agg_losses)} losses")
@@ -920,11 +935,16 @@ def run_swing_rolling_wfo_cli(
     print(
         f"Total Net Pre-Tax P&L          : {p_sign}₹{total_net_pnl:,.2f} ({p_sign}{agg_roi_pct:.2f}% ROI)"
     )
-    print(f"Total Net Post-Tax P&L (20%)   : {post_sign}₹{agg_post_tax:,.2f}")
+    print(
+        f"Total Net Post-Tax P&L (20%)   : {post_sign}₹{agg_post_tax:,.2f} ({post_wfo_sign}{post_wfo_xirr:.2f}% XIRR)"
+    )
 
     print("\n🏛️  INSTITUTIONAL RISK & RUIN METRICS (AGGREGATE OUT-OF-SAMPLE)")
     print("-" * 125)
-    print(f"Compound Annual Growth Rate    : {inst['cagr_pct']:.2f}% CAGR")
+    print(f"Compound Annual Growth Rate    : {inst['cagr_pct']:.2f}% CAGR (Pre-Tax)")
+    print(
+        f"Post-Tax Annualized XIRR       : {post_wfo_sign}{post_wfo_xirr:.2f}% XIRR (20% STCG Section 111A)"
+    )
     print(f"Calmar Ratio                   : {inst['calmar_ratio']:.2f} (CAGR / Max Drawdown)")
     print(
         f"Consecutive Wins / Losses      : Max {inst['max_consecutive_wins']} wins / Max {inst['max_consecutive_losses']} losses"
