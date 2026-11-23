@@ -192,6 +192,59 @@ class TestSwingBacktest(unittest.TestCase):
         # Net: ₹1,950 -> 20% tax = ₹390 -> Post-tax = ₹1,560
         self.assertEqual(t.post_tax_pnl, 1560.0)
 
+    def test_single_asset_rsi2_mean_reversion_execution(self):
+        """Verifies single-asset Larry Connors RSI(2) mean-reversion backtest execution."""
+        # 260 bars: uptrend to establish 200 SMA, then sharp 2-day pullback to trigger RSI(2) <= 10
+        df = create_synthetic_daily_candles(n_bars=260, base_price=500.0, trend="uptrend")
+        # Introduce a sharp pullback on bars 245-247
+        df.iloc[245, df.columns.get_loc("Close")] = df.iloc[244]["Close"] - 30.0
+        df.iloc[245, df.columns.get_loc("Low")] = df.iloc[245]["Close"] - 5.0
+        df.iloc[246, df.columns.get_loc("Close")] = df.iloc[245]["Close"] - 35.0
+        df.iloc[246, df.columns.get_loc("Low")] = df.iloc[246]["Close"] - 5.0
+
+        tester = SwingBacktester(
+            initial_capital=self.initial_capital,
+            strategy_type="RSI2_MEAN_REVERSION",
+            rsi2_entry_threshold=15.0,
+        )
+        result = tester.run("TCS", df)
+        self.assertIn("trades", result)
+        self.assertEqual(result["strategy_type"], "RSI2_MEAN_REVERSION")
+
+    def test_portfolio_backtester_multi_strategy_and_sector_rotation(self):
+        """Verifies portfolio backtester with MULTI_STRATEGY and SECTOR_ROTATION."""
+        df_sym1 = create_synthetic_daily_candles(n_bars=260, base_price=800.0, trend="uptrend")
+        df_sym2 = create_synthetic_daily_candles(n_bars=260, base_price=1200.0, trend="uptrend")
+        df_sym3 = create_synthetic_daily_candles(n_bars=260, base_price=400.0, trend="uptrend")
+        df_bench = create_synthetic_daily_candles(n_bars=260, base_price=20000.0, trend="uptrend")
+
+        watchlist_dfs = {
+            "ICICIBANK": df_sym1,
+            "AXISBANK": df_sym2,
+            "INFY": df_sym3,
+        }
+
+        # Multi-strategy test
+        tester_multi = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            strategy_type="MULTI_STRATEGY",
+            min_rvol=1.0,
+        )
+        res_multi = tester_multi.run(watchlist_dfs, benchmark_df=df_bench)
+        self.assertNotIn("error", res_multi)
+        self.assertEqual(res_multi["strategy_type"], "MULTI_STRATEGY")
+        self.assertIn("strategy_breakdown", res_multi)
+
+        # Sector rotation test
+        tester_rot = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            strategy_type="SECTOR_ROTATION",
+            min_rvol=1.0,
+        )
+        res_rot = tester_rot.run(watchlist_dfs, benchmark_df=df_bench)
+        self.assertNotIn("error", res_rot)
+        self.assertEqual(res_rot["strategy_type"], "SECTOR_ROTATION")
+
 
 if __name__ == "__main__":
     unittest.main()

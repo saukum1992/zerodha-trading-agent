@@ -32,7 +32,7 @@ import pytz
 
 from src.common import config
 from src.common.events import get_conglomerate_group
-from src.common.indicators import calculate_adx
+from src.common.indicators import calculate_adx, calculate_rsi
 from src.common.order_manager import snap_to_tick
 from src.swing.portfolio_manager import calculate_indian_delivery_charges
 
@@ -68,6 +68,7 @@ class SwingTradeRecord:
     target_1_hit: bool = False
     regime: str = "UNKNOWN"
     charges_breakdown: dict[str, float] | None = None
+    strategy: str = "STAGE2_BREAKOUT"
 
     @property
     def pnl(self) -> float:
@@ -102,6 +103,7 @@ class SwingActivePosition:
     trail_ema: float
     allocated_capital: float
     regime: str = "UNKNOWN"
+    strategy: str = "STAGE2_BREAKOUT"
 
 
 class SwingBacktester:
@@ -128,6 +130,16 @@ class SwingBacktester:
         partial_ratio: float = 0.50,
         min_warmup_bars: int = 200,
         min_test_window: int = 30,
+        strategy_type: str | None = None,
+        min_dist_to_52w_high_pct: float | None = None,
+        min_dist_from_52w_low_pct: float | None = None,
+        sma_200_slope_positive: bool | None = None,
+        min_daily_turnover_cr: float | None = None,
+        max_holding_days: int | None = None,
+        rsi2_entry_threshold: float | None = None,
+        rsi2_exit_threshold: float | None = None,
+        rsi2_sma_exit_period: int | None = None,
+        rsi2_max_holding_days: int | None = None,
     ):
         self.initial_capital = float(initial_capital)
         self.trail_ema_period = int(trail_ema_period)
@@ -144,18 +156,74 @@ class SwingBacktester:
         self.min_test_window = int(min_test_window)
         self.min_required_bars = self.min_warmup_bars + self.min_test_window
 
+        self.strategy_type = (
+            (strategy_type or getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT"))
+            .upper()
+            .strip()
+        )
+        self.min_dist_to_52w_high_pct = float(
+            min_dist_to_52w_high_pct
+            if min_dist_to_52w_high_pct is not None
+            else getattr(config, "SWING_MIN_DIST_TO_52W_HIGH_PCT", 0.80)
+        )
+        self.min_dist_from_52w_low_pct = float(
+            min_dist_from_52w_low_pct
+            if min_dist_from_52w_low_pct is not None
+            else getattr(config, "SWING_MIN_DIST_FROM_52W_LOW_PCT", 0.15)
+        )
+        self.sma_200_slope_positive = bool(
+            sma_200_slope_positive
+            if sma_200_slope_positive is not None
+            else getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True)
+        )
+        self.min_daily_turnover_cr = float(
+            min_daily_turnover_cr
+            if min_daily_turnover_cr is not None
+            else getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0)
+        )
+        self.max_holding_days = int(
+            max_holding_days
+            if max_holding_days is not None
+            else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
+        )
+        self.rsi2_entry_threshold = float(
+            rsi2_entry_threshold
+            if rsi2_entry_threshold is not None
+            else getattr(config, "SWING_RSI2_ENTRY_THRESHOLD", 10.0)
+        )
+        self.rsi2_exit_threshold = float(
+            rsi2_exit_threshold
+            if rsi2_exit_threshold is not None
+            else getattr(config, "SWING_RSI2_EXIT_THRESHOLD", 70.0)
+        )
+        self.rsi2_sma_exit_period = int(
+            rsi2_sma_exit_period
+            if rsi2_sma_exit_period is not None
+            else getattr(config, "SWING_RSI2_SMA_EXIT_PERIOD", 5)
+        )
+        self.rsi2_max_holding_days = int(
+            rsi2_max_holding_days
+            if rsi2_max_holding_days is not None
+            else getattr(config, "SWING_RSI2_MAX_HOLDING_DAYS", 7)
+        )
+
     def prepare_indicators(
         self, df: pd.DataFrame, benchmark_df: pd.DataFrame | None = None
     ) -> pd.DataFrame:
-        """Precomputes all indicators needed for Stage 2 momentum."""
+        """Precomputes all indicators needed for Stage 2 momentum and Connors RSI-2."""
         data = df.copy()
         close = data["Close"]
         high = data["High"]
+        low = data["Low"]
         volume = data["Volume"]
 
         # 50 EMA & 200 SMA (Strict 200-day rolling mean without silent truncation)
         data["EMA_50"] = close.ewm(span=self.trail_ema_period, adjust=False).mean()
         data["SMA_200"] = close.rolling(200).mean()
+
+        # 5-day SMA & RSI(2) for Connors Mean-Reversion
+        data["SMA_5"] = close.rolling(self.rsi2_sma_exit_period).mean()
+        data["RSI_2"] = calculate_rsi(data, period=2)
 
         # 20-Day High (Breakout Level) computed on prior bars to avoid lookahead
         data["High_20d"] = high.rolling(20, min_periods=5).max().shift(1)
@@ -167,6 +235,16 @@ class SwingBacktester:
         # ADX(14)
         adx_series = calculate_adx(data, period=14)
         data["ADX"] = adx_series
+
+        # Minervini 52-Week High & Low proximity (using rolling 250 bars shifted by 1)
+        data["High_52w"] = high.rolling(250, min_periods=20).max().shift(1)
+        data["Low_52w"] = low.rolling(250, min_periods=20).min().shift(1)
+
+        # 200-Day SMA Slope (20 sessions ago)
+        data["SMA_200_20d_ago"] = data["SMA_200"].shift(20)
+
+        # 20-Day Daily Turnover in INR
+        data["Turnover_20d"] = (close * volume).rolling(20, min_periods=5).mean()
 
         # RS Alpha vs Benchmark (60-day window)
         if benchmark_df is not None and not benchmark_df.empty:
@@ -195,6 +273,7 @@ class SwingBacktester:
         position: SwingActivePosition | None = None
         pending_signal = False
         signal_score = 0.0
+        signal_strat = "STAGE2_BREAKOUT"
 
         n = len(data)
         if n < self.min_required_bars:
@@ -212,10 +291,16 @@ class SwingBacktester:
         closes = data["Close"].values
         ema_50s = data["EMA_50"].values
         sma_200s = data["SMA_200"].values
+        sma_5s = data["SMA_5"].values
+        rsi_2s = data["RSI_2"].values
         high_20ds = data["High_20d"].values
         rvols = data["RVol"].values
         adxs = data["ADX"].values
         rs_alphas = data["RS_Alpha"].values
+        high_52ws = data["High_52w"].values
+        low_52ws = data["Low_52w"].values
+        sma_200_20d_agos = data["SMA_200_20d_ago"].values
+        turnover_20ds = data["Turnover_20d"].values
 
         bench_close_map = {}
         bench_sma200_map = {}
@@ -245,10 +330,18 @@ class SwingBacktester:
             close_p = float(closes[i])
             ema_50 = float(ema_50s[i])
             sma_200 = float(sma_200s[i]) if not np.isnan(sma_200s[i]) else ema_50
+            sma_5 = float(sma_5s[i]) if not np.isnan(sma_5s[i]) else close_p
+            rsi2 = float(rsi_2s[i]) if not np.isnan(rsi_2s[i]) else 50.0
             high_20d = float(high_20ds[i]) if not np.isnan(high_20ds[i]) else high_p
             rvol = float(rvols[i]) if not np.isnan(rvols[i]) else 1.0
             adx = float(adxs[i]) if not np.isnan(adxs[i]) else 20.0
             rs_alpha = float(rs_alphas[i]) if not np.isnan(rs_alphas[i]) else 0.0
+            high_52w = float(high_52ws[i]) if not np.isnan(high_52ws[i]) else high_p
+            low_52w = float(low_52ws[i]) if not np.isnan(low_52ws[i]) else low_p
+            sma_200_20d_ago = (
+                float(sma_200_20d_agos[i]) if not np.isnan(sma_200_20d_agos[i]) else sma_200
+            )
+            turnover_20d = float(turnover_20ds[i]) if not np.isnan(turnover_20ds[i]) else 0.0
 
             # -----------------------------------------------------------------
             # 1. EXECUTE PENDING ENTRY FROM PRIOR BAR SIGNAL (Next-Day Open Fill)
@@ -259,9 +352,14 @@ class SwingBacktester:
                 qty = int(alloc_budget // entry_fill)
 
                 if qty > 0:
-                    init_sl = snap_to_tick(entry_fill * (1 - self.stop_loss_pct))
-                    t1 = snap_to_tick(entry_fill * (1 + self.target_1_pct))
-                    t2 = snap_to_tick(entry_fill * (1 + self.target_2_pct))
+                    if signal_strat == "RSI2_MEAN_REVERSION":
+                        init_sl = snap_to_tick(entry_fill * (1 - min(self.stop_loss_pct, 0.05)))
+                        t1 = snap_to_tick(entry_fill * 1.05)
+                        t2 = snap_to_tick(entry_fill * 1.08)
+                    else:
+                        init_sl = snap_to_tick(entry_fill * (1 - self.stop_loss_pct))
+                        t1 = snap_to_tick(entry_fill * (1 + self.target_1_pct))
+                        t2 = snap_to_tick(entry_fill * (1 + self.target_2_pct))
                     cost = entry_fill * qty
                     cash -= cost
 
@@ -291,6 +389,7 @@ class SwingBacktester:
                         trail_ema=ema_50,
                         allocated_capital=cost,
                         regime=pos_regime,
+                        strategy=signal_strat,
                     )
                 pending_signal = False
 
@@ -298,6 +397,7 @@ class SwingBacktester:
             # 2. EVALUATE EXITS ON CURRENT BAR FOR ACTIVE POSITION
             # -----------------------------------------------------------------
             if position is not None:
+                pos_strat = position.strategy
                 position.days_held += 1
                 position.highest_price = max(position.highest_price, high_p)
                 position.trail_ema = ema_50
@@ -306,87 +406,122 @@ class SwingBacktester:
                 exit_reason = None
                 qty_to_close = position.quantity
 
-                # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
-                if low_p <= position.current_stop_loss:
-                    if open_p < position.current_stop_loss:
-                        # Gapped down below stop
-                        exit_price = snap_to_tick(
-                            min(open_p, position.current_stop_loss) * (1 - self.slippage_pct)
-                        )
-                    else:
-                        exit_price = snap_to_tick(
-                            position.current_stop_loss * (1 - self.slippage_pct)
-                        )
-                    exit_reason = (
-                        "Breakeven Stop Hit"
-                        if position.target_1_hit
-                        else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
-                    )
-
-                # Check B: Target 2 Runner Hit (+25%)
-                elif high_p >= position.target_2:
-                    exit_price = snap_to_tick(position.target_2 * (1 - self.slippage_pct))
-                    exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
-
-                # Check C: Target 1 Scale-Out / Breakeven Stop Adjustment (+15%)
-                elif high_p >= position.target_1 and not position.target_1_hit:
-                    position.target_1_hit = True
-                    position.current_stop_loss = max(
-                        position.current_stop_loss, position.entry_price
-                    )
-
-                    if self.use_partial_profit and position.quantity >= 2:
-                        # Partial scale-out: close 50% at Target 1
-                        part_qty = int(position.quantity * self.partial_ratio)
-                        if part_qty > 0:
-                            part_exit_p = snap_to_tick(position.target_1 * (1 - self.slippage_pct))
-                            fee = calculate_indian_delivery_charges(
-                                position.entry_price, part_exit_p, part_qty
+                if pos_strat == "RSI2_MEAN_REVERSION":
+                    # Strategy 2: Connors RSI(2) Exits
+                    if low_p <= position.current_stop_loss:
+                        if open_p < position.current_stop_loss:
+                            exit_price = snap_to_tick(
+                                min(open_p, position.current_stop_loss) * (1 - self.slippage_pct)
                             )
-                            gross = (part_exit_p - position.entry_price) * part_qty
-                            net = gross - fee["total_charges"]
-                            post_tax = net * 0.80 if net > 0 else net
-                            roi = (net / (position.entry_price * part_qty)) * 100
-
-                            t_part = SwingTradeRecord(
-                                symbol=clean_sym,
-                                entry_date=position.entry_date,
-                                exit_date=curr_date,
-                                entry_price=position.entry_price,
-                                exit_price=part_exit_p,
-                                quantity=part_qty,
-                                gross_pnl=round(gross, 2),
-                                charges=round(fee["total_charges"], 2),
-                                net_pnl=round(net, 2),
-                                post_tax_pnl=round(post_tax, 2),
-                                roi_pct=round(roi, 2),
-                                holding_days=position.days_held,
-                                reason="Target 1 Partial Scale-Out (+15.0%)",
-                                conviction_score=position.conviction_score,
-                                sector=position.sector,
-                                conglomerate=position.conglomerate,
-                                target_1_hit=True,
-                                regime=position.regime,
-                                charges_breakdown=fee,
+                        else:
+                            exit_price = snap_to_tick(
+                                position.current_stop_loss * (1 - self.slippage_pct)
                             )
-                            trades.append(t_part)
-                            cash += (part_exit_p * part_qty) - fee["total_charges"]
-                            position.quantity -= part_qty
+                        exit_reason = f"RSI(2) Stop-Loss Hit (₹{exit_price:,.2f} <= ₹{position.current_stop_loss:,.2f})"
+                    elif close_p >= sma_5:
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"RSI(2) Mean-Reversion Target Hit (Close ₹{close_p:,.2f} >= 5-SMA ₹{sma_5:,.2f})"
+                    elif rsi2 >= self.rsi2_exit_threshold:
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"RSI(2) Overbought Target Hit (RSI(2) {rsi2:.1f} >= {self.rsi2_exit_threshold:.1f})"
+                    elif (
+                        self.rsi2_max_holding_days > 0
+                        and position.days_held >= self.rsi2_max_holding_days
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"RSI(2) Time-Stop Hit (Held {position.days_held}d >= {self.rsi2_max_holding_days}d)"
+                else:
+                    # Strategy 1 & 4: Breakout & Sector Rotation Exits
+                    # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
+                    if low_p <= position.current_stop_loss:
+                        if open_p < position.current_stop_loss:
+                            exit_price = snap_to_tick(
+                                min(open_p, position.current_stop_loss) * (1 - self.slippage_pct)
+                            )
+                        else:
+                            exit_price = snap_to_tick(
+                                position.current_stop_loss * (1 - self.slippage_pct)
+                            )
+                        exit_reason = (
+                            "Breakeven Stop Hit"
+                            if position.target_1_hit
+                            else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                        )
 
-                # Check D: 50-day EMA Trailing Breakdown Exit
-                trail_triggered = False
-                if close_p < ema_50:
-                    if self.trail_requires_profit_pct > 0.0:
-                        if position.highest_price >= position.entry_price * (
-                            1.0 + self.trail_requires_profit_pct
-                        ):
+                    # Check B: Target 2 Runner Hit (+25%)
+                    elif high_p >= position.target_2:
+                        exit_price = snap_to_tick(position.target_2 * (1 - self.slippage_pct))
+                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+
+                    # Check C: Target 1 Scale-Out / Breakeven Stop Adjustment (+15%)
+                    elif high_p >= position.target_1 and not position.target_1_hit:
+                        position.target_1_hit = True
+                        position.current_stop_loss = max(
+                            position.current_stop_loss, position.entry_price
+                        )
+
+                        if self.use_partial_profit and position.quantity >= 2:
+                            part_qty = int(position.quantity * self.partial_ratio)
+                            if part_qty > 0:
+                                part_exit_p = snap_to_tick(
+                                    position.target_1 * (1 - self.slippage_pct)
+                                )
+                                fee = calculate_indian_delivery_charges(
+                                    position.entry_price, part_exit_p, part_qty
+                                )
+                                gross = (part_exit_p - position.entry_price) * part_qty
+                                net = gross - fee["total_charges"]
+                                post_tax = net * 0.80 if net > 0 else net
+                                roi = (net / (position.entry_price * part_qty)) * 100
+
+                                t_part = SwingTradeRecord(
+                                    symbol=clean_sym,
+                                    entry_date=position.entry_date,
+                                    exit_date=curr_date,
+                                    entry_price=position.entry_price,
+                                    exit_price=part_exit_p,
+                                    quantity=part_qty,
+                                    gross_pnl=round(gross, 2),
+                                    charges=round(fee["total_charges"], 2),
+                                    net_pnl=round(net, 2),
+                                    post_tax_pnl=round(post_tax, 2),
+                                    roi_pct=round(roi, 2),
+                                    holding_days=position.days_held,
+                                    reason="Target 1 Partial Scale-Out (+15.0%)",
+                                    conviction_score=position.conviction_score,
+                                    sector=position.sector,
+                                    conglomerate=position.conglomerate,
+                                    target_1_hit=True,
+                                    regime=position.regime,
+                                    charges_breakdown=fee,
+                                    strategy=pos_strat,
+                                )
+                                trades.append(t_part)
+                                cash += (part_exit_p * part_qty) - fee["total_charges"]
+                                position.quantity -= part_qty
+
+                    # Check D: 50-day EMA Trailing Breakdown Exit
+                    trail_triggered = False
+                    if close_p < ema_50:
+                        if self.trail_requires_profit_pct > 0.0:
+                            if position.highest_price >= position.entry_price * (
+                                1.0 + self.trail_requires_profit_pct
+                            ):
+                                trail_triggered = True
+                        else:
                             trail_triggered = True
-                    else:
-                        trail_triggered = True
 
-                if trail_triggered:
-                    exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                    exit_reason = "50-Day EMA Trailing Breakdown"
+                    if trail_triggered:
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = "50-Day EMA Trailing Breakdown"
+                    elif (
+                        self.max_holding_days > 0
+                        and position.days_held >= self.max_holding_days
+                        and not position.target_1_hit
+                        and close_p < position.entry_price * 1.05
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"Stagnant Time-Stop Hit (Held {position.days_held}d >= {self.max_holding_days}d with return < 5%)"
 
                 # Execute Exit if Triggered
                 if exit_price and exit_reason:
@@ -418,13 +553,14 @@ class SwingBacktester:
                         target_1_hit=position.target_1_hit,
                         regime=position.regime,
                         charges_breakdown=fee,
+                        strategy=pos_strat,
                     )
                     trades.append(rec)
                     cash += (exit_price * qty_to_close) - fee["total_charges"]
                     position = None
 
             # -----------------------------------------------------------------
-            # 3. EVALUATE ENTRY SIGNAL ON COMPLETED BAR (Stage 2 Momentum)
+            # 3. EVALUATE ENTRY SIGNAL ON COMPLETED BAR
             # -----------------------------------------------------------------
             if position is None and not pending_signal:
                 is_stage_2 = (close_p > ema_50) and (ema_50 >= sma_200 * 0.98)
@@ -433,16 +569,87 @@ class SwingBacktester:
                 rvol_pass = rvol >= self.min_rvol
                 rs_pass = rs_alpha > 0.0
 
-                if is_stage_2 and is_breakout and adx_pass and rvol_pass and rs_pass:
-                    # Conviction scoring
+                h_52w_val = high_52w if high_52w > 0 else close_p
+                l_52w_val = low_52w if low_52w > 0 else close_p
+                within_52w_high = (close_p / h_52w_val) >= self.min_dist_to_52w_high_pct
+                above_52w_low = (
+                    (close_p - l_52w_val) / l_52w_val
+                ) >= self.min_dist_from_52w_low_pct
+
+                if self.sma_200_slope_positive and sma_200_20d_ago > 0:
+                    sma_200_slope_pass = sma_200 >= sma_200_20d_ago * 0.995
+                else:
+                    sma_200_slope_pass = True
+
+                turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
+                turnover_pass = turnover_20d >= turnover_floor if turnover_20d > 0 else True
+
+                qualifies_breakout = (
+                    is_stage_2
+                    and is_breakout
+                    and adx_pass
+                    and rvol_pass
+                    and rs_pass
+                    and within_52w_high
+                    and above_52w_low
+                    and sma_200_slope_pass
+                    and turnover_pass
+                )
+
+                is_rsi2 = (
+                    (close_p > sma_200)
+                    and (close_p < sma_5)
+                    and (rsi2 <= self.rsi2_entry_threshold)
+                    and turnover_pass
+                )
+
+                if self.strategy_type == "STAGE2_BREAKOUT" and qualifies_breakout:
                     score = 0.0
-                    score += 35.0 if is_stage_2 else 0.0
-                    score += 25.0 if is_breakout else 0.0
-                    score += min(15.0, (adx / 25.0) * 15.0)
-                    score += min(15.0, (rvol / 2.0) * 15.0)
-                    score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0))
+                    score += 30.0 if is_stage_2 else 0.0
+                    score += 20.0 if is_breakout else 0.0
+                    score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                    score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                    score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                    if within_52w_high and above_52w_low:
+                        score += 5.0
+                    if sma_200_slope_pass:
+                        score += 5.0
                     signal_score = round(min(100.0, score), 1)
+                    signal_strat = "STAGE2_BREAKOUT"
                     pending_signal = True
+
+                elif self.strategy_type == "RSI2_MEAN_REVERSION" and is_rsi2:
+                    sma_dist = ((close_p - sma_200) / sma_200) * 50.0
+                    rsi_bonus = max(0.0, (10.0 - rsi2)) * 3.0
+                    signal_score = round(min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1)
+                    signal_strat = "RSI2_MEAN_REVERSION"
+                    pending_signal = True
+
+                elif self.strategy_type in ("SECTOR_ROTATION", "MULTI_STRATEGY"):
+                    if self.strategy_type == "MULTI_STRATEGY" and is_rsi2:
+                        sma_dist = ((close_p - sma_200) / sma_200) * 50.0
+                        rsi_bonus = max(0.0, (10.0 - rsi2)) * 3.0
+                        signal_score = round(min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1)
+                        signal_strat = "RSI2_MEAN_REVERSION"
+                        pending_signal = True
+                    elif qualifies_breakout:
+                        score = 0.0
+                        score += 30.0 if is_stage_2 else 0.0
+                        score += 20.0 if is_breakout else 0.0
+                        score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                        score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                        score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                        if within_52w_high and above_52w_low:
+                            score += 5.0
+                        if sma_200_slope_pass:
+                            score += 5.0
+                        signal_score = round(min(100.0, score), 1)
+                        signal_strat = (
+                            "SECTOR_ROTATION"
+                            if self.strategy_type == "SECTOR_ROTATION"
+                            else "STAGE2_BREAKOUT"
+                        )
+                        pending_signal = True
 
             # Mark to Market Equity
             curr_pos_val = (position.quantity * close_p) if position else 0.0
@@ -484,6 +691,7 @@ class SwingBacktester:
                 target_1_hit=position.target_1_hit,
                 regime=position.regime,
                 charges_breakdown=fee,
+                strategy=position.strategy,
             )
             trades.append(rec)
             cash += (exit_p * position.quantity) - fee["total_charges"]
@@ -542,7 +750,8 @@ class SwingBacktester:
 
         return {
             "symbol": clean_sym,
-            "strategy": "Swing_Momentum_Stage2",
+            "strategy": self.strategy_type,
+            "strategy_type": self.strategy_type,
             "initial_capital": self.initial_capital,
             "ending_equity": round(cash, 2),
             "total_trades": total_trades,
@@ -614,6 +823,18 @@ class SwingPortfolioBacktester:
         use_macro_filter: bool = True,
         min_warmup_bars: int = 200,
         min_test_window: int = 30,
+        strategy_type: str | None = None,
+        min_dist_to_52w_high_pct: float | None = None,
+        min_dist_from_52w_low_pct: float | None = None,
+        sma_200_slope_positive: bool | None = None,
+        min_daily_turnover_cr: float | None = None,
+        max_holding_days: int | None = None,
+        rsi2_entry_threshold: float | None = None,
+        rsi2_exit_threshold: float | None = None,
+        rsi2_sma_exit_period: int | None = None,
+        rsi2_max_holding_days: int | None = None,
+        sector_rotation_top_n: int | None = None,
+        sector_rotation_min_rs: float | None = None,
     ):
         self.initial_capital = float(initial_capital)
         self.max_open_positions = int(max_open_positions)
@@ -637,6 +858,67 @@ class SwingPortfolioBacktester:
         self.min_test_window = int(min_test_window)
         self.min_required_bars = self.min_warmup_bars + self.min_test_window
 
+        self.strategy_type = (
+            str(strategy_type).upper()
+            if strategy_type is not None
+            else getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT").upper()
+        )
+        self.min_dist_to_52w_high_pct = float(
+            min_dist_to_52w_high_pct
+            if min_dist_to_52w_high_pct is not None
+            else getattr(config, "SWING_MIN_DIST_TO_52W_HIGH_PCT", 0.75)
+        )
+        self.min_dist_from_52w_low_pct = float(
+            min_dist_from_52w_low_pct
+            if min_dist_from_52w_low_pct is not None
+            else getattr(config, "SWING_MIN_DIST_FROM_52W_LOW_PCT", 0.30)
+        )
+        self.sma_200_slope_positive = bool(
+            sma_200_slope_positive
+            if sma_200_slope_positive is not None
+            else getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True)
+        )
+        self.min_daily_turnover_cr = float(
+            min_daily_turnover_cr
+            if min_daily_turnover_cr is not None
+            else getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0)
+        )
+        self.max_holding_days = int(
+            max_holding_days
+            if max_holding_days is not None
+            else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
+        )
+        self.rsi2_entry_threshold = float(
+            rsi2_entry_threshold
+            if rsi2_entry_threshold is not None
+            else getattr(config, "SWING_RSI2_ENTRY_THRESHOLD", 10.0)
+        )
+        self.rsi2_exit_threshold = float(
+            rsi2_exit_threshold
+            if rsi2_exit_threshold is not None
+            else getattr(config, "SWING_RSI2_EXIT_THRESHOLD", 70.0)
+        )
+        self.rsi2_sma_exit_period = int(
+            rsi2_sma_exit_period
+            if rsi2_sma_exit_period is not None
+            else getattr(config, "SWING_RSI2_SMA_EXIT_PERIOD", 5)
+        )
+        self.rsi2_max_holding_days = int(
+            rsi2_max_holding_days
+            if rsi2_max_holding_days is not None
+            else getattr(config, "SWING_RSI2_MAX_HOLDING_DAYS", 7)
+        )
+        self.sector_rotation_top_n = int(
+            sector_rotation_top_n
+            if sector_rotation_top_n is not None
+            else getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 2)
+        )
+        self.sector_rotation_min_rs = float(
+            sector_rotation_min_rs
+            if sector_rotation_min_rs is not None
+            else getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)
+        )
+
     def prepare_data(
         self,
         watchlist_dfs: dict[str, pd.DataFrame],
@@ -649,6 +931,16 @@ class SwingPortfolioBacktester:
             min_rvol=self.min_rvol,
             min_warmup_bars=self.min_warmup_bars,
             min_test_window=self.min_test_window,
+            strategy_type=self.strategy_type,
+            min_dist_to_52w_high_pct=self.min_dist_to_52w_high_pct,
+            min_dist_from_52w_low_pct=self.min_dist_from_52w_low_pct,
+            sma_200_slope_positive=self.sma_200_slope_positive,
+            min_daily_turnover_cr=self.min_daily_turnover_cr,
+            max_holding_days=self.max_holding_days,
+            rsi2_entry_threshold=self.rsi2_entry_threshold,
+            rsi2_exit_threshold=self.rsi2_exit_threshold,
+            rsi2_sma_exit_period=self.rsi2_sma_exit_period,
+            rsi2_max_holding_days=self.rsi2_max_holding_days,
         )
         prepared = {}
         for sym, df in watchlist_dfs.items():
@@ -752,6 +1044,8 @@ class SwingPortfolioBacktester:
                     open_price = float(df.loc[curr_date, "Open"])
                     entry_fill = snap_to_tick(open_price * (1 + self.slippage_pct))
 
+                    pos_strat = po.get("strategy", "STAGE2_BREAKOUT")
+
                     # Position sizing: 20% max allocation
                     max_alloc = self.initial_capital * self.max_allocation_per_stock
                     budget_alloc = min(cash, max_alloc)
@@ -801,10 +1095,19 @@ class SwingPortfolioBacktester:
                                     price=entry_fill,
                                 )
                             )
-                        continue
+                            continue
 
                     # Aggregate Portfolio Open Risk Cap check
-                    init_sl = snap_to_tick(entry_fill * (1 - self.stop_loss_pct))
+                    if pos_strat == "RSI2_MEAN_REVERSION":
+                        sl_pct = min(self.stop_loss_pct, 0.05)
+                        init_sl = snap_to_tick(entry_fill * (1.0 - sl_pct))
+                        t1 = snap_to_tick(entry_fill * 1.05)
+                        t2 = snap_to_tick(entry_fill * 1.08)
+                    else:
+                        init_sl = snap_to_tick(entry_fill * (1 - self.stop_loss_pct))
+                        t1 = snap_to_tick(entry_fill * (1 + self.target_1_pct))
+                        t2 = snap_to_tick(entry_fill * (1 + self.target_2_pct))
+
                     new_risk = (entry_fill - init_sl) * qty
                     current_open_risk = sum(
                         (p.entry_price - p.current_stop_loss) * p.quantity
@@ -827,8 +1130,6 @@ class SwingPortfolioBacktester:
                     # Execute BUY
                     cost = entry_fill * qty
                     cash -= cost
-                    t1 = snap_to_tick(entry_fill * (1 + self.target_1_pct))
-                    t2 = snap_to_tick(entry_fill * (1 + self.target_2_pct))
                     ema_val = float(df.loc[curr_date, "EMA_50"])
 
                     pos_regime = "UNKNOWN"
@@ -857,6 +1158,7 @@ class SwingPortfolioBacktester:
                         trail_ema=ema_val,
                         allocated_capital=cost,
                         regime=pos_regime,
+                        strategy=pos_strat,
                     )
                     orders_today += 1
 
@@ -884,83 +1186,142 @@ class SwingPortfolioBacktester:
                 exit_price = None
                 exit_reason = None
                 qty_to_close = pos.quantity
+                pos_strat = getattr(pos, "strategy", "STAGE2_BREAKOUT")
 
-                # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
-                if low_p <= pos.current_stop_loss:
-                    if open_p < pos.current_stop_loss:
-                        exit_price = snap_to_tick(
-                            min(open_p, pos.current_stop_loss) * (1 - self.slippage_pct)
-                        )
-                    else:
-                        exit_price = snap_to_tick(pos.current_stop_loss * (1 - self.slippage_pct))
-                    exit_reason = (
-                        "Breakeven Stop Hit"
-                        if pos.target_1_hit
-                        else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                if pos_strat == "RSI2_MEAN_REVERSION":
+                    rsi2_val = float(df.loc[curr_date, "RSI_2"]) if "RSI_2" in df.columns else 50.0
+                    sma_5_val = (
+                        float(df.loc[curr_date, "SMA_5"]) if "SMA_5" in df.columns else close_p
                     )
 
-                # Check B: Target 2 Runner Hit (+25%)
-                elif high_p >= pos.target_2:
-                    exit_price = snap_to_tick(pos.target_2 * (1 - self.slippage_pct))
-                    exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
-
-                # Check C: Target 1 Scale-out / Breakeven Move (+15%)
-                elif high_p >= pos.target_1 and not pos.target_1_hit:
-                    pos.target_1_hit = True
-                    pos.current_stop_loss = max(pos.current_stop_loss, pos.entry_price)
-
-                    if self.use_partial_profit and pos.quantity >= 2:
-                        part_qty = int(pos.quantity * self.partial_ratio)
-                        if part_qty > 0:
-                            part_exit_p = snap_to_tick(pos.target_1 * (1 - self.slippage_pct))
-                            fee = calculate_indian_delivery_charges(
-                                pos.entry_price, part_exit_p, part_qty
+                    # Check A: Stop-Loss Hit
+                    if low_p <= pos.current_stop_loss:
+                        if open_p < pos.current_stop_loss:
+                            exit_price = snap_to_tick(
+                                min(open_p, pos.current_stop_loss) * (1 - self.slippage_pct)
                             )
-                            gross = (part_exit_p - pos.entry_price) * part_qty
-                            net = gross - fee["total_charges"]
-                            post_tax = net * 0.80 if net > 0 else net
-                            roi = (net / (pos.entry_price * part_qty)) * 100
-
-                            t_part = SwingTradeRecord(
-                                symbol=sym,
-                                entry_date=pos.entry_date,
-                                exit_date=curr_date,
-                                entry_price=pos.entry_price,
-                                exit_price=part_exit_p,
-                                quantity=part_qty,
-                                gross_pnl=round(gross, 2),
-                                charges=round(fee["total_charges"], 2),
-                                net_pnl=round(net, 2),
-                                post_tax_pnl=round(post_tax, 2),
-                                roi_pct=round(roi, 2),
-                                holding_days=pos.days_held,
-                                reason="Target 1 Partial Scale-Out (+15.0%)",
-                                conviction_score=pos.conviction_score,
-                                sector=pos.sector,
-                                conglomerate=pos.conglomerate,
-                                target_1_hit=True,
-                                regime=pos.regime,
-                                charges_breakdown=fee,
+                        else:
+                            exit_price = snap_to_tick(
+                                pos.current_stop_loss * (1 - self.slippage_pct)
                             )
-                            completed_trades.append(t_part)
-                            day_realized_pnl += net
-                            cash += (part_exit_p * part_qty) - fee["total_charges"]
-                            pos.quantity -= part_qty
+                        exit_reason = (
+                            f"RSI(2) Stop-Loss Hit (-{min(self.stop_loss_pct, 0.05) * 100:.1f}%)"
+                        )
 
-                # Check D: 50-day EMA Trailing Breakdown Exit
-                trail_triggered = False
-                if close_p < ema_50:
-                    if self.trail_requires_profit_pct > 0.0:
-                        if pos.highest_price >= pos.entry_price * (
-                            1.0 + self.trail_requires_profit_pct
-                        ):
+                    # Check B: 5-day SMA mean-reversion target
+                    elif high_p >= sma_5_val:
+                        if open_p >= sma_5_val:
+                            exit_price = snap_to_tick(open_p * (1 - self.slippage_pct))
+                        else:
+                            exit_price = snap_to_tick(sma_5_val * (1 - self.slippage_pct))
+                        exit_reason = "RSI(2) Mean-Reversion Target Hit (5-SMA)"
+
+                    # Check C: RSI(2) Overbought
+                    elif rsi2_val >= self.rsi2_exit_threshold:
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = (
+                            f"RSI(2) Overbought Target Hit (>={self.rsi2_exit_threshold:.1f})"
+                        )
+
+                    # Check D: RSI(2) Time-Stop
+                    elif (
+                        self.rsi2_max_holding_days > 0
+                        and pos.days_held >= self.rsi2_max_holding_days
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"RSI(2) Time-Stop Hit ({pos.days_held}d >= {self.rsi2_max_holding_days}d)"
+
+                else:
+                    # Stage 2 Breakout / Sector Rotation Exits
+                    # Check A: Stop-Loss Hit (Conservative Gap-Through Execution)
+                    if low_p <= pos.current_stop_loss:
+                        if open_p < pos.current_stop_loss:
+                            exit_price = snap_to_tick(
+                                min(open_p, pos.current_stop_loss) * (1 - self.slippage_pct)
+                            )
+                        else:
+                            exit_price = snap_to_tick(
+                                pos.current_stop_loss * (1 - self.slippage_pct)
+                            )
+                        exit_reason = (
+                            "Breakeven Stop Hit"
+                            if pos.target_1_hit
+                            else f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                        )
+
+                    # Check B: Target 2 Runner Hit (+25%)
+                    elif high_p >= pos.target_2:
+                        exit_price = snap_to_tick(pos.target_2 * (1 - self.slippage_pct))
+                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+
+                    # Check C: Target 1 Scale-out / Breakeven Move (+15%)
+                    elif high_p >= pos.target_1 and not pos.target_1_hit:
+                        pos.target_1_hit = True
+                        pos.current_stop_loss = max(pos.current_stop_loss, pos.entry_price)
+
+                        if self.use_partial_profit and pos.quantity >= 2:
+                            part_qty = int(pos.quantity * self.partial_ratio)
+                            if part_qty > 0:
+                                part_exit_p = snap_to_tick(pos.target_1 * (1 - self.slippage_pct))
+                                fee = calculate_indian_delivery_charges(
+                                    pos.entry_price, part_exit_p, part_qty
+                                )
+                                gross = (part_exit_p - pos.entry_price) * part_qty
+                                net = gross - fee["total_charges"]
+                                post_tax = net * 0.80 if net > 0 else net
+                                roi = (net / (pos.entry_price * part_qty)) * 100
+
+                                t_part = SwingTradeRecord(
+                                    symbol=sym,
+                                    entry_date=pos.entry_date,
+                                    exit_date=curr_date,
+                                    entry_price=pos.entry_price,
+                                    exit_price=part_exit_p,
+                                    quantity=part_qty,
+                                    gross_pnl=round(gross, 2),
+                                    charges=round(fee["total_charges"], 2),
+                                    net_pnl=round(net, 2),
+                                    post_tax_pnl=round(post_tax, 2),
+                                    roi_pct=round(roi, 2),
+                                    holding_days=pos.days_held,
+                                    reason="Target 1 Partial Scale-Out (+15.0%)",
+                                    conviction_score=pos.conviction_score,
+                                    sector=pos.sector,
+                                    conglomerate=pos.conglomerate,
+                                    target_1_hit=True,
+                                    regime=pos.regime,
+                                    charges_breakdown=fee,
+                                    strategy=pos_strat,
+                                )
+                                completed_trades.append(t_part)
+                                day_realized_pnl += net
+                                cash += (part_exit_p * part_qty) - fee["total_charges"]
+                                pos.quantity -= part_qty
+
+                    # Check D: 50-day EMA Trailing Breakdown Exit
+                    trail_triggered = False
+                    if close_p < ema_50:
+                        if self.trail_requires_profit_pct > 0.0:
+                            if pos.highest_price >= pos.entry_price * (
+                                1.0 + self.trail_requires_profit_pct
+                            ):
+                                trail_triggered = True
+                        else:
                             trail_triggered = True
-                    else:
-                        trail_triggered = True
 
-                if trail_triggered:
-                    exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                    exit_reason = "50-Day EMA Trailing Breakdown"
+                    if trail_triggered:
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = "50-Day EMA Trailing Breakdown"
+
+                    # Check E: Time-Stop for Stagnant Trades (<+5% gain after max_holding_days)
+                    elif (
+                        self.max_holding_days > 0
+                        and pos.days_held >= self.max_holding_days
+                        and not pos.target_1_hit
+                        and close_p < pos.entry_price * 1.05
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"Time-Stop Hit (Held {pos.days_held}d >= {self.max_holding_days}d with stagnant return <+5.0%)"
 
                 # Execute Exit if Triggered
                 if exit_price and exit_reason:
@@ -992,6 +1353,7 @@ class SwingPortfolioBacktester:
                         target_1_hit=pos.target_1_hit,
                         regime=pos.regime,
                         charges_breakdown=fee,
+                        strategy=pos_strat,
                     )
                     completed_trades.append(rec)
                     day_realized_pnl += net
@@ -1026,6 +1388,25 @@ class SwingPortfolioBacktester:
 
             candidates_today = []
             if not daily_loss_halt and macro_ok and len(open_positions) < self.max_open_positions:
+                leading_sectors: set[str] = set()
+                if self.strategy_type in ("SECTOR_ROTATION", "MULTI_STRATEGY"):
+                    sec_scores: dict[str, list[float]] = {}
+                    for sym_c, df_c in prepared_dfs.items():
+                        if curr_date in df_c.index:
+                            sec_name = get_stock_sector(sym_c)
+                            if sec_name and "RS_Alpha" in df_c.columns:
+                                rs_val = float(df_c.loc[curr_date, "RS_Alpha"])
+                                sec_scores.setdefault(sec_name, []).append(rs_val)
+                    sec_rankings = {
+                        s: sum(vals) / len(vals) for s, vals in sec_scores.items() if vals
+                    }
+                    sorted_sec = sorted(sec_rankings.items(), key=lambda x: x[1], reverse=True)
+                    leading_sectors = {
+                        s
+                        for s, avg_rs in sorted_sec[: self.sector_rotation_top_n]
+                        if avg_rs >= self.sector_rotation_min_rs
+                    }
+
                 for sym, df in prepared_dfs.items():
                     if sym in open_positions:
                         continue  # Already held
@@ -1035,10 +1416,30 @@ class SwingPortfolioBacktester:
                     close_p = float(df.loc[curr_date, "Close"])
                     ema_50 = float(df.loc[curr_date, "EMA_50"])
                     sma_200 = float(df.loc[curr_date, "SMA_200"])
+                    sma_5 = float(df.loc[curr_date, "SMA_5"]) if "SMA_5" in df.columns else close_p
+                    rsi2 = float(df.loc[curr_date, "RSI_2"]) if "RSI_2" in df.columns else 50.0
                     high_20d = float(df.loc[curr_date, "High_20d"])
                     rvol = float(df.loc[curr_date, "RVol"])
                     adx = float(df.loc[curr_date, "ADX"])
                     rs_alpha = float(df.loc[curr_date, "RS_Alpha"])
+                    high_52w = (
+                        float(df.loc[curr_date, "High_52w"])
+                        if "High_52w" in df.columns
+                        else close_p
+                    )
+                    low_52w = (
+                        float(df.loc[curr_date, "Low_52w"]) if "Low_52w" in df.columns else close_p
+                    )
+                    sma_200_20d_ago = (
+                        float(df.loc[curr_date, "SMA_200_20d_ago"])
+                        if "SMA_200_20d_ago" in df.columns
+                        else 0.0
+                    )
+                    turnover_20d = (
+                        float(df.loc[curr_date, "Turnover_20d"])
+                        if "Turnover_20d" in df.columns
+                        else 0.0
+                    )
 
                     is_stage_2 = (close_p > ema_50) and (ema_50 >= sma_200 * 0.98)
                     is_breakout = close_p >= (high_20d * 0.99)
@@ -1046,20 +1447,129 @@ class SwingPortfolioBacktester:
                     rvol_pass = rvol >= self.min_rvol
                     rs_pass = rs_alpha > 0.0
 
-                    if is_stage_2 and is_breakout and adx_pass and rvol_pass and rs_pass:
-                        score = 0.0
-                        score += 35.0 if is_stage_2 else 0.0
-                        score += 25.0 if is_breakout else 0.0
-                        score += min(15.0, (adx / 25.0) * 15.0)
-                        score += min(15.0, (rvol / 2.0) * 15.0)
-                        score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0))
-                        conviction = round(min(100.0, score), 1)
+                    h_52w_val = high_52w if high_52w > 0 else close_p
+                    l_52w_val = low_52w if low_52w > 0 else close_p
+                    within_52w_high = (close_p / h_52w_val) >= self.min_dist_to_52w_high_pct
+                    above_52w_low = (
+                        (close_p - l_52w_val) / l_52w_val
+                    ) >= self.min_dist_from_52w_low_pct
 
+                    if self.sma_200_slope_positive and sma_200_20d_ago > 0:
+                        sma_200_slope_pass = sma_200 >= sma_200_20d_ago * 0.995
+                    else:
+                        sma_200_slope_pass = True
+
+                    turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
+                    turnover_pass = turnover_20d >= turnover_floor if turnover_20d > 0 else True
+
+                    qualifies_breakout = (
+                        is_stage_2
+                        and is_breakout
+                        and adx_pass
+                        and rvol_pass
+                        and rs_pass
+                        and within_52w_high
+                        and above_52w_low
+                        and sma_200_slope_pass
+                        and turnover_pass
+                    )
+
+                    is_rsi2 = (
+                        (close_p > sma_200)
+                        and (close_p < sma_5)
+                        and (rsi2 <= self.rsi2_entry_threshold)
+                        and turnover_pass
+                    )
+
+                    stock_sec = get_stock_sector(sym)
+                    is_qualified = False
+                    cand_score = 0.0
+                    cand_strat = "STAGE2_BREAKOUT"
+
+                    if self.strategy_type == "STAGE2_BREAKOUT":
+                        if qualifies_breakout:
+                            is_qualified = True
+                            cand_strat = "STAGE2_BREAKOUT"
+                            score = 0.0
+                            score += 30.0 if is_stage_2 else 0.0
+                            score += 20.0 if is_breakout else 0.0
+                            score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                            score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                            score += (
+                                min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                            )
+                            if within_52w_high and above_52w_low:
+                                score += 5.0
+                            if sma_200_slope_pass:
+                                score += 5.0
+                            cand_score = round(min(100.0, score), 1)
+
+                    elif self.strategy_type == "RSI2_MEAN_REVERSION":
+                        if is_rsi2:
+                            is_qualified = True
+                            cand_strat = "RSI2_MEAN_REVERSION"
+                            sma_dist = ((close_p - sma_200) / sma_200) * 50.0
+                            rsi_bonus = max(0.0, (10.0 - rsi2)) * 3.0
+                            cand_score = round(
+                                min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1
+                            )
+
+                    elif self.strategy_type == "SECTOR_ROTATION":
+                        is_in_leading = (not leading_sectors) or (stock_sec in leading_sectors)
+                        if qualifies_breakout and is_in_leading:
+                            is_qualified = True
+                            cand_strat = "SECTOR_ROTATION"
+                            score = 0.0
+                            score += 30.0 if is_stage_2 else 0.0
+                            score += 20.0 if is_breakout else 0.0
+                            score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                            score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                            score += (
+                                min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                            )
+                            if within_52w_high and above_52w_low:
+                                score += 5.0
+                            if sma_200_slope_pass:
+                                score += 5.0
+                            cand_score = round(min(100.0, score + 10.0), 1)
+
+                    elif self.strategy_type == "MULTI_STRATEGY":
+                        if is_rsi2:
+                            is_qualified = True
+                            cand_strat = "RSI2_MEAN_REVERSION"
+                            sma_dist = ((close_p - sma_200) / sma_200) * 50.0
+                            rsi_bonus = max(0.0, (10.0 - rsi2)) * 3.0
+                            cand_score = round(
+                                min(100.0, 50.0 + rsi_bonus + min(20.0, sma_dist)), 1
+                            )
+                        elif qualifies_breakout:
+                            is_qualified = True
+                            score = 0.0
+                            score += 30.0 if is_stage_2 else 0.0
+                            score += 20.0 if is_breakout else 0.0
+                            score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                            score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                            score += (
+                                min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                            )
+                            if within_52w_high and above_52w_low:
+                                score += 5.0
+                            if sma_200_slope_pass:
+                                score += 5.0
+                            if stock_sec in leading_sectors:
+                                cand_strat = "SECTOR_ROTATION"
+                                cand_score = round(min(100.0, score + 10.0), 1)
+                            else:
+                                cand_strat = "STAGE2_BREAKOUT"
+                                cand_score = round(min(100.0, score), 1)
+
+                    if is_qualified:
                         candidates_today.append(
                             {
                                 "symbol": sym,
-                                "score": conviction,
+                                "score": cand_score,
                                 "target_open": close_p,
+                                "strategy": cand_strat,
                             }
                         )
 
@@ -1149,6 +1659,7 @@ class SwingPortfolioBacktester:
                 target_1_hit=pos.target_1_hit,
                 regime=pos.regime,
                 charges_breakdown=fee,
+                strategy=pos.strategy,
             )
             completed_trades.append(rec)
             cash += (exit_p * pos.quantity) - fee["total_charges"]
@@ -1227,8 +1738,27 @@ class SwingPortfolioBacktester:
             else 0.0
         )
 
+        # Strategy performance breakdown
+        strategy_breakdown: dict[str, dict[str, Any]] = {}
+        unique_strats = {getattr(t, "strategy", "STAGE2_BREAKOUT") for t in completed_trades}
+        for st in sorted(list(unique_strats)):
+            st_trades = [
+                t for t in completed_trades if getattr(t, "strategy", "STAGE2_BREAKOUT") == st
+            ]
+            st_wins = [t for t in st_trades if t.net_pnl > 0]
+            strategy_breakdown[st] = {
+                "trades": len(st_trades),
+                "winning_trades": len(st_wins),
+                "win_rate": (round(len(st_wins) / len(st_trades) * 100, 2) if st_trades else 0.0),
+                "net_pnl": round(sum(t.net_pnl for t in st_trades), 2),
+                "gross_pnl": round(sum(t.gross_pnl for t in st_trades), 2),
+                "charges": round(sum(t.charges for t in st_trades), 2),
+            }
+
         return {
-            "strategy": "Swing_Momentum_Stage2",
+            "strategy": self.strategy_type,
+            "strategy_type": self.strategy_type,
+            "strategy_breakdown": strategy_breakdown,
             "initial_capital": self.initial_capital,
             "ending_equity": round(cash, 2),
             "total_trades": total_trades,
@@ -1268,7 +1798,8 @@ class SwingPortfolioBacktester:
         out = output_dir or DATA_DIR
         out.mkdir(parents=True, exist_ok=True)
 
-        strat_name = "swing_stage2_momentum"
+        raw_strat = str(results.get("strategy_type", "stage2")).lower()
+        strat_name = f"swing_{raw_strat}"
 
         # 1. Trades CSV & JSON
         trades_list = [asdict(t) for t in results.get("trades", [])]

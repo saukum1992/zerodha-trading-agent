@@ -342,7 +342,12 @@ def cmd_disclosures(symbol: str | None = None):
         print("-" * 80)
 
 
-def cmd_backtest(symbol: str = "ALL", period: str | None = None, interval: str | None = None):
+def cmd_backtest(
+    symbol: str = "ALL",
+    period: str | None = None,
+    interval: str | None = None,
+    strategy_type: str | None = None,
+):
     primary = getattr(config, "PRIMARY_ENGINE", "swing").lower()
 
     if primary == "swing":
@@ -353,11 +358,12 @@ def cmd_backtest(symbol: str = "ALL", period: str | None = None, interval: str |
 
         p = period or "3y"
         itv = interval or config.SWING_CANDLE_INTERVAL  # "1d"
+        st = strategy_type or getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")
 
         if symbol.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-            run_swing_portfolio_backtest_cli(period=p, interval=itv)
+            run_swing_portfolio_backtest_cli(period=p, interval=itv, strategy_type=st)
         else:
-            run_swing_backtest_cli(symbol=symbol, period=p, interval=itv)
+            run_swing_backtest_cli(symbol=symbol, period=p, interval=itv, strategy_type=st)
     else:
         from src.intraday.run_backtest import run_backtest_cli, run_batch_backtest_cli
 
@@ -500,10 +506,11 @@ def cmd_swing(subcommand: str = "run", arg: str | None = None):
 
         sym = arg or "ALL"
         period = sys.argv[4] if len(sys.argv) > 4 else "3y"
+        st = getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")
         if sym.upper() in ("ALL", "WATCHLIST", "STOCKS"):
-            run_swing_portfolio_backtest_cli(period=period, interval="1d")
+            run_swing_portfolio_backtest_cli(period=period, interval="1d", strategy_type=st)
         else:
-            run_swing_backtest_cli(symbol=sym, period=period, interval="1d")
+            run_swing_backtest_cli(symbol=sym, period=period, interval="1d", strategy_type=st)
     else:
         print(f"\nUnknown swing command: '{sub}'")
         print("Available swing subcommands:")

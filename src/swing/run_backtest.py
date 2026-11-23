@@ -25,23 +25,28 @@ def run_swing_backtest_cli(
     interval: str = "1d",
     initial_capital: float | None = None,
     trail_requires_profit_pct: float | None = None,
+    strategy_type: str | None = None,
 ) -> dict[str, Any] | None:
     """
-    Runs single-asset deterministic Stage 2 Swing Momentum backtest on daily candles.
+    Runs single-asset deterministic Swing Momentum backtest on daily candles.
+    Supports STAGE2_BREAKOUT, RSI2_MEAN_REVERSION, SECTOR_ROTATION, and MULTI_STRATEGY.
     """
     init_cap = (
         float(initial_capital)
         if initial_capital is not None
         else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
     )
+    strat = (
+        str(strategy_type).upper()
+        if strategy_type is not None
+        else getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT").upper()
+    )
     clean_sym = symbol.upper().strip()
     print("\n" + "=" * 95)
     print(
-        f"📈 STAGE 2 SWING MOMENTUM BACKTEST: [{clean_sym}] | Period: {period} | Timeframe: {interval}"
+        f"📈 SWING MOMENTUM BACKTEST: [{clean_sym}] | Strategy: {strat} | Period: {period} | Timeframe: {interval}"
     )
-    print(
-        "   Engine: Cash & Carry (CNC Delivery) | 50-EMA Trail | +15% / +25% Targets | 20% Flat STCG"
-    )
+    print("   Engine: Cash & Carry (CNC Delivery) | Dynamic Risk Stops & Targets | 20% Flat STCG")
     print(
         "⚠️  LIMITATION NOTICE: Survivorship & Selection Bias Present (Fixed Watchlist Evaluation)"
     )
@@ -83,6 +88,7 @@ def run_swing_backtest_cli(
         target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
         min_adx=float(config.SWING_MIN_ADX),
         min_rvol=float(config.SWING_MIN_RVOL),
+        strategy_type=strat,
     )
     try:
         result = tester.run(clean_sym, df, benchmark_df=benchmark_df)
@@ -96,7 +102,7 @@ def run_swing_backtest_cli(
     print("\n" + "=" * 95)
     print("📊 SWING STRATEGY PERFORMANCE SUMMARY")
     print("=" * 95)
-    print("Strategy Name              : Stage 2 Momentum Trend-Following (CNC)")
+    print(f"Strategy Engine            : {result.get('strategy_type', strat)} (CNC Delivery)")
     print(f"Initial Capital Allocated  : ₹{result['initial_capital']:,.2f}")
     print(f"Ending Equity              : ₹{result['ending_equity']:,.2f}")
     print(f"Gross P&L                  : ₹{result['gross_pnl']:+,.2f}")
@@ -182,10 +188,12 @@ def run_swing_portfolio_backtest_cli(
     train_ratio: float = 0.60,
     initial_capital: float | None = None,
     trail_requires_profit_pct: float | None = None,
+    strategy_type: str | None = None,
 ) -> dict[str, Any]:
     """
     Runs the full-portfolio shared-capital chronological walk-forward backtest across stocks.md:
-      - Unified capital budget shared across 33 stocks
+      - Unified capital budget shared across watchlist stocks
+      - Supports STAGE2_BREAKOUT, RSI2_MEAN_REVERSION, SECTOR_ROTATION, and MULTI_STRATEGY
       - Identical live pre-trade gate parity (Macro regime, Sector caps, Conglomerate caps, Portfolio risk cap)
       - Out-of-sample evaluation: Freezes parameters on Train (60%), strictly reports on Test (40%)
       - Exports structured reports to data/backtest/swing/
@@ -198,10 +206,15 @@ def run_swing_portfolio_backtest_cli(
         if initial_capital is not None
         else float(getattr(config, "SWING_CAPITAL_BUDGET", 20000.0))
     )
+    strat = (
+        str(strategy_type).upper()
+        if strategy_type is not None
+        else getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT").upper()
+    )
 
     print("\n" + "=" * 115)
     print(
-        f"📊 SHARED-CAPITAL SWING PORTFOLIO WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Period: {period} | Interval: {interval})"
+        f"📊 SHARED-CAPITAL SWING PORTFOLIO WALK-FORWARD BACKTEST ({len(stocks)} Stocks | Strategy: {strat} | Period: {period} | Interval: {interval})"
     )
     print(
         f"   Dedicated Swing Budget: ₹{init_cap:,.0f} | CNC Delivery (₹0 Brokerage) | Split: {int(train_ratio * 100)}% Train / {int((1 - train_ratio) * 100)}% Out-of-Sample Test"
@@ -276,6 +289,7 @@ def run_swing_portfolio_backtest_cli(
         target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
         min_adx=float(config.SWING_MIN_ADX),
         min_rvol=float(config.SWING_MIN_RVOL),
+        strategy_type=strat,
     )
 
     try:
@@ -297,6 +311,7 @@ def run_swing_portfolio_backtest_cli(
     print("\n" + "=" * 115)
     print("🏆 OUT-OF-SAMPLE SWING PORTFOLIO PERFORMANCE (SHARED CAPITAL | REALISTIC CNC EXECUTION)")
     print("=" * 115)
+    print(f"Strategy Engine              : {results.get('strategy_type', strat)} (CNC Delivery)")
     print(f"Dedicated Portfolio Capital  : ₹{results['initial_capital']:,.2f}")
     print(f"Ending Portfolio Equity      : ₹{results['ending_equity']:,.2f}")
     print(f"Gross P&L                    : ₹{results['gross_pnl']:+,.2f}")
@@ -336,6 +351,16 @@ def run_swing_portfolio_backtest_cli(
             )
             print(
                 f"  • {r_label:<32}: {rdata['trades']} trades | {rdata['win_rate']:.1f}% Win Rate | Net P&L: ₹{rdata['net_pnl']:+,.2f}"
+            )
+
+    strat_break = results.get("strategy_breakdown", {})
+    if strat_break and len(strat_break) > 1:
+        print("\nMulti-Strategy Performance Breakdown:")
+        for st_name, sdata in strat_break.items():
+            st_pnl = sdata.get("net_pnl", 0.0)
+            st_sign = "+" if st_pnl >= 0 else ""
+            print(
+                f"  • {st_name:<24}: {sdata.get('trades', 0)} trades | {sdata.get('win_rate', 0.0):.1f}% Win Rate | Net P&L: {st_sign}₹{st_pnl:,.2f}"
             )
 
     if not results.get("sample_size_sufficient", True):
