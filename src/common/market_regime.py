@@ -197,9 +197,12 @@ class MarketRegimeDetector:
             pass
         return 0.0
 
-    def detect_regime(self, mode: str | None = None) -> dict[str, Any]:
+    def detect_regime(
+        self, mode: str | None = None, timeframe: str = "15m"
+    ) -> dict[str, Any]:
         """
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
+        Supports both intraday timeframe ('15m') and swing macro timeframe ('1d').
         Enforces strict fail-closed policy on unknown VIX or stale index data in LIVE mode.
         """
         target_mode = (str(mode) if mode is not None else self.mode).upper()
@@ -209,6 +212,7 @@ class MarketRegimeDetector:
 
         # Fail-closed policy for unknown VIX in LIVE mode
         if vix_unknown and target_mode == "LIVE":
+            reason_msg = "🛑 India VIX feed unavailable/unknown in LIVE mode. Failing closed to prevent unquantified risk."
             return {
                 "regime": "UNKNOWN VIX (FAIL-CLOSED)",
                 "price": 0.0,
@@ -219,12 +223,14 @@ class MarketRegimeDetector:
                 "vix_high": False,
                 "vix_unknown": True,
                 "event_multiplier": 0.0,
-                "reason": "🛑 India VIX feed unavailable/unknown in LIVE mode. Failing closed to prevent unquantified risk.",
+                "reason": reason_msg,
+                "description": reason_msg,
             }
 
         # Macro event check (RBI MPC, Union Budget, Monthly F&O Expiry)
         event_info = check_macro_event_regime()
         if event_info["is_blackout"]:
+            reason_msg = f"🛑 {event_info['reason']}"
             return {
                 "regime": "BLACKOUT",
                 "price": 0.0,
@@ -235,12 +241,14 @@ class MarketRegimeDetector:
                 "vix_high": vix_high,
                 "vix_unknown": vix_unknown,
                 "event_multiplier": 0.0,
-                "reason": f"🛑 {event_info['reason']}",
+                "reason": reason_msg,
+                "description": reason_msg,
             }
 
         # Authoritative FII/DII Institutional Flow Gatekeeper
         flows = get_fii_dii_flows()
         if config.USE_FII_DII_FLOW and flows.get("status") == "FAILED" and target_mode == "LIVE":
+            reason_msg = "🛑 Authoritative FII/DII flow feed unavailable in LIVE mode. Failing closed to protect capital."
             return {
                 "regime": "FAILED FLOW REGIME (FAIL-CLOSED)",
                 "price": 0.0,
@@ -252,12 +260,89 @@ class MarketRegimeDetector:
                 "vix_unknown": vix_unknown,
                 "fii_dii_flows": flows,
                 "event_multiplier": 0.0,
-                "reason": "🛑 Authoritative FII/DII flow feed unavailable in LIVE mode. Failing closed to protect capital.",
+                "reason": reason_msg,
+                "description": reason_msg,
             }
 
         try:
+            is_daily = str(timeframe).lower() in ("1d", "day", "daily")
+            if is_daily:
+                df = get_historical_candles(self.benchmark_symbol, period="1y", interval="1d")
+                if df.empty or len(df) < 50:
+                    reason_msg = "Insufficient daily index data for regime calculation (Failing Closed)"
+                    return {
+                        "regime": "UNKNOWN (FAIL-CLOSED)",
+                        "price": 0.0,
+                        "change_pct": 0.0,
+                        "gap_pct": 0.0,
+                        "allow_longs": False,
+                        "vix": vix_val,
+                        "vix_high": vix_high,
+                        "vix_unknown": vix_unknown,
+                        "event_multiplier": 0.0,
+                        "reason": reason_msg,
+                        "description": reason_msg,
+                    }
+
+                latest_close = float(df["Close"].iloc[-1])
+                prev_close = float(df["Close"].iloc[-2])
+                change_pct = round(((latest_close - prev_close) / prev_close) * 100, 2)
+
+                # Moving averages for swing momentum (Stage 2 base confirmation)
+                sma200 = float(df["Close"].rolling(min(200, len(df))).mean().iloc[-1])
+                ema50 = float(df["Close"].ewm(span=50, adjust=False).mean().iloc[-1])
+                ema20 = float(df["Close"].ewm(span=20, adjust=False).mean().iloc[-1])
+
+                if len(df) >= 200:
+                    if latest_close >= ema50 >= sma200:
+                        regime = "BULLISH"
+                        allow_longs = True
+                        reason = f"NIFTY 50 in daily Stage-2 bull market (Close ₹{latest_close:,.2f} > 50 EMA ₹{ema50:,.2f} > 200 SMA ₹{sma200:,.2f})"
+                    elif latest_close >= sma200:
+                        regime = "NEUTRAL"
+                        allow_longs = True
+                        reason = f"NIFTY 50 above 200 SMA (₹{sma200:,.2f}) but consolidating near 50 EMA (₹{ema50:,.2f}). Swing longs permitted."
+                    else:
+                        regime = "BEARISH"
+                        allow_longs = False
+                        reason = f"NIFTY 50 in macro downtrend (Close ₹{latest_close:,.2f} < 200 SMA ₹{sma200:,.2f}). Long entries vetoed."
+                else:
+                    if latest_close >= ema50:
+                        regime = "BULLISH"
+                        allow_longs = True
+                        reason = f"NIFTY 50 in uptrend (Close ₹{latest_close:,.2f} >= 50 EMA ₹{ema50:,.2f})"
+                    else:
+                        regime = "BEARISH"
+                        allow_longs = False
+                        reason = f"NIFTY 50 in downtrend (Close ₹{latest_close:,.2f} < 50 EMA ₹{ema50:,.2f})"
+
+                if event_info["is_elevated_vol"]:
+                    reason += f" | ⚡ {event_info['reason']}"
+
+                if flows.get("bias") == "BEARISH":
+                    reason += f" | ⚠️ Institutional Selling Headwind (Net FII/DII: INR {flows.get('net_institutional_cr', 0):+,.0f} Cr)"
+
+                return {
+                    "regime": regime,
+                    "price": round(latest_close, 2),
+                    "change_pct": change_pct,
+                    "gap_pct": 0.0,
+                    "sma200": round(sma200, 2),
+                    "ema50": round(ema50, 2),
+                    "ema20": round(ema20, 2),
+                    "allow_longs": allow_longs,
+                    "vix": vix_val,
+                    "vix_high": vix_high,
+                    "vix_unknown": vix_unknown,
+                    "fii_dii_flows": flows,
+                    "event_multiplier": event_info["event_multiplier"],
+                    "reason": reason,
+                    "description": reason,
+                }
+
             df = get_historical_candles(self.benchmark_symbol, period="5d", interval="15m")
             if df.empty or len(df) < 25:
+                reason_msg = "Insufficient index data for regime calculation (Failing Closed)"
                 return {
                     "regime": "UNKNOWN (FAIL-CLOSED)",
                     "price": 0.0,
@@ -268,7 +353,8 @@ class MarketRegimeDetector:
                     "vix_high": vix_high,
                     "vix_unknown": vix_unknown,
                     "event_multiplier": 0.0,
-                    "reason": "Insufficient index data for regime calculation (Failing Closed)",
+                    "reason": reason_msg,
+                    "description": reason_msg,
                 }
 
             latest_close = float(df["Close"].iloc[-1])
@@ -335,9 +421,11 @@ class MarketRegimeDetector:
                 "fii_dii_flows": flows,
                 "event_multiplier": event_info["event_multiplier"],
                 "reason": reason,
+                "description": reason,
             }
         except Exception as e:
             # Strictly FAIL CLOSED if index regime cannot be verified
+            reason_msg = f"Regime detection failed: {e}. Failing closed to protect capital."
             return {
                 "regime": "UNKNOWN (FAIL-CLOSED)",
                 "price": 0.0,
@@ -348,5 +436,6 @@ class MarketRegimeDetector:
                 "vix_high": vix_high,
                 "vix_unknown": True,
                 "event_multiplier": 0.0,
-                "reason": f"Regime detection failed: {e}. Failing closed to protect capital.",
+                "reason": reason_msg,
+                "description": reason_msg,
             }

@@ -1061,10 +1061,11 @@ class SwingTradingEngine:
             regime_detector = MarketRegimeDetector(
                 benchmark_symbol=config.BENCHMARK_INDEX, mode=self.mode
             )
-            regime = regime_detector.detect_regime()
+            regime = regime_detector.detect_regime(timeframe="1d")
             if not regime.get("allow_longs", False):
+                reason_msg = regime.get("reason") or regime.get("description") or "Macro conditions unfavorable"
                 print(
-                    f"[Swing Regime Block] Regime '{regime.get('regime')}' does not allow longs: {regime.get('description')}. Skipping swing entries."
+                    f"[Swing Regime Block] Regime '{regime.get('regime')}' does not allow longs: {reason_msg}. Skipping swing entries."
                 )
                 return []
         except Exception as e:
