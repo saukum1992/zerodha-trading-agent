@@ -627,13 +627,23 @@ class SwingBacktester:
                             position.current_stop_loss, position.entry_price
                         )
 
-                    # Update Trailing ATR Runner stop once in profit (>=3% gain)
-                    if position.highest_price >= position.entry_price * 1.03:
+                    # Update Trailing ATR Runner stop for the runner after Target 1 is locked
+                    if position.target_1_hit:
                         atr_trail = snap_to_tick(position.highest_price - (2.5 * atr_val))
                         position.current_stop_loss = max(position.current_stop_loss, atr_trail)
+                        # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
+                        if position.highest_price >= position.entry_price * 1.12:
+                            position.current_stop_loss = max(
+                                position.current_stop_loss, snap_to_tick(position.entry_price * 1.08)
+                            )
 
-                    # Check A: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
-                    if low_p <= position.current_stop_loss:
+                    # Check A: Target 2 Runner Hit
+                    if high_p >= position.target_2:
+                        exit_price = snap_to_tick(position.target_2 * (1 - self.slippage_pct))
+                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+
+                    # Check B: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
+                    elif low_p <= position.current_stop_loss:
                         if open_p < position.current_stop_loss:
                             exit_price = snap_to_tick(
                                 min(open_p, position.current_stop_loss) * (1 - self.slippage_pct)
@@ -648,11 +658,6 @@ class SwingBacktester:
                             exit_reason = "Breakeven Trailing Stop Hit"
                         else:
                             exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
-
-                    # Check B: Target 2 Runner Hit (+25%)
-                    elif high_p >= position.target_2:
-                        exit_price = snap_to_tick(position.target_2 * (1 - self.slippage_pct))
-                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
 
                     # Check C: Target 1 Scale-Out / Breakeven Stop Adjustment (+15%)
                     elif high_p >= position.target_1 and not position.target_1_hit:
@@ -1573,9 +1578,17 @@ class SwingPortfolioBacktester:
                     if pos.target_1_hit:
                         atr_trail = snap_to_tick(pos.highest_price - (2.5 * atr_val))
                         pos.current_stop_loss = max(pos.current_stop_loss, atr_trail)
+                        # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
+                        if pos.highest_price >= pos.entry_price * 1.12:
+                            pos.current_stop_loss = max(pos.current_stop_loss, snap_to_tick(pos.entry_price * 1.08))
 
-                    # Check A: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
-                    if low_p <= pos.current_stop_loss:
+                    # Check A: Target 2 Runner Hit (+16%)
+                    if high_p >= pos.target_2:
+                        exit_price = snap_to_tick(pos.target_2 * (1 - self.slippage_pct))
+                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+
+                    # Check B: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
+                    elif low_p <= pos.current_stop_loss:
                         if open_p < pos.current_stop_loss:
                             exit_price = snap_to_tick(
                                 min(open_p, pos.current_stop_loss) * (1 - self.slippage_pct)
@@ -1590,11 +1603,6 @@ class SwingPortfolioBacktester:
                             exit_reason = "Breakeven Trailing Stop Hit"
                         else:
                             exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
-
-                    # Check B: Target 2 Runner Hit (+25%)
-                    elif high_p >= pos.target_2:
-                        exit_price = snap_to_tick(pos.target_2 * (1 - self.slippage_pct))
-                        exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
 
                     # Check C: Target 1 Scale-out / Breakeven Move (+15%)
                     elif high_p >= pos.target_1 and not pos.target_1_hit:

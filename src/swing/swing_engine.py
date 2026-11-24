@@ -971,6 +971,17 @@ class SwingTradingEngine:
                         active_sl = entry_price
                         updates["current_stop_loss"] = round(active_sl, 2)
 
+                # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
+                if (
+                    pos_strat != "RSI2_MEAN_REVERSION"
+                    and pos.get("target_1_hit")
+                    and highest_price >= entry_price * 1.12
+                ):
+                    ratchet_sl = entry_price * 1.08
+                    if active_sl < ratchet_sl:
+                        active_sl = ratchet_sl
+                        updates["current_stop_loss"] = round(active_sl, 2)
+
                 if (
                     pos_strat != "RSI2_MEAN_REVERSION"
                     and curr_price >= float(pos["target_1"])
