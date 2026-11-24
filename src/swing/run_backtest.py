@@ -407,10 +407,6 @@ def run_swing_portfolio_backtest_cli(
     print(f"Dedicated Portfolio Capital  : ₹{results['initial_capital']:,.2f}")
     print(f"Ending Portfolio Equity      : ₹{results['ending_equity']:,.2f}")
     print(f"Gross P&L                    : ₹{results['gross_pnl']:+,.2f}")
-    if results.get("idle_cash_interest", 0.0) > 0:
-        print(
-            f"Idle Cash Yield (Liquid ETF) : +₹{results['idle_cash_interest']:,.2f} (~6.5% p.a. on unallocated cash)"
-        )
     print(
         f"Total Statutory CNC Charges  : ₹{results['total_charges']:,.2f} (Zero Brokerage, DP, STT, GST)"
     )

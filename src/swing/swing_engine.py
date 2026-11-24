@@ -1415,13 +1415,8 @@ class SwingTradingEngine:
 
         print(f"\n{'=' * 75}")
         print("🏁 [SWING CYCLE FINISHED]")
-        idle_budget = summary['available_budget']
-        idle_yield_msg = ""
-        if getattr(config, "SWING_IDLE_CASH_YIELD_PCT", 0.0) > 0 and idle_budget >= 1000.0:
-            est_daily_yield = (idle_budget * config.SWING_IDLE_CASH_YIELD_PCT) / 365.25
-            idle_yield_msg = f" | Idle Yield: +₹{est_daily_yield:.2f}/day (~{config.SWING_IDLE_CASH_YIELD_PCT*100:.1f}% p.a.)"
         print(
-            f"   Closed: {len(closed_trades)} | New Entries: {len(new_entries)} | Deployed: ₹{summary['deployed_capital']:,.2f} | Free: ₹{idle_budget:,.2f}{idle_yield_msg}"
+            f"   Closed: {len(closed_trades)} | New Entries: {len(new_entries)} | Deployed: ₹{summary['deployed_capital']:,.2f} | Free: ₹{summary['available_budget']:,.2f}"
         )
         print(f"{'=' * 75}\n")
         return summary
