@@ -507,9 +507,20 @@ class SwingBacktester:
 
                 entry_fill = snap_to_tick(open_p * (1 + self.slippage_pct))
                 score_val = float(signal_score) if signal_score > 0 else 70.0
-                alloc_pct = 0.35 if score_val >= 85.0 else 0.20
-                alloc_budget = min(cash, self.initial_capital * alloc_pct)  # Dynamic sizing (35% on >=85 score)
-                qty = int(alloc_budget // entry_fill)
+                risk_pct = 0.018 if score_val >= 85.0 else 0.012
+                risk_budget = self.initial_capital * risk_pct
+                sl_ratio = (
+                    min(self.stop_loss_pct, 0.05)
+                    if signal_strat == "RSI2_MEAN_REVERSION"
+                    else self.stop_loss_pct
+                )
+                risk_per_share = entry_fill * sl_ratio
+                risk_qty = int(risk_budget // risk_per_share) if risk_per_share > 0 else 1
+
+                alloc_pct = 0.30 if score_val >= 85.0 else 0.20
+                alloc_budget = min(cash, self.initial_capital * alloc_pct)
+                cap_qty = int(alloc_budget // entry_fill)
+                qty = min(risk_qty, cap_qty) if risk_qty > 0 else cap_qty
 
                 # Liquidity & Volume Participation Cap (Max 2% of day volume)
                 day_vol = float(volumes[i]) if not np.isnan(volumes[i]) else 0.0
@@ -699,12 +710,12 @@ class SwingBacktester:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
                     elif (
-                        position.days_held >= 7
+                        position.days_held >= 5
                         and not position.target_1_hit
                         and close_p < position.entry_price
                     ):
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                        exit_reason = f"Breakout Failure Stop Hit (Held {position.days_held}d >= 7d with return < 0.0%)"
+                        exit_reason = f"Breakout Failure Stop Hit (Held {position.days_held}d >= 5d with return < 0.0%)"
                     elif (
                         self.max_holding_days > 0
                         and position.days_held >= self.max_holding_days
@@ -1295,22 +1306,39 @@ class SwingPortfolioBacktester:
 
                     pos_strat = po.get("strategy", "STAGE2_BREAKOUT")
 
-                    # Position sizing: Dynamic allocation based on conviction score (Minervini / O'Neil principle)
+                    # Position sizing: Institutional Risk-Parity with Conviction Multiplier
                     score_val = float(po.get("score", 70.0))
-                    if score_val >= 85.0:
-                        alloc_pct = 0.35  # Concentrate capital on Grade-A High Conviction bases (Score >= 85)
-                    elif score_val >= 70.0:
-                        alloc_pct = self.max_allocation_per_stock
-                    else:
-                        alloc_pct = 0.15
+                    risk_pct = 0.018 if score_val >= 85.0 else 0.012
+                    risk_budget = self.initial_capital * risk_pct
 
+                    sl_ratio = (
+                        min(self.stop_loss_pct, 0.05)
+                        if pos_strat == "RSI2_MEAN_REVERSION"
+                        else self.stop_loss_pct
+                    )
+                    risk_per_share = entry_fill * sl_ratio
+                    risk_qty = int(risk_budget // risk_per_share) if risk_per_share > 0 else 1
+
+                    # Capital Allocation Cap
+                    alloc_pct = (
+                        0.30
+                        if score_val >= 85.0
+                        else min(
+                            0.25,
+                            self.max_allocation_per_stock
+                            if self.max_allocation_per_stock <= 1.0
+                            else 0.25,
+                        )
+                    )
                     base_alloc = (
                         self.initial_capital * alloc_pct
                         if alloc_pct <= 1.0
                         else alloc_pct
                     )
                     budget_alloc = min(cash, base_alloc)
-                    qty = int(budget_alloc // entry_fill)
+                    cap_qty = int(budget_alloc // entry_fill)
+
+                    qty = min(risk_qty, cap_qty) if risk_qty > 0 else cap_qty
 
                     # Liquidity & Volume Participation Cap (Max 2% of day volume)
                     day_vol = (
@@ -1602,14 +1630,14 @@ class SwingPortfolioBacktester:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
 
-                    # Check E1: Fast Failure Stop for Breakouts held >= 7 days with negative return
+                    # Check E1: Fast Failure Stop for Breakouts held >= 5 days with negative return
                     elif (
-                        pos.days_held >= 7
+                        pos.days_held >= 5
                         and not pos.target_1_hit
                         and close_p < pos.entry_price
                     ):
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                        exit_reason = f"Breakout Failure Stop Hit (Held {pos.days_held}d >= 7d with return < 0.0%)"
+                        exit_reason = f"Breakout Failure Stop Hit (Held {pos.days_held}d >= 5d with return < 0.0%)"
 
                     # Check E2: Time-Stop for Stagnant Trades (<+5% gain after max_holding_days)
                     elif (
@@ -1686,24 +1714,22 @@ class SwingPortfolioBacktester:
 
             candidates_today = []
             if not daily_loss_halt and macro_ok and len(open_positions) < self.max_open_positions:
-                leading_sectors: set[str] = set()
-                if self.strategy_type in ("SECTOR_ROTATION", "MULTI_STRATEGY"):
-                    sec_scores: dict[str, list[float]] = {}
-                    for sym_c, df_c in prepared_dfs.items():
-                        if curr_date in df_c.index:
-                            sec_name = get_stock_sector(sym_c)
-                            if sec_name and "RS_Alpha" in df_c.columns:
-                                rs_val = float(df_c.loc[curr_date, "RS_Alpha"])
-                                sec_scores.setdefault(sec_name, []).append(rs_val)
-                    sec_rankings = {
-                        s: sum(vals) / len(vals) for s, vals in sec_scores.items() if vals
-                    }
-                    sorted_sec = sorted(sec_rankings.items(), key=lambda x: x[1], reverse=True)
-                    leading_sectors = {
-                        s
-                        for s, avg_rs in sorted_sec[: self.sector_rotation_top_n]
-                        if avg_rs >= self.sector_rotation_min_rs
-                    }
+                sec_scores: dict[str, list[float]] = {}
+                for sym_c, df_c in prepared_dfs.items():
+                    if curr_date in df_c.index:
+                        sec_name = get_stock_sector(sym_c)
+                        if sec_name and "RS_Alpha" in df_c.columns:
+                            rs_val = float(df_c.loc[curr_date, "RS_Alpha"])
+                            sec_scores.setdefault(sec_name, []).append(rs_val)
+                sec_rankings = {
+                    s: sum(vals) / len(vals) for s, vals in sec_scores.items() if vals
+                }
+                sorted_sec = sorted(sec_rankings.items(), key=lambda x: x[1], reverse=True)
+                leading_sectors = {
+                    s
+                    for s, avg_rs in sorted_sec[: self.sector_rotation_top_n]
+                    if avg_rs >= self.sector_rotation_min_rs
+                }
 
                 for sym, df in prepared_dfs.items():
                     if sym in open_positions:
@@ -1761,12 +1787,17 @@ class SwingPortfolioBacktester:
                     turnover_pass = turnover_20d >= turnover_floor if turnover_20d > 0 else True
                     extension_pass = close_p <= (ema_50 * (1.0 + self.max_extension_pct))
 
+                    stock_sec = get_stock_sector(sym)
+                    sec_rs = sec_rankings.get(stock_sec, 0.0)
+                    sector_rs_pass = (sec_rs >= 0.0) if sec_rankings else True
+
                     qualifies_breakout = (
                         is_stage_2
                         and is_breakout
                         and adx_pass
                         and rvol_pass
                         and rs_pass
+                        and sector_rs_pass
                         and within_52w_high
                         and above_52w_low
                         and sma_200_slope_pass

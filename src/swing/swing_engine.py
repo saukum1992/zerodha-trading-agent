@@ -355,36 +355,35 @@ class SwingTradingEngine:
 
         bench_df = self._get_benchmark_candles()
 
-        # Compute Sector Relative Strength Rankings for Sector Rotation Strategy
+        # Compute Sector Relative Strength Rankings for Sector Rotation & Leading Sector Gate
         leading_sectors: set[str] = set()
         sector_rs_rankings: dict[str, float] = {}
-        if self.strategy_type in ("SECTOR_ROTATION", "MULTI_STRATEGY"):
-            sector_scores: dict[str, list[float]] = {}
-            for symbol in self.watchlist:
-                clean_sym = symbol.upper().strip()
-                sec = self.get_symbol_sector(clean_sym)
-                if sec:
-                    df_sec = self.fetch_daily_candles(clean_sym)
-                    if df_sec is not None and not df_sec.empty and bench_df is not None:
-                        rs = calculate_relative_strength(
-                            stock_df=df_sec,
-                            benchmark_df=bench_df,
-                            window=min(60, len(df_sec) - 2),
-                        )
-                        sector_scores.setdefault(sec, []).append(rs)
-            for sec, scores in sector_scores.items():
-                if scores:
-                    sector_rs_rankings[sec] = round(sum(scores) / len(scores), 2)
-            sorted_sectors = sorted(sector_rs_rankings.items(), key=lambda x: x[1], reverse=True)
-            leading_sectors = {
-                sec
-                for sec, avg_rs in sorted_sectors[: self.sector_rotation_top_n]
-                if avg_rs >= self.sector_rotation_min_rs
-            }
-            if leading_sectors:
-                print(
-                    f"🏆 [SECTOR ROTATION] Leading Outperforming Sectors: {', '.join(leading_sectors)}"
-                )
+        sector_scores: dict[str, list[float]] = {}
+        for symbol in self.watchlist:
+            clean_sym = symbol.upper().strip()
+            sec = self.get_symbol_sector(clean_sym)
+            if sec:
+                df_sec = self.fetch_daily_candles(clean_sym)
+                if df_sec is not None and not df_sec.empty and bench_df is not None:
+                    rs = calculate_relative_strength(
+                        stock_df=df_sec,
+                        benchmark_df=bench_df,
+                        window=min(60, len(df_sec) - 2),
+                    )
+                    sector_scores.setdefault(sec, []).append(rs)
+        for sec, scores in sector_scores.items():
+            if scores:
+                sector_rs_rankings[sec] = round(sum(scores) / len(scores), 2)
+        sorted_sectors = sorted(sector_rs_rankings.items(), key=lambda x: x[1], reverse=True)
+        leading_sectors = {
+            sec
+            for sec, avg_rs in sorted_sectors[: self.sector_rotation_top_n]
+            if avg_rs >= self.sector_rotation_min_rs
+        }
+        if leading_sectors:
+            print(
+                f"🏆 [SECTOR ROTATION] Leading Outperforming Sectors: {', '.join(leading_sectors)}"
+            )
 
         candidates = []
 
@@ -410,11 +409,14 @@ class SwingTradingEngine:
             metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
 
             stock_sector = self.get_symbol_sector(clean_sym)
+            sec_rs = sector_rs_rankings.get(stock_sector, 0.0)
+            sector_rs_pass = (sec_rs >= 0.0) if sector_rs_rankings else True
+
             is_qualified = False
             strat_label = "STAGE2_BREAKOUT"
 
             if self.strategy_type == "STAGE2_BREAKOUT":
-                is_qualified = bool(metrics["qualifies"])
+                is_qualified = bool(metrics["qualifies"]) and sector_rs_pass
                 strat_label = "STAGE2_BREAKOUT"
             elif self.strategy_type == "RSI2_MEAN_REVERSION":
                 is_qualified = bool(metrics["is_rsi2_setup"])
@@ -820,7 +822,7 @@ class SwingTradingEngine:
 
             fast_failure_hit = False
             if (
-                holding_days >= 7
+                holding_days >= 5
                 and not pos.get("target_1_hit")
                 and curr_price < entry_price
             ):
@@ -1176,11 +1178,19 @@ class SwingTradingEngine:
                 continue
 
             curr_price = cand["current_price"]
-            quantity = int(slot_budget // curr_price)
+            cap_qty = int(slot_budget // curr_price)
+
+            # Institutional Risk-Parity Sizing: Fixed 1.2% - 1.8% Risk Budget
+            cand_score = float(cand.get("conviction_score", 75.0))
+            risk_pct = 0.018 if cand_score >= 85.0 else 0.012
+            risk_budget = self.portfolio_mgr.capital_budget * risk_pct
+            risk_per_share = max(1.0, curr_price - (curr_price * (1.0 - (min(self.stop_loss_pct, 0.05) if pos_strat == "RSI2_MEAN_REVERSION" else self.stop_loss_pct))))
+            risk_qty = int(risk_budget // risk_per_share)
+            quantity = min(risk_qty, cap_qty)
 
             if quantity < 1:
                 print(
-                    f"[Swing Sizing] Stock price ₹{curr_price:,.2f} exceeds slot budget ₹{slot_budget:,.2f} for {symbol}. Skipping."
+                    f"[Swing Sizing] Position size < 1 share (price ₹{curr_price:,.2f}, risk budget ₹{risk_budget:,.2f}). Skipping {symbol}."
                 )
                 continue
 
