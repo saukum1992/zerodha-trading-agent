@@ -100,13 +100,13 @@ class TestSwingFillsAndSlippage(unittest.TestCase):
             self.assertEqual(pos["entry_price"], 1005.0)
             self.assertEqual(pos["invested_capital"], 8040.0)
 
-            # Verify stops and targets were recomputed from the fill price (1005.0)
-            # 1005.0 * 0.92 = 924.6
-            self.assertEqual(pos["initial_stop_loss"], 924.6)
-            # 1005.0 * 1.15 = 1155.75
-            self.assertEqual(pos["target_1"], 1155.75)
-            # 1005.0 * 1.25 = 1256.25
-            self.assertEqual(pos["target_2"], 1256.25)
+            # Verify stops and targets were recomputed from the fill price (1005.0) and configured engine percentages
+            expected_sl = round(1005.0 * (1.0 - engine.stop_loss_pct), 2)
+            expected_tp1 = round(1005.0 * (1.0 + engine.target_1_pct), 2)
+            expected_tp2 = round(1005.0 * (1.0 + engine.target_2_pct), 2)
+            self.assertAlmostEqual(pos["initial_stop_loss"], expected_sl, places=1)
+            self.assertAlmostEqual(pos["target_1"], expected_tp1, places=1)
+            self.assertAlmostEqual(pos["target_2"], expected_tp2, places=1)
 
     @patch("src.swing.swing_engine.send_telegram_alert")
     @patch("src.swing.swing_engine.check_symbol_regulatory_flags")

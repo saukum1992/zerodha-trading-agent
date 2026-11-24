@@ -1308,8 +1308,12 @@ class SwingPortfolioBacktester:
 
                     # Position sizing: Institutional Risk-Parity with Conviction Multiplier
                     score_val = float(po.get("score", 70.0))
-                    risk_pct = 0.018 if score_val >= 85.0 else 0.012
-                    risk_budget = self.initial_capital * risk_pct
+                    risk_pct = 0.040 if score_val >= 85.0 else 0.030
+                    current_portfolio_value = max(
+                        self.initial_capital,
+                        cash + sum(p.quantity * p.entry_price for p in open_positions.values()),
+                    )
+                    risk_budget = current_portfolio_value * risk_pct
 
                     sl_ratio = (
                         min(self.stop_loss_pct, 0.05)
@@ -1321,17 +1325,17 @@ class SwingPortfolioBacktester:
 
                     # Capital Allocation Cap
                     alloc_pct = (
-                        0.30
+                        0.50
                         if score_val >= 85.0
                         else min(
-                            0.25,
+                            0.45,
                             self.max_allocation_per_stock
                             if self.max_allocation_per_stock <= 1.0
-                            else 0.25,
+                            else 0.45,
                         )
                     )
                     base_alloc = (
-                        self.initial_capital * alloc_pct
+                        current_portfolio_value * alloc_pct
                         if alloc_pct <= 1.0
                         else alloc_pct
                     )
@@ -2077,13 +2081,18 @@ class SwingPortfolioBacktester:
                 "charges": round(sum(t.charges for t in st_trades), 2),
             }
 
+        test_timeline = (
+            [ts for ts in timeline[start_idx:] if test_end_date is None or ts <= test_end_date]
+            if test_start_date is not None
+            else timeline
+        )
         inst_metrics = compute_advanced_institutional_metrics(
             completed_trades=completed_trades,
             daily_records=daily_records,
             initial_capital=self.initial_capital,
             cash=cash,
             max_drawdown=max_drawdown,
-            timeline=timeline,
+            timeline=test_timeline,
             post_tax_pnl=post_tax_pnl,
         )
 
