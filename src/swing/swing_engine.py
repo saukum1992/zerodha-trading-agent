@@ -91,12 +91,18 @@ class SwingTradingEngine:
         self.rsi2_max_holding_days = int(getattr(config, "SWING_RSI2_MAX_HOLDING_DAYS", 7))
         self.sector_rotation_top_n = int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 2))
         self.sector_rotation_min_rs = float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0))
+        self.sector_map = config.load_watchlist_sectors()
         self.kill_switch_triggered = False
         self.kill_reason = ""
         self._reg_feed_alert_timestamps: dict[str, float] = {}
         self._foreign_gtt_alert_dates: dict[str, str] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
+
+    def get_symbol_sector(self, symbol: str) -> str:
+        """Returns verified industry sector from watchlist sector map or KNOWN_SECTOR_MAP."""
+        clean = symbol.upper().strip()
+        return self.sector_map.get(clean) or config.KNOWN_SECTOR_MAP.get(clean) or ""
 
     def check_swing_daily_loss(
         self, current_prices: dict[str, float] | None = None
@@ -356,7 +362,7 @@ class SwingTradingEngine:
             sector_scores: dict[str, list[float]] = {}
             for symbol in self.watchlist:
                 clean_sym = symbol.upper().strip()
-                sec = config.KNOWN_SECTOR_MAP.get(clean_sym, "")
+                sec = self.get_symbol_sector(clean_sym)
                 if sec:
                     df_sec = self.fetch_daily_candles(clean_sym)
                     if df_sec is not None and not df_sec.empty and bench_df is not None:
@@ -403,7 +409,7 @@ class SwingTradingEngine:
             metrics["symbol"] = clean_sym
             metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
 
-            stock_sector = config.KNOWN_SECTOR_MAP.get(clean_sym, "")
+            stock_sector = self.get_symbol_sector(clean_sym)
             is_qualified = False
             strat_label = "STAGE2_BREAKOUT"
 
@@ -1108,7 +1114,7 @@ class SwingTradingEngine:
         sector_counts: dict[str, int] = {}
         open_risk = 0.0
         for p_sym, pos in portfolio.items():
-            sec = config.KNOWN_SECTOR_MAP.get(p_sym, "")
+            sec = self.get_symbol_sector(p_sym)
             if sec:
                 sector_counts[sec] = sector_counts.get(sec, 0) + 1
             p_qty = int(pos.get("quantity", 0))
@@ -1209,7 +1215,7 @@ class SwingTradingEngine:
                 continue
 
             # 5. Mandatory Unified PreTradeValidator (Identical for PAPER and LIVE)
-            cand_sector = config.KNOWN_SECTOR_MAP.get(symbol, "")
+            cand_sector = self.get_symbol_sector(symbol)
             intent = OrderIntent(
                 symbol=symbol,
                 transaction_type="BUY",

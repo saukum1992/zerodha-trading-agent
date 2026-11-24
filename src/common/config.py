@@ -83,6 +83,7 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "TATAMOTORS": "Automobiles & Auto Ancillaries",
     "BAJAJ-AUTO": "Automobiles & Auto Ancillaries",
     "MARUTI": "Automobiles & Auto Ancillaries",
+    "EICHERMOT": "Automobiles & Auto Ancillaries",
     # IT & Software
     "WIPRO": "Information Technology",
     "TATAELXSI": "Information Technology",
@@ -100,6 +101,8 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "KOTAKBANK": "Banking & Financial Services",
     "BAJFINANCE": "Banking & Financial Services",
     "BAJAJFINSV": "Banking & Financial Services",
+    "HDFCLIFE": "Banking & Financial Services",
+    "SBILIFE": "Banking & Financial Services",
     # Power, Utilities & Energy
     "POWERGRID": "Power, Utilities & Energy",
     "IOC": "Power, Utilities & Energy",
@@ -114,6 +117,7 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "HINDUNILVR": "FMCG & Consumer Goods",
     "NESTLEIND": "FMCG & Consumer Goods",
     "BRITANNIA": "FMCG & Consumer Goods",
+    "TATACONSUM": "FMCG & Consumer Goods",
     "DABUR": "FMCG & Consumer Goods",
     # Metals & Mining
     "TATASTEEL": "Metals & Mining",
@@ -126,6 +130,27 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "INDUSTOWER": "Telecommunications & Digital Infrastructure",
     "TATACOMM": "Telecommunications & Digital Infrastructure",
     "HFCL": "Telecommunications & Digital Infrastructure",
+    # Capital Goods & Defense
+    "BEL": "Capital Goods & Defense",
+    "LT": "Capital Goods & Defense",
+    # Pharmaceuticals & Healthcare
+    "SUNPHARMA": "Pharmaceuticals & Healthcare",
+    "CIPLA": "Pharmaceuticals & Healthcare",
+    "DIVISLAB": "Pharmaceuticals & Healthcare",
+    "DRREDDY": "Pharmaceuticals & Healthcare",
+    "APOLLOHOSP": "Pharmaceuticals & Healthcare",
+    # Retail & Consumer Discretionary
+    "TRENT": "Retail & Consumer Discretionary",
+    "TITAN": "Retail & Consumer Discretionary",
+    # Cement & Building Materials
+    "ULTRACEMCO": "Cement & Building Materials",
+    "GRASIM": "Cement & Building Materials",
+    "SHREECEM": "Cement & Building Materials",
+    # Infrastructure & Logistics
+    "ADANIPORTS": "Infrastructure & Logistics",
+    "ADANIENT": "Infrastructure & Logistics",
+    # Paints & Chemicals
+    "ASIANPAINT": "Paints & Chemicals",
 }
 
 

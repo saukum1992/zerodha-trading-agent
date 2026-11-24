@@ -41,9 +41,13 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "backtest" /
 
 
 def get_stock_sector(symbol: str) -> str:
-    """Returns industry sector from KNOWN_SECTOR_MAP or defaults to General."""
+    """Returns industry sector from KNOWN_SECTOR_MAP or watchlist sector map."""
     clean = symbol.upper().strip()
-    return getattr(config, "KNOWN_SECTOR_MAP", {}).get(clean, "General")
+    sec = getattr(config, "KNOWN_SECTOR_MAP", {}).get(clean)
+    if sec and sec != "General":
+        return sec
+    w_map = getattr(config, "load_watchlist_sectors", lambda: {})()
+    return w_map.get(clean) or sec or "General"
 
 
 @dataclass
