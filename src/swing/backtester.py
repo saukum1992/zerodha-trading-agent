@@ -1263,17 +1263,30 @@ class SwingPortfolioBacktester:
 
         start_idx = self.min_warmup_bars
         if test_start_date is not None:
+            t_start_ts = pd.Timestamp(test_start_date)
             # Find index of first date >= test_start_date (while respecting indicator warmup)
             for idx, ts in enumerate(timeline):
-                if ts >= test_start_date and idx >= self.min_warmup_bars:
+                ts_cmp = pd.Timestamp(ts)
+                if t_start_ts.tzinfo is not None and ts_cmp.tzinfo is None:
+                    ts_cmp = ts_cmp.tz_localize(t_start_ts.tzinfo)
+                elif t_start_ts.tzinfo is None and ts_cmp.tzinfo is not None:
+                    t_start_ts = t_start_ts.tz_localize(ts_cmp.tzinfo)
+                if ts_cmp >= t_start_ts and idx >= self.min_warmup_bars:
                     start_idx = idx
                     break
 
+        t_end_ts = pd.Timestamp(test_end_date) if test_end_date is not None else None
         # Replay Timeline Day-by-Day (warm-up through index start_idx)
         for i in range(start_idx, len(timeline)):
             curr_date = timeline[i]
-            if test_end_date is not None and curr_date > test_end_date:
-                break
+            if t_end_ts is not None:
+                c_cmp = pd.Timestamp(curr_date)
+                if t_end_ts.tzinfo is not None and c_cmp.tzinfo is None:
+                    c_cmp = c_cmp.tz_localize(t_end_ts.tzinfo)
+                elif t_end_ts.tzinfo is None and c_cmp.tzinfo is not None:
+                    t_end_ts = t_end_ts.tz_localize(c_cmp.tzinfo)
+                if c_cmp > t_end_ts:
+                    break
             day_realized_pnl = 0.0
             orders_today = 0
 

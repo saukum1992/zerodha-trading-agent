@@ -376,6 +376,8 @@ def run_swing_portfolio_backtest_cli(
         use_partial_profit=True,
         max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
         max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+        sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+        sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
         strategy_type=strat,
     )
 
@@ -627,6 +629,8 @@ def run_swing_strategy_comparison_cli(
             use_partial_profit=True,
             max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
             max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+            sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+            sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
             strategy_type=strat,
         )
         res = tester.run(
@@ -837,6 +841,8 @@ def run_swing_rolling_wfo_cli(
             use_partial_profit=True,
             max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
             max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+            sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+            sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
             strategy_type=strat,
         )
 

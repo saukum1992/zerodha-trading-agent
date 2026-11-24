@@ -121,6 +121,9 @@ class TestSwingGuardrails(unittest.TestCase):
         cls.test_dir.cleanup()
 
     def setUp(self):
+        src.swing.portfolio_manager.DATA_DIR = self.temp_path
+        src.common.order_manager.DATA_DIR = self.temp_path
+        src.intraday.risk_manager.DATA_DIR = self.temp_path
         # Clean temp directory files before each test
         for p in self.temp_path.glob("*.json"):
             try:
@@ -215,6 +218,7 @@ class TestSwingGuardrails(unittest.TestCase):
                         self.temp_path / "swing_portfolio_live.json"
                     )
                     engine.portfolio_mgr.trades_file = self.temp_path / "swing_trades_live.json"
+                    engine.portfolio_mgr.portfolio = engine.portfolio_mgr.load_portfolio()
                 else:
                     engine = SwingTradingEngine(mode="PAPER")
 
