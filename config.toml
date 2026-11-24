@@ -260,6 +260,7 @@ min_dist_from_52w_low_pct = 0.15    # Price must be at least 15% above 52-week l
 sma_200_slope_positive = true       # 200-day SMA must be flat or rising over the last 20 sessions
 min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily turnover for liquid delivery exits
 max_holding_days = 11               # Maximum holding period in days; cuts stagnant positions (<5% gain)
+failure_stop_days = 6               # Fast Failure Stop: cuts breakout positions held >= 6 days with negative return
 max_extension_pct = 0.10            # Anti-Chase Filter: Maximum 10% extension above 50-EMA to prevent buying exhausted climaxes
 
 # --- 6.4 Stop-Loss, Exchange GTT & Profit Targets ---

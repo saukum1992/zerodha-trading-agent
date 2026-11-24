@@ -324,6 +324,12 @@ class SwingBacktester:
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
+        self.failure_stop_days = int(
+            getattr(config, "SWING_FAILURE_STOP_DAYS", 6)
+        )
+        self.sector_blacklist = list(
+            getattr(config, "SECTOR_BLACKLIST", [])
+        )
         self.max_extension_pct = float(
             max_extension_pct
             if max_extension_pct is not None
@@ -1113,6 +1119,12 @@ class SwingPortfolioBacktester:
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
+        self.failure_stop_days = int(
+            getattr(config, "SWING_FAILURE_STOP_DAYS", 6)
+        )
+        self.sector_blacklist = list(
+            getattr(config, "SECTOR_BLACKLIST", [])
+        )
         self.max_extension_pct = float(
             max_extension_pct
             if max_extension_pct is not None
@@ -1235,6 +1247,7 @@ class SwingPortfolioBacktester:
         max_drawdown = 0.0
 
         open_positions: dict[str, SwingActivePosition] = {}
+        last_exit_date: dict[str, Any] = {}
         completed_trades: list[SwingTradeRecord] = []
         rejections: list[SwingRejectionRecord] = []
         daily_records: list[dict[str, Any]] = []
@@ -1273,7 +1286,7 @@ class SwingPortfolioBacktester:
                             SwingRejectionRecord(
                                 timestamp=curr_date,
                                 symbol=sym,
-                                reason="MAX_OPEN_POSITIONS_REACHED (5 Slots Full)",
+                                reason=f"MAX_OPEN_POSITIONS_REACHED ({self.max_open_positions} Slots Full)",
                                 score=po["score"],
                                 price=po["target_open"],
                             )
@@ -1325,14 +1338,9 @@ class SwingPortfolioBacktester:
 
                     # Capital Allocation Cap
                     alloc_pct = (
-                        0.50
+                        self.max_allocation_per_stock
                         if score_val >= 85.0
-                        else min(
-                            0.45,
-                            self.max_allocation_per_stock
-                            if self.max_allocation_per_stock <= 1.0
-                            else 0.45,
-                        )
+                        else round(self.max_allocation_per_stock * 0.90, 2)
                     )
                     base_alloc = (
                         current_portfolio_value * alloc_pct
@@ -1368,8 +1376,21 @@ class SwingPortfolioBacktester:
                         continue
 
                     # PreTrade Risk Validator Checks:
-                    # Sector Cap check
+                    # Sector Blacklist check (inherits global risk governance)
                     pos_sector = get_stock_sector(sym)
+                    if self.sector_blacklist and pos_sector in self.sector_blacklist:
+                        rejections.append(
+                            SwingRejectionRecord(
+                                timestamp=curr_date,
+                                symbol=sym,
+                                reason=f"SECTOR_BLACKLISTED ({pos_sector})",
+                                score=po["score"],
+                                price=entry_fill,
+                            )
+                        )
+                        continue
+
+                    # Sector Cap check
                     sector_count = sum(1 for p in open_positions.values() if p.sector == pos_sector)
                     if sector_count >= self.max_sector_allocation:
                         rejections.append(
@@ -1548,8 +1569,8 @@ class SwingPortfolioBacktester:
                     if pos.highest_price >= pos.entry_price * 1.05:
                         pos.current_stop_loss = max(pos.current_stop_loss, pos.entry_price)
 
-                    # Update Trailing ATR Runner stop once in profit (>=3% gain)
-                    if pos.highest_price >= pos.entry_price * 1.03:
+                    # Update Trailing ATR Runner stop for the runner after Target 1 is locked
+                    if pos.target_1_hit:
                         atr_trail = snap_to_tick(pos.highest_price - (2.5 * atr_val))
                         pos.current_stop_loss = max(pos.current_stop_loss, atr_trail)
 
@@ -1634,14 +1655,15 @@ class SwingPortfolioBacktester:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
 
-                    # Check E1: Fast Failure Stop for Breakouts held >= 5 days with negative return
+                    # Check E1: Fast Failure Stop for Breakouts held >= failure_stop_days with negative return
                     elif (
-                        pos.days_held >= 5
+                        self.failure_stop_days > 0
+                        and pos.days_held >= self.failure_stop_days
                         and not pos.target_1_hit
                         and close_p < pos.entry_price
                     ):
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                        exit_reason = f"Breakout Failure Stop Hit (Held {pos.days_held}d >= 5d with return < 0.0%)"
+                        exit_reason = f"Breakout Failure Stop Hit (Held {pos.days_held}d >= {self.failure_stop_days}d with return < 0.0%)"
 
                     # Check E2: Time-Stop for Stagnant Trades (<+5% gain after max_holding_days)
                     elif (
@@ -1689,6 +1711,7 @@ class SwingPortfolioBacktester:
                     day_realized_pnl += net
                     cash += (exit_price * qty_to_close) - fee["total_charges"]
                     closed_syms.append(sym)
+                    last_exit_date[sym] = curr_date
 
             for sym in closed_syms:
                 del open_positions[sym]
@@ -1739,6 +1762,10 @@ class SwingPortfolioBacktester:
                     if sym in open_positions:
                         continue  # Already held
                     if curr_date not in df.index:
+                        continue
+
+                    sec_name = get_stock_sector(sym)
+                    if self.sector_blacklist and sec_name in self.sector_blacklist:
                         continue
 
                     close_p = float(df.loc[curr_date, "Close"])

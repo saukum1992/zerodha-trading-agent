@@ -409,6 +409,9 @@ class SwingTradingEngine:
             metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
 
             stock_sector = self.get_symbol_sector(clean_sym)
+            if config.SECTOR_BLACKLIST and stock_sector in config.SECTOR_BLACKLIST:
+                continue
+
             sec_rs = sector_rs_rankings.get(stock_sector, 0.0)
             sector_rs_pass = (sec_rs >= 0.0) if sector_rs_rankings else True
 
@@ -821,8 +824,10 @@ class SwingTradingEngine:
                     pass
 
             fast_failure_hit = False
+            failure_stop_limit = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
             if (
-                holding_days >= 5
+                failure_stop_limit > 0
+                and holding_days >= failure_stop_limit
                 and not pos.get("target_1_hit")
                 and curr_price < entry_price
             ):
@@ -898,7 +903,7 @@ class SwingTradingEngine:
                 elif curr_price >= float(pos["target_2"]):
                     exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
                 elif fast_failure_hit:
-                    exit_reason = f"Breakout Failure Stop Hit (Held {holding_days} days >= 7 days with return < 0.0%)"
+                    exit_reason = f"Breakout Failure Stop Hit (Held {holding_days} days >= {failure_stop_limit} days with return < 0.0%)"
                 elif time_stop_hit:
                     exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
 

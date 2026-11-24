@@ -335,6 +335,7 @@ SWING_MIN_DIST_FROM_52W_LOW_PCT = float(swing_cfg.get("min_dist_from_52w_low_pct
 SWING_SMA_200_SLOPE_POSITIVE = bool(swing_cfg.get("sma_200_slope_positive", True))
 SWING_MIN_DAILY_TURNOVER_CR = float(swing_cfg.get("min_daily_turnover_cr", 1.0))
 SWING_MAX_HOLDING_DAYS = int(swing_cfg.get("max_holding_days", 30))
+SWING_FAILURE_STOP_DAYS = int(swing_cfg.get("failure_stop_days", 6))
 SWING_MAX_EXTENSION_PCT = float(swing_cfg.get("max_extension_pct", 0.10))
 
 # Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters
