@@ -348,6 +348,9 @@ SWING_RSI2_MAX_HOLDING_DAYS = int(swing_cfg.get("rsi2_max_holding_days", 7))
 SWING_SECTOR_ROTATION_TOP_N = int(swing_cfg.get("sector_rotation_top_n", 2))
 SWING_SECTOR_ROTATION_MIN_RS = float(swing_cfg.get("sector_rotation_min_rs", 0.0))
 
+# Strategy 5: Cash Management & Idle Yield Parameters
+SWING_IDLE_CASH_YIELD_PCT = float(swing_cfg.get("idle_cash_yield_pct", 0.065))
+
 # Backwards-compatibility aliases for legacy references
 LONGTERM_ENABLED = SWING_ENABLED
 LONGTERM_MODE = SWING_MODE

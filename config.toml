@@ -281,6 +281,9 @@ rsi2_max_holding_days = 7           # Time-stop for mean-reversion trades (max 7
 sector_rotation_top_n = 2           # Only consider momentum breakout setups from the top N leading sectors
 sector_rotation_min_rs = 0.0        # Sector average Relative Strength alpha must be positive (> 0.0%)
 
+# --- 6.7 Cash Management & Idle Yield ---
+idle_cash_yield_pct = 0.065         # Annualized risk-free rate (6.5%) earned on unallocated cash via Liquid ETFs (e.g. LIQUIDBEES / LIQUIDCASE)
+
 
 # ==============================================================================
 # 7. [watchlist] — Stock Universe & Asset Universe Mapping

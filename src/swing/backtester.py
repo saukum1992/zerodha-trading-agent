@@ -917,7 +917,9 @@ class SwingBacktester:
         win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
         gross_pnl = sum(t.gross_pnl for t in trades)
         total_charges = sum(t.charges for t in trades)
-        net_pnl = sum(t.net_pnl for t in trades)
+        trade_net_pnl = sum(t.net_pnl for t in trades)
+        total_idle_interest = 0.0
+        net_pnl = trade_net_pnl + total_idle_interest
         post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
@@ -984,6 +986,8 @@ class SwingBacktester:
             "losing_trades": len(losses),
             "win_rate": round(win_rate, 2),
             "gross_pnl": round(gross_pnl, 2),
+            "trade_net_pnl": round(trade_net_pnl, 2),
+            "idle_cash_interest": round(total_idle_interest, 2),
             "total_charges": round(total_charges, 2),
             "net_pnl": round(net_pnl, 2),
             "post_tax_pnl": round(post_tax_pnl, 2),
@@ -1164,6 +1168,9 @@ class SwingPortfolioBacktester:
             sector_rotation_min_rs
             if sector_rotation_min_rs is not None
             else getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)
+        )
+        self.idle_cash_yield_pct = float(
+            getattr(config, "SWING_IDLE_CASH_YIELD_PCT", 0.065)
         )
 
     def prepare_data(
@@ -2040,7 +2047,25 @@ class SwingPortfolioBacktester:
         win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
         gross_pnl = sum(t.gross_pnl for t in completed_trades)
         total_charges = sum(t.charges for t in completed_trades)
-        net_pnl = sum(t.net_pnl for t in completed_trades)
+        trade_net_pnl = sum(t.net_pnl for t in completed_trades)
+
+        # Cash Management: Compound daily risk-free interest on unallocated cash balance via Liquid ETFs
+        total_idle_interest = 0.0
+        if self.idle_cash_yield_pct > 0.0 and len(daily_records) >= 2:
+            daily_rate = self.idle_cash_yield_pct / 365.25
+            for idx in range(1, len(daily_records)):
+                d_curr = daily_records[idx]["date"]
+                d_prev = daily_records[idx - 1]["date"]
+                try:
+                    cal_days = max(1, (pd.Timestamp(d_curr) - pd.Timestamp(d_prev)).days)
+                except Exception:
+                    cal_days = 1
+                c_bal = daily_records[idx - 1].get("cash", 0.0)
+                if c_bal > 0.0:
+                    total_idle_interest += c_bal * daily_rate * cal_days
+
+        cash += total_idle_interest
+        net_pnl = trade_net_pnl + total_idle_interest
         post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
@@ -2143,6 +2168,8 @@ class SwingPortfolioBacktester:
             "win_rate": round(win_rate, 2),
             "profit_factor": round(profit_factor, 2),
             "gross_pnl": round(gross_pnl, 2),
+            "trade_net_pnl": round(trade_net_pnl, 2),
+            "idle_cash_interest": round(total_idle_interest, 2),
             "total_charges": round(total_charges, 2),
             "net_pnl": round(net_pnl, 2),
             "post_tax_pnl": round(post_tax_pnl, 2),
