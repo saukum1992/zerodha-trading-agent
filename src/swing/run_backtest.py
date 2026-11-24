@@ -262,7 +262,7 @@ def run_swing_portfolio_backtest_cli(
     stocks: list[str] | None = None,
     period: str = "3y",
     interval: str = "1d",
-    train_ratio: float = 0.60,
+    train_ratio: float = 0.50,
     initial_capital: float | None = None,
     trail_requires_profit_pct: float | None = None,
     strategy_type: str | None = None,

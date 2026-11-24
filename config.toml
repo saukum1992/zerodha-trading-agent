@@ -278,7 +278,7 @@ rsi2_sma_exit_period = 5            # Exit when daily close crosses above 5-day 
 rsi2_max_holding_days = 7           # Time-stop for mean-reversion trades (max 7 calendar days)
 
 # --- 6.6 Strategy 4: Sector Momentum Rotation Parameters ---
-sector_rotation_top_n = 2           # Only consider momentum breakout setups from the top N leading sectors
+sector_rotation_top_n = 4           # Only consider momentum breakout setups from the top N leading sectors (Top 30% of sectors)
 sector_rotation_min_rs = 0.0        # Sector average Relative Strength alpha must be positive (> 0.0%)
 
 

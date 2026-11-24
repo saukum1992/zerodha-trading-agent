@@ -19,6 +19,10 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - BAJAJ-AUTO          # Bajaj Auto - Two & Three Wheeler Leader
 - MARUTI              # Maruti Suzuki India - Passenger Car Market Leader
 - EICHERMOT           # Eicher Motors - Royal Enfield & Commercial Vehicles
+- TVSMOTOR            # TVS Motor Company - 2-Wheeler Market Leader
+- BOSCHLTD            # Bosch Ltd - Auto Components & Technology Leader
+- APOLLOTYRE          # Apollo Tyres - Commercial & Passenger Radial Tyres
+- BALKRISIND          # Balkrishna Industries - Off-Highway Tyres Global Leader
 
 ---
 
@@ -42,6 +46,14 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - BAJAJFINSV          # Bajaj Finserv - Financial Services Holding
 - HDFCLIFE            # HDFC Life Insurance
 - SBILIFE             # SBI Life Insurance
+- BANKBARODA          # Bank of Baroda - Major PSU Bank
+- CANBK               # Canara Bank - Leading Public Sector Bank
+- PNB                 # Punjab National Bank - Large PSU Bank
+- SHRIRAMFIN          # Shriram Finance - Commercial Vehicle & Retail NBFC
+- CHOLAFIN            # Cholamandalam Investment - Vehicle & Home Equity Finance
+- MUTHOOTFIN          # Muthoot Finance - Largest Gold Loan NBFC
+- PFC                 # Power Finance Corporation - Maharatna Energy & Infra Financier
+- RECLTD              # REC Limited - Maharatna Power Infrastructure Financing
 
 ---
 
@@ -54,6 +66,11 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - ONGC                # Oil & Natural Gas Corp - Crude Exploration
 - BPCL                # Bharat Petroleum Corporation - Refineries & Retail
 - COALINDIA           # Coal India - Mining & Power Sector Fuel
+- GAIL                # GAIL India - Natural Gas Processing & Transmission
+- PETRONET            # Petronet LNG - Liquefied Natural Gas Terminals
+- NHPC                # NHPC Ltd - Hydroelectric Power Generation Leader
+- SJVN                # SJVN Ltd - Hydro & Renewable Energy Utility
+- ADANIGREEN          # Adani Green Energy - Solar & Wind Utility Capacity
 
 ---
 
@@ -63,6 +80,9 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - NESTLEIND           # Nestle India - Food & Beverages
 - BRITANNIA           # Britannia Industries - Bakery & Dairy
 - TATACONSUM          # Tata Consumer Products - Food & Beverages
+- VBL                 # Varun Beverages - PepsiCo Bottler & Distribution Growth Leader
+- GODREJCP            # Godrej Consumer Products - Home & Personal Care
+- MARICO              # Marico - Hair Oils & Packaged Edible Oils
 
 ---
 
@@ -70,6 +90,10 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - TATASTEEL           # Tata Steel - Global Steel Producer
 - JSWSTEEL            # JSW Steel - Largest Domestic Steel Producer
 - HINDALCO            # Hindalco Industries - Aluminum & Copper Giant
+- JINDALSTEL          # Jindal Steel & Power - Heavy Steel & Infra Plates
+- NMDC                # NMDC Ltd - Largest Domestic Iron Ore Miner
+- NATIONALUM          # National Aluminium Co (NALCO) - Low-Cost Bauxite & Alumina
+- HINDZINC            # Hindustan Zinc - World's Second Largest Zinc Producer
 
 ---
 
@@ -84,6 +108,15 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 ### 🛡️ Capital Goods & Defense
 - BEL                 # Bharat Electronics Limited - Aerospace & Defense Electronics Leader
 - LT                  # Larsen & Toubro - EPC & Infrastructure Engineering Giant
+- HAL                 # Hindustan Aeronautics Limited - Defense Aircraft & Helicopters
+- BDL                 # Bharat Dynamics Limited - Surface-to-Air & Anti-Tank Missiles
+- MAZDOCK             # Mazagon Dock Shipbuilders - Warships & Submarines
+- COCHINSHIP          # Cochin Shipyard - Commercial & Naval Shipbuilding
+- SIEMENS             # Siemens India - Industrial Electrification & Automation
+- ABB                 # ABB India - Robotics, Motion & Grid Electrification
+- BHEL                # Bharat Heavy Electricals - Heavy Engineering & Power Equipment
+- POLYCAB             # Polycab India - Cables, Wires & FMEG Market Leader
+- HAVELLS             # Havells India - Fast-Moving Electrical Goods & Appliances
 
 ---
 
@@ -93,6 +126,11 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - DIVISLAB            # Divi's Laboratories - Active Pharmaceutical Ingredients (API)
 - DRREDDY             # Dr. Reddy's Laboratories - Global Generics
 - APOLLOHOSP          # Apollo Hospitals - Healthcare Delivery & Pharmacies
+- LUPIN               # Lupin Ltd - Respiratory & Complex Generics
+- TORNTPHARM          # Torrent Pharmaceuticals - Cardiovascular & CNS Leader
+- MANKIND             # Mankind Pharma - Consumer Healthcare & Formulations
+- MAXHEALTH           # Max Healthcare Institute - Tertiary & Quaternary Hospitals
+- FORTIS              # Fortis Healthcare - Hospital Network & Diagnostics
 
 ---
 

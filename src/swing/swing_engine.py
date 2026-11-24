@@ -413,7 +413,11 @@ class SwingTradingEngine:
                 continue
 
             sec_rs = sector_rs_rankings.get(stock_sector, 0.0)
-            sector_rs_pass = (sec_rs >= 0.0) if sector_rs_rankings else True
+            sector_rs_pass = (
+                (sec_rs >= self.sector_rotation_min_rs)
+                if sector_rs_rankings
+                else True
+            )
 
             is_qualified = False
             strat_label = "STAGE2_BREAKOUT"

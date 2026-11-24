@@ -1828,7 +1828,7 @@ class SwingPortfolioBacktester:
 
                     stock_sec = get_stock_sector(sym)
                     sec_rs = sec_rankings.get(stock_sec, 0.0)
-                    sector_rs_pass = (sec_rs >= 0.0) if sec_rankings else True
+                    sector_rs_pass = (sec_rs >= self.sector_rotation_min_rs) if sec_rankings else True
 
                     qualifies_breakout = (
                         is_stage_2
