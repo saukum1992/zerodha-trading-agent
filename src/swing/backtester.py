@@ -397,7 +397,7 @@ class SwingBacktester:
             bench_aligned = benchmark_df.reindex(data.index).ffill()
             stock_ret = close.pct_change(60) * 100
             bench_ret = bench_aligned["Close"].pct_change(60) * 100
-            data["RS_Alpha"] = stock_ret - bench_ret
+            data["RS_Alpha"] = (stock_ret - bench_ret).fillna(0.0)
         else:
             data["RS_Alpha"] = 5.0  # Default positive if benchmark unavailable
 
@@ -600,6 +600,12 @@ class SwingBacktester:
                         if not np.isnan(atr_14s[i]) and atr_14s[i] > 0
                         else (position.entry_price * 0.02)
                     )
+                    # Ratchet Stop to Breakeven once in substantial profit (>=5.0% gain, allowing breakout pivot pullback)
+                    if position.highest_price >= position.entry_price * 1.05:
+                        position.current_stop_loss = max(
+                            position.current_stop_loss, position.entry_price
+                        )
+
                     # Update Trailing ATR Runner stop once in profit (>=3% gain)
                     if position.highest_price >= position.entry_price * 1.03:
                         atr_trail = snap_to_tick(position.highest_price - (2.5 * atr_val))
@@ -688,6 +694,13 @@ class SwingBacktester:
                     if trail_triggered:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
+                    elif (
+                        position.days_held >= 7
+                        and not position.target_1_hit
+                        and close_p < position.entry_price
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"Breakout Failure Stop Hit (Held {position.days_held}d >= 7d with return < 0.0%)"
                     elif (
                         self.max_holding_days > 0
                         and position.days_held >= self.max_holding_days
@@ -1495,6 +1508,10 @@ class SwingPortfolioBacktester:
                         and df.loc[curr_date, "ATR_14"] > 0
                         else (pos.entry_price * 0.02)
                     )
+                    # Ratchet Stop to Breakeven once in substantial profit (>=5.0% gain, allowing breakout pivot pullback)
+                    if pos.highest_price >= pos.entry_price * 1.05:
+                        pos.current_stop_loss = max(pos.current_stop_loss, pos.entry_price)
+
                     # Update Trailing ATR Runner stop once in profit (>=3% gain)
                     if pos.highest_price >= pos.entry_price * 1.03:
                         atr_trail = snap_to_tick(pos.highest_price - (2.5 * atr_val))
@@ -1581,7 +1598,16 @@ class SwingPortfolioBacktester:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
 
-                    # Check E: Time-Stop for Stagnant Trades (<+5% gain after max_holding_days)
+                    # Check E1: Fast Failure Stop for Breakouts held >= 7 days with negative return
+                    elif (
+                        pos.days_held >= 7
+                        and not pos.target_1_hit
+                        and close_p < pos.entry_price
+                    ):
+                        exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                        exit_reason = f"Breakout Failure Stop Hit (Held {pos.days_held}d >= 7d with return < 0.0%)"
+
+                    # Check E2: Time-Stop for Stagnant Trades (<+5% gain after max_holding_days)
                     elif (
                         self.max_holding_days > 0
                         and pos.days_held >= self.max_holding_days

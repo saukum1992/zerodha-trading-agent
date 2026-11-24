@@ -812,6 +812,14 @@ class SwingTradingEngine:
                 except Exception:
                     pass
 
+            fast_failure_hit = False
+            if (
+                holding_days >= 7
+                and not pos.get("target_1_hit")
+                and curr_price < entry_price
+            ):
+                fast_failure_hit = True
+
             time_stop_hit = False
             if self.max_holding_days > 0 and holding_days >= self.max_holding_days:
                 # If position has not reached Target 1 and return is flat/stagnant (< +5% gain)
@@ -873,7 +881,7 @@ class SwingTradingEngine:
                             continue
                     exit_reason = (
                         f"Breakeven Stop Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f})"
-                        if pos.get("target_1_hit")
+                        if active_sl >= entry_price
                         else f"Initial Stop-Loss Hit (₹{curr_price:,.2f} <= ₹{active_sl:,.2f} [-{self.stop_loss_pct * 100:.1f}%])"
                     )
                 elif trail_hit:
@@ -881,6 +889,8 @@ class SwingTradingEngine:
                     exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
                 elif curr_price >= float(pos["target_2"]):
                     exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+                elif fast_failure_hit:
+                    exit_reason = f"Breakout Failure Stop Hit (Held {holding_days} days >= 7 days with return < 0.0%)"
                 elif time_stop_hit:
                     exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
 
@@ -942,6 +952,12 @@ class SwingTradingEngine:
                     "highest_price": round(highest_price, 2),
                     "trail_ema": round(ema_50, 2),
                 }
+                # Ratchet Stop to Breakeven once in substantial profit (>= 5.0% gain, allowing breakout pivot pullback)
+                if pos_strat != "RSI2_MEAN_REVERSION" and highest_price >= entry_price * 1.05:
+                    if active_sl < entry_price:
+                        active_sl = entry_price
+                        updates["current_stop_loss"] = round(active_sl, 2)
+
                 if (
                     pos_strat != "RSI2_MEAN_REVERSION"
                     and curr_price >= float(pos["target_1"])

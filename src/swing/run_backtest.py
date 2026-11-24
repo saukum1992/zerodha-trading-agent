@@ -343,10 +343,12 @@ def run_swing_portfolio_backtest_cli(
     # 3. Chronological Train / Out-of-Sample Test Partitioning
     _, out_sample_dfs = split_watchlist_dfs_by_time(watchlist_dfs, train_ratio=train_ratio)
 
-    test_start = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0])[:10]
-    test_end = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1])[:10]
+    test_start_dt = out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0]
+    test_end_dt = out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1]
+    test_start_str = str(test_start_dt)[:10]
+    test_end_str = str(test_end_dt)[:10]
     print(
-        f"\n📅 Partitioning: In-Sample Training (to {test_start}) | Out-of-Sample Testing ({test_start} to {test_end})"
+        f"\n📅 Partitioning: In-Sample Training (to {test_start_str}) | Out-of-Sample Testing ({test_start_str} to {test_end_str})"
     )
 
     # 4. Run Shared-Capital Simulation on Out-of-Sample Test Data
@@ -370,11 +372,18 @@ def run_swing_portfolio_backtest_cli(
         target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
         min_adx=float(config.SWING_MIN_ADX),
         min_rvol=float(config.SWING_MIN_RVOL),
+        max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 15)),
+        max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
         strategy_type=strat,
     )
 
     try:
-        results = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+        results = tester.run(
+            watchlist_dfs,
+            benchmark_df=benchmark_df,
+            test_start_date=test_start_dt,
+            test_end_date=test_end_dt,
+        )
     except ValueError as ve:
         print(f"❌ Backtest Refused: {ve}")
         return {}
@@ -586,9 +595,11 @@ def run_swing_strategy_comparison_cli(
 
     # 3. Partition Out-of-Sample
     _, out_sample_dfs = split_watchlist_dfs_by_time(watchlist_dfs, train_ratio=train_ratio)
-    test_start = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0])[:10]
-    test_end = str(out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1])[:10]
-    print(f"📅 Out-of-Sample Test Window: {test_start} to {test_end}")
+    test_start_dt = out_sample_dfs[list(out_sample_dfs.keys())[0]].index[0]
+    test_end_dt = out_sample_dfs[list(out_sample_dfs.keys())[0]].index[-1]
+    test_start_str = str(test_start_dt)[:10]
+    test_end_str = str(test_end_dt)[:10]
+    print(f"📅 Out-of-Sample Test Window: {test_start_str} to {test_end_str}")
 
     strategies = ["STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"]
     strategy_results: dict[str, dict[str, Any]] = {}
@@ -614,7 +625,12 @@ def run_swing_strategy_comparison_cli(
             max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
             strategy_type=strat,
         )
-        res = tester.run(out_sample_dfs, benchmark_df=benchmark_df)
+        res = tester.run(
+            watchlist_dfs,
+            benchmark_df=benchmark_df,
+            test_start_date=test_start_dt,
+            test_end_date=test_end_dt,
+        )
         strategy_results[strat] = res
 
     # 4. Print Comparison Scorecard
