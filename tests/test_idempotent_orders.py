@@ -86,6 +86,9 @@ class TestIdempotentOrders(unittest.TestCase):
         cls.test_dir.cleanup()
 
     def setUp(self):
+        self.p_mode = patch("src.common.config.TRADING_MODE", "LIVE")
+        self.p_mode.start()
+        self.addCleanup(self.p_mode.stop)
         self.mock_kite = MockIdempotentKite()
         self.om = OrderManager(mode="LIVE", kite_client=self.mock_kite)
         self.om.orders_today_count = 0

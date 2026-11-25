@@ -57,6 +57,7 @@ class TestSwingFillsAndSlippage(unittest.TestCase):
         with (
             patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
             patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.config.TRADING_MODE", "LIVE"),
         ):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
             om.orders_today_count = 0
@@ -197,6 +198,7 @@ class TestSwingFillsAndSlippage(unittest.TestCase):
         with (
             patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path),
             patch("src.common.order_manager.DATA_DIR", self.temp_path),
+            patch("src.common.config.TRADING_MODE", "LIVE"),
         ):
             om = OrderManager(kite_client=self.mock_kite, mode="LIVE")
             self.mock_kite.positions.return_value = {
