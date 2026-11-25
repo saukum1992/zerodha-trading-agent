@@ -182,28 +182,35 @@ def main():
                     "profit_factor": rem_pf,
                 }
 
-        # --- B. Monte Carlo Bootstrap (Trade Order Shuffling & Resampling) ---
-        pnls = [t["net_pnl"] for t in trade_dicts]
+        # --- B. Monte Carlo Block Bootstrap on Position-Level Returns ---
+        pos_pnls = [p["net_pnl"] for p in pos_dicts]
         mc_rois = []
         mc_max_dds = []
 
-        if pnls:
+        if pos_pnls:
             random.seed(42)
             np.random.seed(42)
             n_sims = 2500
-            n_t = len(pnls)
+            n_p = len(pos_pnls)
+            block_size = min(3, n_p)
+            blocks = [
+                pos_pnls[i : i + block_size]
+                for i in range(max(1, n_p - block_size + 1))
+            ]
 
             for _ in range(n_sims):
-                # Sample with replacement
-                sampled_pnls = np.random.choice(pnls, size=n_t, replace=True)
-                equity_curve = [100000.0]
+                sampled_pnls: list[float] = []
+                while len(sampled_pnls) < n_p:
+                    blk = blocks[int(np.random.randint(0, len(blocks)))]
+                    sampled_pnls.extend(blk)
+                sampled_pnls = sampled_pnls[:n_p]
+
                 curr_eq = 100000.0
                 peak = 100000.0
                 max_dd_val = 0.0
 
                 for pnl in sampled_pnls:
                     curr_eq += pnl
-                    equity_curve.append(curr_eq)
                     if curr_eq > peak:
                         peak = curr_eq
                     dd = (peak - curr_eq) / peak if peak > 0 else 0.0
@@ -215,6 +222,13 @@ def main():
                 mc_max_dds.append(max_dd_val * 100)
 
             mc_stats = {
+                "method": f"Moving Block Bootstrap (position-level, block_size={block_size})",
+                "sample_size_positions": n_p,
+                "simulations": n_sims,
+                "caveat": (
+                    f"Bootstrap resamples only N={n_p} observed positions; it cannot create statistical "
+                    "information beyond the observed sample or capture unseen market regimes."
+                ),
                 "median_roi": round(float(np.median(mc_rois)), 2),
                 "p5_roi": round(float(np.percentile(mc_rois, 5)), 2),
                 "p25_roi": round(float(np.percentile(mc_rois, 25)), 2),
@@ -230,18 +244,20 @@ def main():
         all_results[c_name] = {
             "config": cfg,
             "metrics": {
-                "trades_count": len(trade_dicts),
-                "win_rate": res.get("win_rate_pct", 0),
+                "positions_count": len(pos_dicts),
+                "legs_count": len(trade_dicts),
+                "win_rate": res.get("win_rate", 0),
                 "profit_factor": res.get("profit_factor", 0),
                 "net_pnl": res.get("net_pnl", 0),
                 "roi_pct": res.get("roi_pct", 0),
                 "max_drawdown_pct": res.get("max_drawdown_pct", 0),
                 "total_charges": res.get("total_charges", 0),
-                "benchmark_roi_pct": nifty_bnh_roi,
-                "alpha_pct": round(res.get("roi_pct", 0) - nifty_bnh_roi, 2),
+                "benchmark_roi_pct": res.get("benchmark_buy_and_hold_pct", nifty_bnh_roi),
+                "alpha_pct": res.get("alpha_pct", 0),
             },
             "top_removal": top_removal,
             "monte_carlo": mc_stats,
+            "positions": pos_dicts,
             "trades": trade_dicts,
         }
 
