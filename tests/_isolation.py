@@ -78,14 +78,29 @@ PATCH_TARGETS = [
 ]
 
 
+def _blocked_network(*args, **kwargs):
+    raise RuntimeError(
+        "Real network/API calls are forbidden inside the unit test suite. Mock the client instead."
+    )
+
+
+NETWORK_PATCH_TARGETS = [
+    "requests.Session.request",
+    "urllib.request.urlopen",
+    "yfinance.Ticker.history",
+    "src.common.data_loader._get_kite",
+]
+
+
 @contextmanager
 def isolated_test_context() -> Generator[Path, None, None]:
-    """Context manager providing a fresh isolated temporary directory with all DATA_DIR targets patched."""
+    """Context manager providing a fresh isolated temporary directory with all DATA_DIR and network targets patched."""
     with tempfile.TemporaryDirectory() as td:
         temp_path = Path(td)
         populate_isolated_dir(temp_path)
 
         patchers = [patch(target, transform(temp_path)) for target, transform in PATCH_TARGETS]
+        patchers.extend(patch(target, side_effect=_blocked_network) for target in NETWORK_PATCH_TARGETS)
         for p in patchers:
             p.start()
         try:
