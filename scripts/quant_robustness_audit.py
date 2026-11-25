@@ -96,13 +96,35 @@ def main():
             test_end_date=test_end_dt,
         )
 
+        positions = res.get("positions", [])
         trades = res.get("trades", [])
-        print(f"    Completed {len(trades)} trades | Net P&L: ₹{res['net_pnl']:+,.2f} | Max DD: {res['max_drawdown_pct']:.2f}% | PF: {res.get('profit_factor', 0):.2f}")
+        print(f"    Completed {len(positions)} positions ({len(trades)} legs) | Net P&L: ₹{res['net_pnl']:+,.2f} | Max DD: {res['max_drawdown_pct']:.2f}% | PF: {res.get('profit_factor', 0):.2f}")
 
-        # Store serializable trades
+        # Store serializable positions (one per entry) and legs
+        pos_dicts = []
+        for p in positions:
+            pos_dicts.append({
+                "position_id": p.position_id,
+                "symbol": p.symbol,
+                "entry_date": p.entry_date.strftime("%Y-%m-%d") if hasattr(p.entry_date, "strftime") else str(p.entry_date)[:10],
+                "exit_date": p.exit_date.strftime("%Y-%m-%d") if hasattr(p.exit_date, "strftime") else str(p.exit_date)[:10],
+                "entry_price": round(p.entry_price, 2),
+                "avg_exit_price": round(p.avg_exit_price, 2),
+                "entry_quantity": p.entry_quantity,
+                "leg_count": p.leg_count,
+                "gross_pnl": round(p.gross_pnl, 2),
+                "charges": round(p.charges, 2),
+                "net_pnl": round(p.net_pnl, 2),
+                "roi_pct": round(p.roi_pct, 2),
+                "holding_days": p.holding_days,
+                "reason": p.reason,
+                "sector": p.sector,
+            })
+
         trade_dicts = []
         for t in trades:
             trade_dicts.append({
+                "position_id": t.position_id,
                 "symbol": t.symbol,
                 "entry_date": t.entry_date.strftime("%Y-%m-%d") if hasattr(t.entry_date, "strftime") else str(t.entry_date)[:10],
                 "exit_date": t.exit_date.strftime("%Y-%m-%d") if hasattr(t.exit_date, "strftime") else str(t.exit_date)[:10],
@@ -118,14 +140,14 @@ def main():
                 "sector": t.sector,
             })
 
-        # --- A. Top-Winner Removal Analysis ---
-        sorted_by_net = sorted(trade_dicts, key=lambda x: x["net_pnl"], reverse=True)
-        baseline_net = sum(t["net_pnl"] for t in trade_dicts)
-        baseline_wins = [t for t in trade_dicts if t["net_pnl"] > 0]
-        baseline_losses = [t for t in trade_dicts if t["net_pnl"] <= 0]
-        baseline_win_rate = (len(baseline_wins) / len(trade_dicts) * 100) if trade_dicts else 0.0
-        gross_win = sum(t["net_pnl"] for t in baseline_wins)
-        gross_loss = abs(sum(t["net_pnl"] for t in baseline_losses))
+        # --- A. Top-Winner Removal Analysis (Position-Level, ranked by Net P&L) ---
+        sorted_by_net = sorted(pos_dicts, key=lambda x: x["net_pnl"], reverse=True)
+        baseline_net = sum(p["net_pnl"] for p in pos_dicts)
+        baseline_wins = [p for p in pos_dicts if p["net_pnl"] > 0]
+        baseline_losses = [p for p in pos_dicts if p["net_pnl"] <= 0]
+        baseline_win_rate = (len(baseline_wins) / len(pos_dicts) * 100) if pos_dicts else 0.0
+        gross_win = sum(p["net_pnl"] for p in baseline_wins)
+        gross_loss = abs(sum(p["net_pnl"] for p in baseline_losses))
         baseline_pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else 99.0
 
         top_removal = {
@@ -134,25 +156,25 @@ def main():
                 "roi_pct": round((baseline_net / 100000.0) * 100, 2),
                 "win_rate": round(baseline_win_rate, 2),
                 "profit_factor": baseline_pf,
-                "trades": len(trade_dicts),
+                "positions": len(pos_dicts),
             }
         }
 
         for k in [1, 2, 3]:
             if len(sorted_by_net) >= k:
-                removed_trades = sorted_by_net[:k]
+                removed_positions = sorted_by_net[:k]
                 rem_list = sorted_by_net[k:]
-                rem_net = sum(t["net_pnl"] for t in rem_list)
-                rem_wins = [t for t in rem_list if t["net_pnl"] > 0]
-                rem_losses = [t for t in rem_list if t["net_pnl"] <= 0]
+                rem_net = sum(p["net_pnl"] for p in rem_list)
+                rem_wins = [p for p in rem_list if p["net_pnl"] > 0]
+                rem_losses = [p for p in rem_list if p["net_pnl"] <= 0]
                 rem_wr = (len(rem_wins) / len(rem_list) * 100) if rem_list else 0.0
-                g_win = sum(t["net_pnl"] for t in rem_wins)
-                g_loss = abs(sum(t["net_pnl"] for t in rem_losses))
+                g_win = sum(p["net_pnl"] for p in rem_wins)
+                g_loss = abs(sum(p["net_pnl"] for p in rem_losses))
                 rem_pf = round(g_win / g_loss, 2) if g_loss > 0 else 99.0
                 top_removal[f"minus_top_{k}"] = {
-                    "removed_trades": [
-                        {"symbol": t["symbol"], "exit_date": t["exit_date"], "net_pnl": t["net_pnl"], "roi_pct": t["roi_pct"]}
-                        for t in removed_trades
+                    "removed_positions": [
+                        {"symbol": p["symbol"], "entry_date": p["entry_date"], "exit_date": p["exit_date"], "net_pnl": p["net_pnl"], "roi_pct": p["roi_pct"]}
+                        for p in removed_positions
                     ],
                     "net_pnl": round(rem_net, 2),
                     "roi_pct": round((rem_net / 100000.0) * 100, 2),
