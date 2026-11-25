@@ -15,7 +15,6 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - BHARATFORG          # Bharat Forge - Global Forging Leader
 - TMPV                # Tata Motors Passenger Vehicles (Cars, EVs, JLR - High Beta)
 - TMCV                # Tata Motors Commercial Vehicles (Trucks & Buses - Trend Runner)
-- TATAMOTORS          # Tata Motors Group
 - BAJAJ-AUTO          # Bajaj Auto - Two & Three Wheeler Leader
 - MARUTI              # Maruti Suzuki India - Passenger Car Market Leader
 - EICHERMOT           # Eicher Motors - Royal Enfield & Commercial Vehicles

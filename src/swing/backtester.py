@@ -1231,14 +1231,33 @@ class SwingPortfolioBacktester:
         prepared = {}
         for sym, df in watchlist_dfs.items():
             if df is not None:
-                if len(df) < self.min_required_bars:
+                clean_sym = sym.upper().strip()
+                work_df = df
+                # Exclude pre-demerger bars for SIEMENS (unadjusted Siemens Energy demerger on 2025-04-07)
+                if clean_sym == "SIEMENS":
+                    demerger_dt = pd.Timestamp("2025-04-07")
+                    if work_df.index.tz is not None:
+                        demerger_dt = demerger_dt.tz_localize(work_df.index.tz)
+                    pre_count = int((work_df.index < demerger_dt).sum())
+                    if pre_count > 0:
+                        work_df = work_df[work_df.index >= demerger_dt]
+                        print(
+                            f"⚠️  [Data Fix] {clean_sym}: Excluded {pre_count} pre-demerger bars before 2025-04-07 "
+                            f"(unadjusted Siemens Energy demerger gap; {len(work_df)} bars retained)."
+                        )
+                if len(work_df) < self.min_required_bars:
                     raise ValueError(
-                        f"Insufficient historical data for {sym}: {len(df)} bars provided. "
+                        f"Insufficient historical data for {sym}: {len(work_df)} bars provided. "
                         f"Requires at least {self.min_required_bars} bars "
                         f"({self.min_warmup_bars}-day indicator warm-up for 200-SMA + {self.min_test_window}-day minimum test window). "
                         f"Refusing to run."
                     )
-                prepared[sym] = single_tester.prepare_indicators(df, benchmark_df)
+                if len(work_df) < 600:
+                    first_dt = str(work_df.index[0])[:10]
+                    print(
+                        f"ℹ️  [Short History] {clean_sym:<10} | {len(work_df)} bars (starts {first_dt} < 600 full-history threshold)."
+                    )
+                prepared[sym] = single_tester.prepare_indicators(work_df, benchmark_df)
         return prepared
 
     def run(

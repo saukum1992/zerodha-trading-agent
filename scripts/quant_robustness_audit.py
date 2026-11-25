@@ -90,11 +90,17 @@ def main():
     print(f"Loaded NIFTY 50 benchmark: {len(benchmark_df)} bars.")
 
     watchlist_dfs = {}
+    excluded_symbols = []
     for sym in stocks:
         df = get_historical_candles(sym, period="3y", interval="1d")
         if df is not None and len(df) >= 230:
             watchlist_dfs[sym] = df
-    print(f"Successfully loaded {len(watchlist_dfs)} stock DataFrames.")
+        else:
+            cnt = len(df) if df is not None else 0
+            reason = f"{cnt} bars < 230 minimum required (200-SMA warmup + test window)"
+            excluded_symbols.append(f"{sym}: {reason}")
+            print(f"⚠️  [Excluded] {sym:<12} | {reason}")
+    print(f"Successfully loaded {len(watchlist_dfs)}/{len(stocks)} stock DataFrames (excluded: {len(excluded_symbols)}).")
 
     # 2. Determine Timeline and Split using union timeline
     from src.intraday.portfolio_backtester import split_watchlist_dfs_by_time
