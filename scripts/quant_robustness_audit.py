@@ -1,5 +1,6 @@
 import json
 import random
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,9 +15,71 @@ from src.common import config
 from src.common.data_loader import get_historical_candles
 from src.swing.backtester import SwingPortfolioBacktester
 
+
+def _get_git_commit() -> str:
+    try:
+        return (
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT)
+            .decode("utf-8")
+            .strip()
+        )
+    except Exception:
+        return "UNKNOWN"
+
+
+def _build_tester(max_pos: int, max_alloc: float) -> SwingPortfolioBacktester:
+    """Builds a SwingPortfolioBacktester strictly aligned with config.toml parameters."""
+    return SwingPortfolioBacktester(
+        initial_capital=float(config.SWING_CAPITAL_BUDGET),
+        max_open_positions=max_pos,
+        max_allocation_per_stock=max_alloc,
+        max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
+        max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
+        trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        trail_requires_profit_pct=float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)),
+        stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+        target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+        target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+        min_adx=float(config.SWING_MIN_ADX),
+        min_rvol=float(config.SWING_MIN_RVOL),
+        partial_ratio=0.50,
+        use_partial_profit=True,
+        max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
+        max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+        sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+        sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
+        strategy_type=str(getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")).upper(),
+    )
+
+
 def main():
+    commit_hash = _get_git_commit()
+    active_cfg = {
+        "capital_budget": float(config.SWING_CAPITAL_BUDGET),
+        "strategy_type": str(getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")).upper(),
+        "stop_loss_pct": float(config.SWING_STOP_LOSS_PCT),
+        "target_1_pct": float(config.SWING_TAKE_PROFIT_TARGET_1),
+        "target_2_pct": float(config.SWING_TAKE_PROFIT_TARGET_2),
+        "min_adx": float(config.SWING_MIN_ADX),
+        "min_rvol": float(config.SWING_MIN_RVOL),
+        "trail_ema_period": int(config.SWING_TRAIL_EMA_PERIOD),
+        "trail_requires_profit_pct": float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)),
+        "max_holding_days": int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
+        "failure_stop_days": int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6)),
+        "max_extension_pct": float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+        "max_sector_allocation": int(config.SWING_MAX_SECTOR_POSITIONS),
+        "max_conglomerate_allocation": int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+        "max_portfolio_risk_pct": float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+        "sector_rotation_top_n": int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+        "sector_rotation_min_rs": float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
+    }
+
     print("=" * 100)
-    print("🔬 QUANTITATIVE ROBUSTNESS AUDIT: TOP-WINNER SENSITIVITY, PATH DEPENDENCY & BOOTSTRAP")
+    print("🔬 QUANTITATIVE ROBUSTNESS AUDIT (CONFIG.TOML ALIGNED | POSITION-LEVEL)")
+    print(f"   Git Commit : {commit_hash}")
+    print(f"   Config     : {json.dumps(active_cfg)}")
     print("=" * 100)
 
     # 1. Load Watchlist & Benchmark
@@ -66,29 +129,7 @@ def main():
     for cfg in configs_to_run:
         c_name = cfg["name"]
         print(f"\n>>> Running Backtest for Configuration: {c_name} ...")
-        tester = SwingPortfolioBacktester(
-            initial_capital=100000.0,
-            max_open_positions=cfg["max_pos"],
-            max_allocation_per_stock=cfg["max_alloc"],
-            max_sector_allocation=2,
-            max_conglomerate_allocation=1,
-            max_portfolio_risk_pct=0.08,
-            max_daily_loss=3000.0,
-            trail_ema_period=50,
-            trail_requires_profit_pct=0.05,
-            stop_loss_pct=0.08,
-            target_1_pct=0.15,
-            target_2_pct=0.25,
-            min_adx=20.0,
-            min_rvol=1.3,
-            partial_ratio=0.50,
-            use_partial_profit=True,
-            max_holding_days=11,
-            max_extension_pct=0.10,
-            sector_rotation_top_n=4,
-            sector_rotation_min_rs=0.0,
-            strategy_type="STAGE2_BREAKOUT",
-        )
+        tester = _build_tester(cfg["max_pos"], cfg["max_alloc"])
         res = tester.run(
             watchlist_dfs,
             benchmark_df=benchmark_df,
@@ -284,48 +325,34 @@ def main():
             else:
                 b_ret = 0.0
 
-            tester = SwingPortfolioBacktester(
-                initial_capital=100000.0,
-                max_open_positions=cfg["max_pos"],
-                max_allocation_per_stock=cfg["max_alloc"],
-                max_sector_allocation=2,
-                max_conglomerate_allocation=1,
-                max_portfolio_risk_pct=0.08,
-                max_daily_loss=3000.0,
-                trail_ema_period=50,
-                trail_requires_profit_pct=0.05,
-                stop_loss_pct=0.08,
-                target_1_pct=0.15,
-                target_2_pct=0.25,
-                min_adx=20.0,
-                min_rvol=1.3,
-                partial_ratio=0.50,
-                use_partial_profit=True,
-                max_holding_days=11,
-                max_extension_pct=0.10,
-                sector_rotation_top_n=4,
-                sector_rotation_min_rs=0.0,
-                strategy_type="STAGE2_BREAKOUT",
-            )
+            tester = _build_tester(cfg["max_pos"], cfg["max_alloc"])
             shift_res = tester.run(
                 watchlist_dfs,
                 benchmark_df=benchmark_df,
                 test_start_date=shifted_start_dt,
                 test_end_date=test_end_dt,
             )
+            shift_positions = shift_res.get("positions", [])
+            first_entry = (
+                str(shift_positions[0].entry_date)[:10] if shift_positions else "NONE"
+            )
             path_dependency_results[c_name].append({
                 "start_date": shifted_start_dt.strftime("%Y-%m-%d"),
                 "end_date": test_end_dt.strftime("%Y-%m-%d"),
-                "trades": len(shift_res.get("trades", [])),
-                "win_rate": shift_res.get("win_rate_pct", 0),
+                "first_entry_date": first_entry,
+                "positions": shift_res.get("total_trades", 0),
+                "legs": len(shift_res.get("trades", [])),
+                "win_rate": shift_res.get("win_rate", 0),
                 "net_pnl": round(shift_res.get("net_pnl", 0), 2),
                 "roi_pct": round(shift_res.get("roi_pct", 0), 2),
                 "max_dd_pct": round(shift_res.get("max_drawdown_pct", 0), 2),
-                "benchmark_roi": round(b_ret, 2),
-                "alpha": round(shift_res.get("roi_pct", 0) - b_ret, 2),
+                "benchmark_roi": round(shift_res.get("benchmark_buy_and_hold_pct") or b_ret, 2),
+                "alpha": round(shift_res.get("alpha_pct") or (shift_res.get("roi_pct", 0) - b_ret), 2),
             })
 
     output_payload = {
+        "git_commit": commit_hash,
+        "active_config": active_cfg,
         "benchmark_summary": {
             "test_start_date": test_start_dt.strftime("%Y-%m-%d"),
             "test_end_date": test_end_dt.strftime("%Y-%m-%d"),
@@ -339,6 +366,56 @@ def main():
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(output_payload, f, indent=2)
+
+    # Export position & leg CSVs + print hand-checkable totals
+    csv_tags = {
+        "50% Cap (2 Slots)": "50pct_2slots",
+        "25% Cap (3 Slots)": "25pct_3slots",
+        "25% Cap (4 Slots)": "25pct_4slots",
+    }
+    print("\n" + "=" * 100)
+    print("📊 AUDIT SUMMARY & HAND-CHECKABLE TOTALS")
+    print("=" * 100)
+    for c_name, res_data in all_results.items():
+        tag = csv_tags[c_name]
+        pos_df = pd.DataFrame(res_data["positions"])
+        leg_df = pd.DataFrame(res_data["trades"])
+        if not pos_df.empty:
+            pos_df.to_csv(f"data/backtest/swing/positions_{tag}.csv", index=False)
+        if not leg_df.empty:
+            leg_df.to_csv(f"data/backtest/swing/trades_{tag}.csv", index=False)
+        tot_gross = sum(p["gross_pnl"] for p in res_data["positions"])
+        tot_chg = sum(p["charges"] for p in res_data["positions"])
+        tot_net = sum(p["net_pnl"] for p in res_data["positions"])
+        m = res_data["metrics"]
+        print(
+            f"\n[{c_name}] Positions: {m['positions_count']} ({m['legs_count']} legs) | "
+            f"WR: {m['win_rate']:.1f}% | PF: {m['profit_factor']:.2f} | "
+            f"ROI: {m['roi_pct']:+.2f}% | MaxDD: {m['max_drawdown_pct']:.2f}% | "
+            f"NIFTY: {m['benchmark_roi_pct']:+.2f}% | Alpha: {m['alpha_pct']:+.2f}%"
+        )
+        print(
+            f"  Position-Log Totals: Gross ₹{tot_gross:+,.2f} - Charges ₹{tot_chg:,.2f} = Net ₹{tot_net:+,.2f}"
+        )
+        tr = res_data["top_removal"]
+        for k in ["minus_top_1", "minus_top_2", "minus_top_3"]:
+            if k in tr:
+                rem_syms = ", ".join(
+                    f"{rp['symbol']}({rp['entry_date']} ₹{rp['net_pnl']:+,.0f})"
+                    for rp in tr[k]["removed_positions"]
+                )
+                print(
+                    f"  {k}: Net ₹{tr[k]['net_pnl']:+,.2f} ({tr[k]['roi_pct']:+.2f}%) | "
+                    f"WR: {tr[k]['win_rate']:.1f}% | PF: {tr[k]['profit_factor']:.2f} | Removed: {rem_syms}"
+                )
+        mc = res_data["monte_carlo"]
+        if mc:
+            print(
+                f"  Block Bootstrap (N={mc['sample_size_positions']}): Median {mc['median_roi']:+.2f}% | "
+                f"P5..P95 [{mc['p5_roi']:+.2f}%, {mc['p95_roi']:+.2f}%] | LossProb {mc['prob_of_loss_pct']:.1f}% | "
+                f"Caveat: {mc['caveat']}"
+            )
+
     print(f"\n✅ Audit complete! Full report written to {out_file}")
 
 if __name__ == "__main__":
