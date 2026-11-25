@@ -736,7 +736,7 @@ class SwingBacktester:
                                     regime=position.regime,
                                     charges_breakdown=fee,
                                     strategy=pos_strat,
-                                    position_id=pos.position_id,
+                                    position_id=position.position_id,
                                 )
                                 trades.append(t_part)
                                 cash += (part_exit_p * part_qty) - fee["total_charges"]
@@ -803,7 +803,7 @@ class SwingBacktester:
                         regime=position.regime,
                         charges_breakdown=fee,
                         strategy=pos_strat,
-                        position_id=pos.position_id,
+                        position_id=position.position_id,
                     )
                     trades.append(rec)
                     cash += (exit_price * qty_to_close) - fee["total_charges"]
@@ -1049,7 +1049,6 @@ class SwingBacktester:
                 "Survivorship and selection bias present — backtest evaluated on current fixed watchlist "
                 "without point-in-time index constituent reconstitution."
             ),
-            "trades": trades,
             "equity_curve": equity_curve,
         }
 

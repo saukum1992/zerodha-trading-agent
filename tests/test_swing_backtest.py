@@ -421,9 +421,9 @@ class TestSwingBacktest(unittest.TestCase):
         # First entry should have 2 legs aggregated into 1 position
         first_pos = positions[0]
         self.assertEqual(first_pos.leg_count, 2)
-        self.assertEqual(first_pos.entry_quantity, sum(l.quantity for l in first_pos.legs))
+        self.assertEqual(first_pos.entry_quantity, sum(leg.quantity for leg in first_pos.legs))
         self.assertAlmostEqual(
-            first_pos.net_pnl, sum(l.net_pnl for l in first_pos.legs), places=2
+            first_pos.net_pnl, sum(leg.net_pnl for leg in first_pos.legs), places=2
         )
         self.assertEqual(res["total_trades"], len(positions))
 

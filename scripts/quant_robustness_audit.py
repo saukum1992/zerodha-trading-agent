@@ -4,16 +4,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 # Add project root to path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-import numpy as np
-import pandas as pd
-
-from src.common import config
-from src.common.data_loader import get_historical_candles
-from src.swing.backtester import SwingPortfolioBacktester
+from src.common import config  # noqa: E402
+from src.common.data_loader import get_historical_candles  # noqa: E402
+from src.swing.backtester import SwingPortfolioBacktester  # noqa: E402
 
 
 def _get_git_commit() -> str:
@@ -85,7 +85,7 @@ def main():
     # 1. Load Watchlist & Benchmark
     stocks = config.load_watchlist_from_file()
     print(f"Loaded {len(stocks)} symbols from watchlist.")
-    
+
     benchmark_df = get_historical_candles("NIFTY 50", period="3y", interval="1d")
     print(f"Loaded NIFTY 50 benchmark: {len(benchmark_df)} bars.")
 
@@ -321,7 +321,7 @@ def main():
             if start_idx >= len(all_dates) - 40:
                 break
             shifted_start_dt = all_dates[start_idx]
-            
+
             # Benchmark for this window
             b_slice = benchmark_df.loc[
                 (benchmark_df.index >= shifted_start_dt) & (benchmark_df.index <= test_end_dt)
