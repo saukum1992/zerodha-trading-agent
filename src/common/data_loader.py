@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -11,6 +12,9 @@ import yfinance as yf
 
 from src.common import config
 from src.common.auth import get_kite_client
+from src.common.events import MARKET_CLOSE, is_exchange_holiday
+
+IST = pytz.timezone("Asia/Kolkata")
 
 _kite_rate_limiter_lock = threading.Lock()
 _last_kite_request_time = 0.0
@@ -34,6 +38,78 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 CACHE_DIR = DATA_DIR / "historical"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 INSTRUMENTS_CACHE_FILE = DATA_DIR / "instruments_cache.json"
+
+
+def _is_trading_day(target_date: date) -> bool:
+    """Returns True if target_date is a weekday and not an exchange holiday."""
+    if target_date.weekday() >= 5:
+        return False
+    is_hol, _ = is_exchange_holiday(target_date)
+    return not is_hol
+
+
+def _last_completed_session_date(now_ist: datetime | None = None) -> date:
+    """
+    Returns the date of the most recently completed NSE daily session in IST.
+    Today's daily bar is treated as complete only strictly after 15:30 IST on a trading day.
+    """
+    now = now_ist
+    if now is None:
+        now = datetime.now(IST)
+    elif now.tzinfo is None:
+        now = IST.localize(now)
+    else:
+        now = now.astimezone(IST)
+
+    today = now.date()
+    if _is_trading_day(today) and now.time() > MARKET_CLOSE:
+        return today
+
+    candidate = today - timedelta(days=1)
+    for _ in range(30):
+        if _is_trading_day(candidate):
+            return candidate
+        candidate -= timedelta(days=1)
+    return candidate
+
+
+def _filter_completed_sessions(
+    df: pd.DataFrame,
+    interval: str,
+    include_partial_today: bool = False,
+    now_ist: datetime | None = None,
+) -> pd.DataFrame:
+    """Drops incomplete daily/weekly bars dated after the last completed IST session."""
+    if df is None or df.empty or include_partial_today:
+        return df
+    iv = interval.lower()
+    if "d" not in iv and "w" not in iv:
+        return df
+
+    cutoff = _last_completed_session_date(now_ist)
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        bar_dates = idx.tz_convert("Asia/Kolkata").date
+    else:
+        bar_dates = idx.date
+    return df.loc[bar_dates <= cutoff].copy()
+
+
+def _atomic_write_csv(df: pd.DataFrame, target_path: Path) -> None:
+    """Atomically writes a DataFrame to CSV via a temporary file in the same directory."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.stem}_", suffix=".tmp", dir=str(target_path.parent)
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        df.to_csv(tmp_path)
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
@@ -135,7 +211,9 @@ def get_instrument_token_map() -> dict[str, int]:
         return {}
 
 
-def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
+def _get_zerodha_historical_candles(
+    symbol: str, period: str, interval: str, include_partial_today: bool = False
+) -> pd.DataFrame:
     """
     Fetches real-time exchange candles directly from Zerodha Kite Connect Historical Data API.
     """
@@ -170,11 +248,14 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
     elif p.endswith("y"):
         period_days = max(1, int(p[:-1])) * 365 + 10
 
-    to_dt = datetime.now()
+    refresh_now_ist = datetime.now(IST)
+    to_dt = refresh_now_ist.replace(tzinfo=None)
     from_dt = to_dt - timedelta(days=period_days)
 
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+    fetched_fresh = False
+    kite = None
 
     try:
         # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
@@ -216,7 +297,13 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
         if df.empty or len(df) < 5:
             raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
 
-        df.to_csv(cache_file)
+        completed_df = _filter_completed_sessions(
+            df, interval, include_partial_today=False, now_ist=refresh_now_ist
+        )
+        _atomic_write_csv(completed_df, cache_file)
+        fetched_fresh = True
+        if not include_partial_today:
+            df = completed_df
     except Exception as fetch_err:
         try:
             if kite and hasattr(kite, "reqsession") and kite.reqsession:
@@ -239,6 +326,13 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
             else:
                 df.index = dt_index.tz_convert("Asia/Kolkata")
             df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+            completed_df = _filter_completed_sessions(
+                df, interval, include_partial_today=False, now_ist=refresh_now_ist
+            )
+            if len(completed_df) < len(df):
+                _atomic_write_csv(completed_df, fallback_file)
+            if not include_partial_today:
+                df = completed_df
             if df.empty or len(df) < 5:
                 raise fetch_err
         else:
@@ -260,14 +354,13 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
 
     # 3. Candle Freshness Check:
     # During live market hours (9:15 - 15:30 IST, Mon-Fri), ensure latest completed bar is fresh for intraday feeds
-    now_ist = datetime.now(pytz.timezone("Asia/Kolkata"))
-    is_weekday = now_ist.weekday() < 5
-    market_start = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
-    market_end = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+    is_weekday = refresh_now_ist.weekday() < 5
+    market_start = refresh_now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
+    market_end = refresh_now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
     is_intraday = "d" not in interval.lower() and "w" not in interval.lower()
-    if is_intraday and is_weekday and (market_start <= now_ist <= market_end):
+    if is_intraday and is_weekday and (market_start <= refresh_now_ist <= market_end):
         last_candle_time = pd.Timestamp(df.index[-1]).to_pydatetime()
-        elapsed_mins = (now_ist - last_candle_time).total_seconds() / 60.0
+        elapsed_mins = (refresh_now_ist - last_candle_time).total_seconds() / 60.0
         max_allowed_delay = 35.0 if "15" in interval else 15.0
         if elapsed_mins > max_allowed_delay:
             raise ValueError(
@@ -275,15 +368,19 @@ def _get_zerodha_historical_candles(symbol: str, period: str, interval: str) -> 
                 f"{last_candle_time.strftime('%H:%M')} IST ({elapsed_mins:.0f}m old). Feed delayed."
             )
 
-    # Persist historical candles to CSV cache for offline inspection and backtesting
-    safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
-    cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
-    df.to_csv(cache_file)
+    # Persist completed historical candles atomically when freshly fetched
+    if fetched_fresh:
+        completed_df = _filter_completed_sessions(
+            df, interval, include_partial_today=False, now_ist=refresh_now_ist
+        )
+        _atomic_write_csv(completed_df, cache_file)
 
     return df
 
 
-def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFrame:
+def _get_yfinance_candles(
+    symbol: str, period: str, interval: str, include_partial_today: bool = False
+) -> pd.DataFrame:
     """
     Fetches historical OHLCV data using Yahoo Finance (free fallback).
     """
@@ -304,6 +401,7 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
     safe_file_symbol = ticker_symbol.replace("&", "_AND_").replace("^", "").replace("%", "")
     cache_file = CACHE_DIR / f"{safe_file_symbol}_{period}_{interval}.csv"
 
+    refresh_now_ist = datetime.now(IST)
     ticker = yf.Ticker(yf_symbol)
     df = ticker.history(period=period, interval=interval)
 
@@ -317,8 +415,11 @@ def _get_yfinance_candles(symbol: str, period: str, interval: str) -> pd.DataFra
         df.index = df.index.tz_localize("Asia/Kolkata")
     else:
         df.index = df.index.tz_convert("Asia/Kolkata")
-    df.to_csv(cache_file)
-    return df
+    completed_df = _filter_completed_sessions(
+        df, interval, include_partial_today=False, now_ist=refresh_now_ist
+    )
+    _atomic_write_csv(completed_df, cache_file)
+    return df if include_partial_today else completed_df
 
 
 def check_unexplained_corporate_action_gap(
@@ -345,7 +446,9 @@ def check_unexplained_corporate_action_gap(
     return False, "No artificial gaps"
 
 
-def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15m") -> pd.DataFrame:
+def get_historical_candles(
+    symbol: str, period: str = "1mo", interval: str = "15m", include_partial_today: bool = False
+) -> pd.DataFrame:
     """
     Universal Historical Candle Loader.
     Uses direct Zerodha Kite Connect Historical Data API when config.DATA_SOURCE == 'zerodha'.
@@ -354,6 +457,10 @@ def get_historical_candles(symbol: str, period: str = "1mo", interval: str = "15
     data_src = getattr(config, "DATA_SOURCE", "zerodha").lower()
     if data_src == "zerodha":
         # Fail loudly so execution is never silently degraded with delayed public data
-        return _get_zerodha_historical_candles(symbol, period=period, interval=interval)
+        return _get_zerodha_historical_candles(
+            symbol, period=period, interval=interval, include_partial_today=include_partial_today
+        )
     else:
-        return _get_yfinance_candles(symbol, period=period, interval=interval)
+        return _get_yfinance_candles(
+            symbol, period=period, interval=interval, include_partial_today=include_partial_today
+        )
