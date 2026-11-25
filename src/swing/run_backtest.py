@@ -420,11 +420,12 @@ def run_swing_portfolio_backtest_cli(
     print(
         f"Net Post-Tax P&L (20% STCG)  : {post_sign}₹{results['post_tax_pnl']:,.2f} ({post_xirr_sign}{post_xirr:.2f}% XIRR)"
     )
-    print(f"Total Out-of-Sample Trades   : {results['total_trades']}")
+    total_legs = results.get("total_legs", results["total_trades"])
+    print(f"Total Out-of-Sample Positions: {results['total_trades']} ({total_legs} exit legs)")
     print(
         f"Win Rate / Profit Factor     : {results['win_rate']:.1f}% | Profit Factor: {results['profit_factor']:.2f}"
     )
-    print(f"Net Expectancy per Trade     : ₹{results['expectancy_per_trade']:+,.2f}")
+    print(f"Net Expectancy per Position  : ₹{results['expectancy_per_trade']:+,.2f}")
     print(f"Annualized Sharpe Ratio      : {results['annualized_sharpe']:.2f}")
     print(f"Maximum Portfolio Drawdown   : {results['max_drawdown_pct']:.2f}%")
     print(f"Average Trade Holding Period : {results['avg_holding_days']:.1f} days")
@@ -511,11 +512,33 @@ def run_swing_portfolio_backtest_cli(
             s_sign = "+" if pnl >= 0 else ""
             print(f"  • {sec:<35}: {s_sign}₹{pnl:,.2f}")
 
-    # Display Recent Trades
+    # Display Position-Level Summary (Primary) and Per-Leg Detail (Secondary)
+    positions = results.get("positions", [])
+    if positions:
+        print(
+            f"\nOut-of-Sample Completed Positions (Showing last {min(10, len(positions))} of {len(positions)}):"
+        )
+        print("-" * 115)
+        header = f"{'Symbol':<10} | {'Entry Date':<11} | {'Exit Date':<11} | {'Qty':<4} | {'Buy':<8} | {'AvgSell':<8} | {'Legs':<4} | {'Days':<4} | {'Net P&L':<16} | {'Exit Reason'}"
+        print(header)
+        print("-" * 115)
+        for p in positions[-10:]:
+            e_str = str(p.entry_date)[:10]
+            x_str = str(p.exit_date)[:10]
+            p_sign = "+" if p.net_pnl >= 0 else ""
+            pnl_str = f"{p_sign}₹{p.net_pnl:,.1f} ({p_sign}{p.roi_pct:.1f}%)"
+            print(
+                f"{p.symbol:<10} | {e_str:<11} | {x_str:<11} | {p.entry_quantity:<4} | "
+                f"₹{p.entry_price:<7.1f} | ₹{p.avg_exit_price:<7.1f} | {p.leg_count:<4} | "
+                f"{p.holding_days:<4} | {pnl_str:<16} | {p.reason[:32]}"
+            )
+        print("-" * 115)
+
+    # Secondary Per-Leg Detail
     trades = results.get("trades", [])
     if trades:
         print(
-            f"\nOut-of-Sample Completed Swing Trades (Showing last {min(10, len(trades))} of {len(trades)}):"
+            f"\nPer-Leg Execution Detail (Secondary, showing last {min(10, len(trades))} of {len(trades)} legs):"
         )
         print("-" * 115)
         header = f"{'Symbol':<10} | {'Entry Date':<11} | {'Exit Date':<11} | {'Qty':<4} | {'Buy':<8} | {'Sell':<8} | {'Days':<4} | {'Net P&L':<14} | {'Exit Reason'}"

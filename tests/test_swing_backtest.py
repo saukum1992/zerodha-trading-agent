@@ -360,6 +360,73 @@ class TestSwingBacktest(unittest.TestCase):
         # Exact return over [dates[220], dates[250]] is (220 - 200) / 200 = +10.0%
         self.assertEqual(res.get("benchmark_buy_and_hold_pct"), 10.0)
 
+    def test_scale_out_legs_aggregated_into_single_position(self):
+        """Verifies partial T1 scale-out + final exit of one entry count as 1 position with summed leg quantities and P&L."""
+        dates = pd.date_range("2024-01-01", periods=280, freq="B")
+        # Gentle uptrend during warmup so Close > 50-EMA > 200-SMA and 200-SMA slope > 0
+        closes = [80.0 + i * 0.1 for i in range(229)] + [102.9 + i * 0.5 for i in range(51)]
+        # Make bar 229 break out above 20d high, bar 230 enters on Open (~104),
+        # bar 235 hits +15% Target 1 (~120), bar 242 hits +25% Target 2 (~130)
+        closes[229] = 109.0
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        opens = list(closes)
+        vols = [100000.0] * 229 + [300000.0] + [100000.0] * 50
+
+        # Keep bars 230..241 trending cleanly above entry (109.0) so T1 triggers at 235 and T2 at 242
+        for k in range(230, 243):
+            px = 109.0 + (k - 230) * 2.5
+            opens[k] = px
+            closes[k] = px + 0.5
+            highs[k] = px + 1.5
+            lows[k] = px - 0.5
+        highs[235] = 128.0
+        closes[235] = 127.0
+        highs[242] = 140.0
+        closes[242] = 139.0
+
+        df_stock = pd.DataFrame(
+            {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols},
+            index=dates,
+        )
+        bench = pd.DataFrame(
+            {
+                "Open": [100.0 + i * 0.1 for i in range(280)],
+                "High": [101.0 + i * 0.1 for i in range(280)],
+                "Low": [99.0 + i * 0.1 for i in range(280)],
+                "Close": [100.0 + i * 0.1 for i in range(280)],
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            max_open_positions=2,
+            max_allocation_per_stock=0.50,
+            min_rvol=1.0,
+            min_adx=0.0,
+            max_extension_pct=0.50,
+            use_partial_profit=True,
+        )
+        res = tester.run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[220],
+            test_end_date=dates[250],
+        )
+        positions = res.get("positions", [])
+        legs = res.get("legs", [])
+        self.assertGreaterEqual(len(legs), 2)
+        # First entry should have 2 legs aggregated into 1 position
+        first_pos = positions[0]
+        self.assertEqual(first_pos.leg_count, 2)
+        self.assertEqual(first_pos.entry_quantity, sum(l.quantity for l in first_pos.legs))
+        self.assertAlmostEqual(
+            first_pos.net_pnl, sum(l.net_pnl for l in first_pos.legs), places=2
+        )
+        self.assertEqual(res["total_trades"], len(positions))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ Replays the exact Stage 2 Momentum Trend-Following decision pipeline used by Swi
   - Out-of-sample chronological walk-forward validation (Train 60% / Test 40%)
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +73,39 @@ class SwingTradeRecord:
     regime: str = "UNKNOWN"
     charges_breakdown: dict[str, float] | None = None
     strategy: str = "STAGE2_BREAKOUT"
+    position_id: str = ""
+
+    @property
+    def pnl(self) -> float:
+        return self.net_pnl
+
+
+@dataclass
+class SwingPositionRecord:
+    """Position-level trade record aggregating all exit legs of a single entry."""
+
+    position_id: str
+    symbol: str
+    entry_date: Any
+    exit_date: Any
+    entry_price: float
+    avg_exit_price: float
+    entry_quantity: int
+    leg_count: int
+    gross_pnl: float
+    charges: float
+    net_pnl: float
+    post_tax_pnl: float
+    roi_pct: float
+    holding_days: int
+    reason: str
+    conviction_score: float = 0.0
+    sector: str = ""
+    conglomerate: str | None = None
+    target_1_hit: bool = False
+    regime: str = "UNKNOWN"
+    strategy: str = "STAGE2_BREAKOUT"
+    legs: list[SwingTradeRecord] = field(default_factory=list)
 
     @property
     def pnl(self) -> float:
@@ -108,6 +141,8 @@ class SwingActivePosition:
     allocated_capital: float
     regime: str = "UNKNOWN"
     strategy: str = "STAGE2_BREAKOUT"
+    position_id: str = ""
+    entry_quantity: int = 0
 
 
 def compute_advanced_institutional_metrics(
@@ -701,6 +736,7 @@ class SwingBacktester:
                                     regime=position.regime,
                                     charges_breakdown=fee,
                                     strategy=pos_strat,
+                                    position_id=pos.position_id,
                                 )
                                 trades.append(t_part)
                                 cash += (part_exit_p * part_qty) - fee["total_charges"]
@@ -767,6 +803,7 @@ class SwingBacktester:
                         regime=position.regime,
                         charges_breakdown=fee,
                         strategy=pos_strat,
+                        position_id=pos.position_id,
                     )
                     trades.append(rec)
                     cash += (exit_price * qty_to_close) - fee["total_charges"]
@@ -980,6 +1017,7 @@ class SwingBacktester:
             "initial_capital": self.initial_capital,
             "ending_equity": round(cash, 2),
             "total_trades": total_trades,
+            "trades": trades,
             "winning_trades": len(wins),
             "losing_trades": len(losses),
             "win_rate": round(win_rate, 2),
@@ -1504,6 +1542,8 @@ class SwingPortfolioBacktester:
                         allocated_capital=cost,
                         regime=pos_regime,
                         strategy=pos_strat,
+                        position_id=f"{sym}_{str(curr_date)[:10]}",
+                        entry_quantity=qty,
                     )
                     orders_today += 1
 
@@ -1657,6 +1697,7 @@ class SwingPortfolioBacktester:
                                     regime=pos.regime,
                                     charges_breakdown=fee,
                                     strategy=pos_strat,
+                                    position_id=pos.position_id,
                                 )
                                 completed_trades.append(t_part)
                                 day_realized_pnl += net
@@ -1729,6 +1770,7 @@ class SwingPortfolioBacktester:
                         regime=pos.regime,
                         charges_breakdown=fee,
                         strategy=pos_strat,
+                        position_id=pos.position_id,
                     )
                     completed_trades.append(rec)
                     day_realized_pnl += net
@@ -2045,13 +2087,68 @@ class SwingPortfolioBacktester:
                 regime=pos.regime,
                 charges_breakdown=fee,
                 strategy=pos.strategy,
+                position_id=pos.position_id,
             )
             completed_trades.append(rec)
             cash += (exit_p * pos.quantity) - fee["total_charges"]
 
-        total_trades = len(completed_trades)
-        wins = [t for t in completed_trades if t.net_pnl > 0]
-        losses = [t for t in completed_trades if t.net_pnl <= 0]
+        # Aggregate exit legs into position-level records (one per entry)
+        legs_by_pos: dict[str, list[SwingTradeRecord]] = {}
+        for t in completed_trades:
+            pid = t.position_id or f"{t.symbol}_{str(t.entry_date)[:10]}"
+            legs_by_pos.setdefault(pid, []).append(t)
+
+        completed_positions: list[SwingPositionRecord] = []
+        for pid, pos_legs in legs_by_pos.items():
+            first_leg = pos_legs[0]
+            last_leg = pos_legs[-1]
+            total_qty = sum(leg.quantity for leg in pos_legs)
+            p_gross = round(sum(leg.gross_pnl for leg in pos_legs), 2)
+            p_charges = round(sum(leg.charges for leg in pos_legs), 2)
+            p_net = round(sum(leg.net_pnl for leg in pos_legs), 2)
+            p_post_tax = round(p_net * 0.80 if p_net > 0 else p_net, 2)
+            avg_exit_px = (
+                round(sum(leg.exit_price * leg.quantity for leg in pos_legs) / total_qty, 2)
+                if total_qty > 0
+                else last_leg.exit_price
+            )
+            entry_notional = first_leg.entry_price * total_qty
+            p_roi = round((p_net / entry_notional) * 100, 2) if entry_notional > 0 else 0.0
+            p_reason = (
+                first_leg.reason
+                if len(pos_legs) == 1
+                else " -> ".join(leg.reason for leg in pos_legs)
+            )
+            completed_positions.append(
+                SwingPositionRecord(
+                    position_id=pid,
+                    symbol=first_leg.symbol,
+                    entry_date=first_leg.entry_date,
+                    exit_date=last_leg.exit_date,
+                    entry_price=first_leg.entry_price,
+                    avg_exit_price=avg_exit_px,
+                    entry_quantity=total_qty,
+                    leg_count=len(pos_legs),
+                    gross_pnl=p_gross,
+                    charges=p_charges,
+                    net_pnl=p_net,
+                    post_tax_pnl=p_post_tax,
+                    roi_pct=p_roi,
+                    holding_days=last_leg.holding_days,
+                    reason=p_reason,
+                    conviction_score=first_leg.conviction_score,
+                    sector=first_leg.sector,
+                    conglomerate=first_leg.conglomerate,
+                    target_1_hit=any(leg.target_1_hit for leg in pos_legs),
+                    regime=first_leg.regime,
+                    strategy=first_leg.strategy,
+                    legs=pos_legs,
+                )
+            )
+
+        total_trades = len(completed_positions)
+        wins = [p for p in completed_positions if p.net_pnl > 0]
+        losses = [p for p in completed_positions if p.net_pnl <= 0]
         win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
         gross_pnl = sum(t.gross_pnl for t in completed_trades)
         total_charges = sum(t.charges for t in completed_trades)
@@ -2059,8 +2156,8 @@ class SwingPortfolioBacktester:
         post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
-        total_gain = sum(t.net_pnl for t in wins)
-        total_loss = abs(sum(t.net_pnl for t in losses))
+        total_gain = sum(p.net_pnl for p in wins)
+        total_loss = abs(sum(p.net_pnl for p in losses))
         profit_factor = (
             (total_gain / total_loss) if total_loss > 0 else (99.0 if total_gain > 0 else 0.0)
         )
@@ -2080,70 +2177,66 @@ class SwingPortfolioBacktester:
                     bench_ret_pct = round(((b_end - b_start) / b_start) * 100, 2)
                     alpha_pct = round(roi_pct - bench_ret_pct, 2)
 
-        # Market regime performance breakdown (Bull vs Bear)
+        # Market regime performance breakdown (Bull vs Bear) on position level
         regime_breakdown: dict[str, dict[str, Any]] = {}
         for reg in ("BULL", "BEAR"):
-            reg_trades = [t for t in completed_trades if t.regime == reg]
-            if reg_trades:
-                r_wins = [t for t in reg_trades if t.net_pnl > 0]
+            reg_positions = [p for p in completed_positions if p.regime == reg]
+            if reg_positions:
+                r_wins = [p for p in reg_positions if p.net_pnl > 0]
                 regime_breakdown[reg] = {
-                    "trades": len(reg_trades),
+                    "trades": len(reg_positions),
                     "winning_trades": len(r_wins),
-                    "win_rate": round(len(r_wins) / len(reg_trades) * 100, 2),
-                    "net_pnl": round(sum(t.net_pnl for t in reg_trades), 2),
+                    "win_rate": round(len(r_wins) / len(reg_positions) * 100, 2),
+                    "net_pnl": round(sum(p.net_pnl for p in reg_positions), 2),
                 }
 
-        # Statistical sample-size gating (< 30 closed trades suppresses edge verdict)
+        # Statistical sample-size gating (< 30 closed positions suppresses edge verdict)
         sample_size_sufficient = total_trades >= 30
         sample_verdict = "SUFFICIENT SAMPLE" if sample_size_sufficient else "INSUFFICIENT SAMPLE"
         verdict = (
-            "INSUFFICIENT SAMPLE (< 30 closed trades: statistical edge cannot be confirmed)"
+            "INSUFFICIENT SAMPLE (< 30 closed positions: statistical edge cannot be confirmed)"
             if not sample_size_sufficient
             else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
         )
 
         # Sector PnL Breakdown
         sector_pnl: dict[str, float] = {}
-        for t in completed_trades:
-            sec = t.sector or "General"
-            sector_pnl[sec] = sector_pnl.get(sec, 0.0) + t.net_pnl
+        for p in completed_positions:
+            sec = p.sector or "General"
+            sector_pnl[sec] = sector_pnl.get(sec, 0.0) + p.net_pnl
 
-        # Average holding days
+        # Average holding days (per position)
         avg_holding_days = (
-            sum(t.holding_days for t in completed_trades) / total_trades
+            sum(p.holding_days for p in completed_positions) / total_trades
             if total_trades > 0
             else 0.0
         )
 
-        # Strategy performance breakdown
+        # Strategy performance breakdown (per position)
         strategy_breakdown: dict[str, dict[str, Any]] = {}
-        unique_strats = {getattr(t, "strategy", "STAGE2_BREAKOUT") for t in completed_trades}
+        unique_strats = {getattr(p, "strategy", "STAGE2_BREAKOUT") for p in completed_positions}
         for st in sorted(list(unique_strats)):
-            st_trades = [
-                t for t in completed_trades if getattr(t, "strategy", "STAGE2_BREAKOUT") == st
+            st_pos = [
+                p for p in completed_positions if getattr(p, "strategy", "STAGE2_BREAKOUT") == st
             ]
-            st_wins = [t for t in st_trades if t.net_pnl > 0]
+            st_wins = [p for p in st_pos if p.net_pnl > 0]
             strategy_breakdown[st] = {
-                "trades": len(st_trades),
+                "trades": len(st_pos),
                 "winning_trades": len(st_wins),
-                "win_rate": (round(len(st_wins) / len(st_trades) * 100, 2) if st_trades else 0.0),
-                "net_pnl": round(sum(t.net_pnl for t in st_trades), 2),
-                "gross_pnl": round(sum(t.gross_pnl for t in st_trades), 2),
-                "charges": round(sum(t.charges for t in st_trades), 2),
+                "win_rate": (round(len(st_wins) / len(st_pos) * 100, 2) if st_pos else 0.0),
+                "net_pnl": round(sum(p.net_pnl for p in st_pos), 2),
+                "gross_pnl": round(sum(p.gross_pnl for p in st_pos), 2),
+                "charges": round(sum(p.charges for p in st_pos), 2),
             }
 
-        test_timeline = (
-            [ts for ts in timeline[start_idx:] if test_end_date is None or ts <= test_end_date]
-            if test_start_date is not None
-            else timeline
-        )
+        inst_timeline = test_timeline if test_timeline else timeline[start_idx:]
         inst_metrics = compute_advanced_institutional_metrics(
-            completed_trades=completed_trades,
+            completed_trades=completed_positions,  # type: ignore[arg-type]
             daily_records=daily_records,
             initial_capital=self.initial_capital,
             cash=cash,
             max_drawdown=max_drawdown,
-            timeline=test_timeline,
+            timeline=inst_timeline,
             post_tax_pnl=post_tax_pnl,
         )
 
@@ -2154,6 +2247,9 @@ class SwingPortfolioBacktester:
             "initial_capital": self.initial_capital,
             "ending_equity": round(cash, 2),
             "total_trades": total_trades,
+            "total_legs": len(completed_trades),
+            "positions": completed_positions,
+            "legs": completed_trades,
             "winning_trades": len(wins),
             "losing_trades": len(losses),
             "win_rate": round(win_rate, 2),
@@ -2202,7 +2298,17 @@ class SwingPortfolioBacktester:
         raw_strat = str(results.get("strategy_type", "stage2")).lower()
         strat_name = f"swing_{raw_strat}"
 
-        # 1. Trades CSV & JSON
+        # 1. Position-level CSV & JSON (primary) and per-leg CSV & JSON (secondary)
+        positions_list = [
+            {k: v for k, v in asdict(p).items() if k != "legs"}
+            for p in results.get("positions", [])
+        ]
+        if positions_list:
+            pos_df = pd.DataFrame(positions_list)
+            pos_df.to_csv(out / f"positions_{strat_name}.csv", index=False)
+            with open(out / f"positions_{strat_name}.json", "w", encoding="utf-8") as f:
+                json.dump(positions_list, f, indent=2, default=str)
+
         trades_list = [asdict(t) for t in results.get("trades", [])]
         if trades_list:
             trades_df = pd.DataFrame(trades_list)
