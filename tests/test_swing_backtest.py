@@ -427,6 +427,64 @@ class TestSwingBacktest(unittest.TestCase):
         )
         self.assertEqual(res["total_trades"], len(positions))
 
+    def test_position_notional_never_exceeds_slot_cap_and_leg_qty_matches(self):
+        """Fails if any position's entry notional exceeds slot cap or sum(leg quantities) != entry_quantity."""
+        dates = pd.date_range("2024-01-01", periods=280, freq="B")
+        closes = [80.0 + i * 0.1 for i in range(229)] + [102.9 + i * 0.5 for i in range(51)]
+        closes[229] = 109.0
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        opens = list(closes)
+        vols = [100000.0] * 229 + [300000.0] + [100000.0] * 50
+        for k in range(230, 243):
+            px = 109.0 + (k - 230) * 2.5
+            opens[k] = px
+            closes[k] = px + 0.5
+            highs[k] = px + 1.5
+            lows[k] = px - 0.5
+        highs[235] = 128.0
+        closes[235] = 127.0
+        highs[242] = 140.0
+        closes[242] = 139.0
+
+        df_stock = pd.DataFrame(
+            {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols},
+            index=dates,
+        )
+        bench = pd.DataFrame(
+            {
+                "Open": [100.0 + i * 0.1 for i in range(280)],
+                "High": [101.0 + i * 0.1 for i in range(280)],
+                "Low": [99.0 + i * 0.1 for i in range(280)],
+                "Close": [100.0 + i * 0.1 for i in range(280)],
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+
+        slot_cap = 100_000.0 * 0.50
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            max_open_positions=2,
+            max_allocation_per_stock=0.50,
+            min_rvol=1.0,
+            min_adx=0.0,
+            max_extension_pct=0.50,
+            use_partial_profit=True,
+        )
+        res = tester.run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[220],
+            test_end_date=dates[279],
+        )
+        positions = res.get("positions", [])
+        self.assertGreater(len(positions), 0)
+        for pos in positions:
+            entry_notional = pos.entry_price * pos.entry_quantity
+            self.assertLessEqual(entry_notional, slot_cap)
+            self.assertEqual(sum(leg.quantity for leg in pos.legs), pos.entry_quantity)
+
 
 if __name__ == "__main__":
     unittest.main()

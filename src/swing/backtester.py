@@ -1394,16 +1394,24 @@ class SwingPortfolioBacktester:
                     risk_per_share = entry_fill * sl_ratio
                     risk_qty = int(risk_budget // risk_per_share) if risk_per_share > 0 else 1
 
-                    # Capital Allocation Cap
+                    # Capital Allocation Cap (strictly capped at initial_capital * max_allocation_per_stock)
                     alloc_pct = (
                         self.max_allocation_per_stock
                         if score_val >= 85.0
                         else round(self.max_allocation_per_stock * 0.90, 2)
                     )
-                    base_alloc = (
-                        current_portfolio_value * alloc_pct
-                        if alloc_pct <= 1.0
-                        else alloc_pct
+                    slot_cap = (
+                        self.initial_capital * self.max_allocation_per_stock
+                        if self.max_allocation_per_stock <= 1.0
+                        else self.max_allocation_per_stock
+                    )
+                    base_alloc = min(
+                        (
+                            current_portfolio_value * alloc_pct
+                            if alloc_pct <= 1.0
+                            else alloc_pct
+                        ),
+                        slot_cap,
                     )
                     budget_alloc = min(cash, base_alloc)
                     cap_qty = int(budget_alloc // entry_fill)
@@ -2292,6 +2300,8 @@ class SwingPortfolioBacktester:
 
     def export_results_to_disk(self, results: dict[str, Any], output_dir: Path | None = None):
         """Persists structured CSV and JSON backtest artifacts to data/backtest/swing/."""
+        import json
+
         out = output_dir or DATA_DIR
         out.mkdir(parents=True, exist_ok=True)
 
@@ -2314,8 +2324,6 @@ class SwingPortfolioBacktester:
             trades_df = pd.DataFrame(trades_list)
             trades_df.to_csv(out / f"trades_{strat_name}.csv", index=False)
             with open(out / f"trades_{strat_name}.json", "w", encoding="utf-8") as f:
-                import json
-
                 json.dump(trades_list, f, indent=2, default=str)
 
         # 2. Rejections CSV
