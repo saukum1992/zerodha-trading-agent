@@ -485,6 +485,81 @@ class TestSwingBacktest(unittest.TestCase):
             self.assertLessEqual(entry_notional, slot_cap)
             self.assertEqual(sum(leg.quantity for leg in pos.legs), pos.entry_quantity)
 
+    def test_shifted_start_date_starts_flat_and_excludes_prior_trades(self):
+        """Verifies shifting test_start_date starts flat on that date and excludes earlier trades."""
+        dates = pd.date_range("2024-01-01", periods=280, freq="B")
+        closes = [80.0 + i * 0.1 for i in range(280)]
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        opens = list(closes)
+        vols = [200000.0] * 280
+
+        # Trade 1 breakout on bar 229 -> enters bar 230, exits via T2 at bar 234
+        closes[229] = 109.0
+        highs[229] = 110.0
+        vols[229] = 600000.0
+        for k in range(230, 235):
+            px = 109.0 + (k - 230) * 7.0
+            opens[k] = px
+            closes[k] = px + 0.5
+            highs[k] = px + 1.5
+            lows[k] = px - 0.5
+        highs[234] = 140.0
+        closes[234] = 139.0
+
+        # Reset flat then Trade 2 breakout on bar 250 -> enters bar 251
+        for k in range(235, 250):
+            px = 104.0
+            opens[k] = px
+            closes[k] = px
+            highs[k] = px + 0.5
+            lows[k] = px - 0.5
+        closes[250] = 112.0
+        highs[250] = 113.0
+        vols[250] = 600000.0
+        opens[251] = 112.0
+        closes[251] = 112.5
+
+        df_stock = pd.DataFrame(
+            {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols},
+            index=dates,
+        )
+        bench = pd.DataFrame(
+            {
+                "Open": [100.0 + i * 0.1 for i in range(280)],
+                "High": [101.0 + i * 0.1 for i in range(280)],
+                "Low": [99.0 + i * 0.1 for i in range(280)],
+                "Close": [100.0 + i * 0.1 for i in range(280)],
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+
+        tester = SwingPortfolioBacktester(
+            initial_capital=100_000.0,
+            max_open_positions=2,
+            max_allocation_per_stock=0.50,
+            min_rvol=1.0,
+            min_adx=0.0,
+            max_extension_pct=0.50,
+        )
+        res_early = tester.run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[220],
+            test_end_date=dates[279],
+        )
+        res_shifted = tester.run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[235],
+            test_end_date=dates[279],
+        )
+        self.assertGreater(res_early["total_trades"], res_shifted["total_trades"])
+        self.assertNotEqual(res_early["roi_pct"], res_shifted["roi_pct"])
+        for pos in res_shifted.get("positions", []):
+            self.assertGreaterEqual(pos.entry_date, dates[235])
+
 
 if __name__ == "__main__":
     unittest.main()
