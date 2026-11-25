@@ -76,6 +76,7 @@ PATCH_TARGETS = [
     ("src.swing.backtester.DATA_DIR", lambda p: p / "backtest" / "swing"),
     ("src.swing.run_backtest.DATA_DIR", lambda p: p / "backtest" / "swing"),
     ("src.common.config.TOKEN_FILE_PATH", lambda p: p / "access_token.txt"),
+    ("src.common.agent_logger.LOGS_DIR", lambda p: p / "logs"),
 ]
 
 
@@ -123,6 +124,12 @@ def isolated_test_context() -> Generator[Path, None, None]:
         try:
             yield temp_path
         finally:
+            try:
+                from src.common.agent_logger import close_agent_logger
+
+                close_agent_logger()
+            except Exception:
+                pass
             for p in reversed(patchers):
                 try:
                     p.stop()

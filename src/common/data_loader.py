@@ -316,6 +316,12 @@ def _get_zerodha_historical_candles(
             if candidates:
                 fallback_file = candidates[0]
         if fallback_file and fallback_file.exists():
+            from src.common.agent_logger import log_event
+
+            log_event(
+                f"DATA_ERROR | symbol={symbol} detail=api_fetch_failed_using_cache:{fetch_err}",
+                level=30,
+            )
             print(
                 f"[DataLoader] Using cached historical candles for {symbol} ({fallback_file.name})"
             )

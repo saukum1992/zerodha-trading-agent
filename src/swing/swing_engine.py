@@ -6,6 +6,8 @@ system on daily candles ('1d') using delivery equity (CNC) orders and a strictly
 segregated capital budget.
 """
 
+import logging
+import sys
 import time
 from datetime import datetime
 from typing import Any
@@ -14,6 +16,11 @@ import pandas as pd
 import pytz
 
 from src.common import config
+from src.common.agent_logger import (
+    get_git_commit,
+    install_crash_and_signal_handlers,
+    log_event,
+)
 from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
 from src.common.data_loader import get_historical_candles
 from src.common.events import is_market_open
@@ -352,6 +359,10 @@ class SwingTradingEngine:
             f"   Timeframe: {self.candle_interval} | Min ADX: {self.min_adx} | Min RVol: {self.min_rvol}x | Mode: {self.mode}"
         )
         print(f"{'=' * 75}")
+        log_event(
+            f"SCAN_START | strategy={self.strategy_type} watchlist={len(self.watchlist)} interval={self.candle_interval}",
+            mode=self.mode,
+        )
 
         bench_df = self._get_benchmark_candles()
 
@@ -386,16 +397,22 @@ class SwingTradingEngine:
             )
 
         candidates = []
+        data_ok_count = 0
+        reg_ok_count = 0
+        sector_ok_count = 0
 
         for symbol in self.watchlist:
             clean_sym = symbol.upper().strip()
             df = self.fetch_daily_candles(clean_sym)
             if df is None:
+                log_event(f"REJECTION | symbol={clean_sym} reason=missing_or_stale_data", mode=self.mode)
                 continue
 
             metrics = self.compute_swing_metrics(df, benchmark_df=bench_df)
             if not metrics:
+                log_event(f"REJECTION | symbol={clean_sym} reason=insufficient_history_for_metrics", mode=self.mode)
                 continue
+            data_ok_count += 1
 
             # Governance & Regulatory Red Flag Check (Fail-closed)
             reg_risk = check_symbol_regulatory_flags(clean_sym)
@@ -403,13 +420,19 @@ class SwingTradingEngine:
                 print(
                     f"🚫 [SWING VETO] {clean_sym} skipped: Regulatory Check Veto ({reg_risk.get('reason')})"
                 )
+                log_event(
+                    f"REJECTION | symbol={clean_sym} reason=regulatory_veto:{reg_risk.get('reason')}",
+                    mode=self.mode,
+                )
                 continue
+            reg_ok_count += 1
 
             metrics["symbol"] = clean_sym
             metrics["regulatory_risk"] = reg_risk.get("risk_level", "SAFE")
 
             stock_sector = self.get_symbol_sector(clean_sym)
             if config.SECTOR_BLACKLIST and stock_sector in config.SECTOR_BLACKLIST:
+                log_event(f"REJECTION | symbol={clean_sym} reason=sector_blacklist:{stock_sector}", mode=self.mode)
                 continue
 
             sec_rs = sector_rs_rankings.get(stock_sector, 0.0)
@@ -418,6 +441,8 @@ class SwingTradingEngine:
                 if sector_rs_rankings
                 else True
             )
+            if sector_rs_pass:
+                sector_ok_count += 1
 
             is_qualified = False
             strat_label = "STAGE2_BREAKOUT"
@@ -473,10 +498,26 @@ class SwingTradingEngine:
                     status_icon = "👑 [SECTOR LEADER BUY]"
                 else:
                     status_icon = "🔥 [MOMENTUM BUY SETUP]"
-            elif metrics["is_stage_2"]:
-                status_icon = "👀 [STAGE 2 WATCH]"
             else:
-                status_icon = "⚪ [CONSOLIDATION]"
+                if not sector_rs_pass:
+                    rej_r = "sector_rs_below_threshold"
+                elif not metrics.get("is_stage_2"):
+                    rej_r = "not_stage2_trend"
+                elif not metrics.get("is_breakout"):
+                    rej_r = "no_20d_breakout"
+                elif metrics.get("adx", 0.0) < self.min_adx:
+                    rej_r = "adx_below_threshold"
+                elif metrics.get("rvol", 0.0) < self.min_rvol:
+                    rej_r = "rvol_below_threshold"
+                elif metrics.get("rs_alpha", 0.0) <= 0.0:
+                    rej_r = "rs_below_threshold"
+                else:
+                    rej_r = "filter_not_met"
+                log_event(f"REJECTION | symbol={clean_sym} reason={rej_r}", mode=self.mode)
+                if metrics["is_stage_2"]:
+                    status_icon = "👀 [STAGE 2 WATCH]"
+                else:
+                    status_icon = "⚪ [CONSOLIDATION]"
 
             print(
                 f"{status_icon:<26} {clean_sym:<10} CMP: ₹{metrics['current_price']:<9,.2f} "
@@ -487,6 +528,11 @@ class SwingTradingEngine:
         # Sort qualified candidates by conviction score descending
         candidates.sort(key=lambda x: x["conviction_score"], reverse=True)
 
+        log_event(
+            f"SCAN_GATES | evaluated={len(self.watchlist)} data_ok={data_ok_count} reg_ok={reg_ok_count} sector_ok={sector_ok_count} qualified={len(candidates)}",
+            mode=self.mode,
+        )
+        log_event(f"SCAN_END | candidates={len(candidates)}", mode=self.mode)
         print(f"\n📊 Swing Scan Complete: Found {len(candidates)} high-conviction candidate(s).")
         return candidates
 
@@ -706,6 +752,11 @@ class SwingTradingEngine:
                 reason=reason,
                 idempotency_key=idempotency_key,
             )
+            log_event(
+                f"ORDER_ATTEMPT | symbol={symbol} side={side.upper()} qty={qty} price={ref_price:.2f} "
+                f"order_id={res.get('order_id', 'N/A')} status={res.get('status')} reason={res.get('reason', '')}",
+                mode=self.mode,
+            )
             if (
                 res.get("status") not in ("success", "partial", "COMPLETE")
                 or int(res.get("quantity", 0)) <= 0
@@ -915,6 +966,10 @@ class SwingTradingEngine:
                 print(
                     f"\n🚨 [SWING EXIT SIGNAL] {symbol} @ ₹{curr_price:,.2f} — Reason: {exit_reason}"
                 )
+                log_event(
+                    f"EXIT_SIGNAL | symbol={symbol} price={curr_price:.2f} reason={exit_reason}",
+                    mode=self.mode,
+                )
                 if self.mode == "LIVE":
                     is_open, open_reason = is_market_open()
                     if not is_open and not ignore_hours:
@@ -929,6 +984,11 @@ class SwingTradingEngine:
                     order_type="MARKET",
                     price=curr_price,
                     product="CNC",
+                )
+                log_event(
+                    f"ORDER_ATTEMPT | symbol={symbol} side=SELL qty={pos['quantity']} price={curr_price:.2f} "
+                    f"order_id={exit_res.get('order_id', 'N/A')} status={exit_res.get('status')} reason={exit_res.get('reason', exit_reason)}",
+                    mode=self.mode,
                 )
                 if (
                     exit_res.get("status") not in ("success", "partial", "COMPLETE")
@@ -1106,14 +1166,23 @@ class SwingTradingEngine:
                 benchmark_symbol=config.BENCHMARK_INDEX, mode=self.mode
             )
             regime = regime_detector.detect_regime(timeframe="1d")
+            log_event(
+                f"REGIME | regime={regime.get('regime')} allow_longs={regime.get('allow_longs')} "
+                f"nifty_close={regime.get('benchmark_close', regime.get('close', 'N/A'))} "
+                f"nifty_sma200={regime.get('benchmark_sma200', regime.get('sma_200', 'N/A'))} "
+                f"reason={regime.get('reason', '')}",
+                mode=self.mode,
+            )
             if not regime.get("allow_longs", False):
                 reason_msg = regime.get("reason") or regime.get("description") or "Macro conditions unfavorable"
                 print(
                     f"[Swing Regime Block] Regime '{regime.get('regime')}' does not allow longs: {reason_msg}. Skipping swing entries."
                 )
+                log_event(f"REJECTION | symbol=PORTFOLIO reason=regime_veto:{reason_msg}", mode=self.mode)
                 return []
         except Exception as e:
             print(f"[Swing Regime Error] Failed to determine market regime: {e}. Failing closed.")
+            log_event(f"REJECTION | symbol=PORTFOLIO reason=regime_error:{e}", level=logging.WARNING, mode=self.mode)
             return []
 
         portfolio = self.portfolio_mgr.load_portfolio()
@@ -1383,6 +1452,7 @@ class SwingTradingEngine:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing cycle."
             )
+            log_event(f"REJECTION | symbol=PORTFOLIO reason=market_closed:{open_reason}", mode=self.mode)
             return {
                 "timestamp": now_str,
                 "mode": self.mode,
@@ -1466,6 +1536,30 @@ class SwingTradingEngine:
           - Listens for remote Telegram commands (/status, /portfolio, /kill, /stop)
           - Automatically pauses outside market hours and resumes at 9:15 AM IST
         """
+        install_crash_and_signal_handlers(mode=self.mode)
+        commit_hash = get_git_commit()
+        startup_msg = (
+            f"STARTUP | commit={commit_hash} mode={self.mode} strategy={self.strategy_type} "
+            f"watchlist={len(self.watchlist)} budget={self.portfolio_mgr.capital_budget:.2f} "
+            f"max_pos={self.portfolio_mgr.max_positions} max_alloc={self.portfolio_mgr.max_allocation_per_stock:.2f} "
+            f"sl={self.stop_loss_pct:.3f} t1={self.target_1_pct:.3f} t2={self.target_2_pct:.3f} "
+            f"min_adx={self.min_adx:.1f} min_rvol={self.min_rvol:.2f} argv={' '.join(sys.argv)}"
+        )
+        log_event(startup_msg, mode=self.mode)
+        try:
+            reg = MarketRegimeDetector(
+                benchmark_symbol=config.BENCHMARK_INDEX, mode=self.mode
+            ).detect_regime(timeframe="1d")
+            log_event(
+                f"REGIME | regime={reg.get('regime')} allow_longs={reg.get('allow_longs')} "
+                f"nifty_close={reg.get('benchmark_close', reg.get('close', 'N/A'))} "
+                f"nifty_sma200={reg.get('benchmark_sma200', reg.get('sma_200', 'N/A'))} "
+                f"reason={reg.get('reason', '')}",
+                mode=self.mode,
+            )
+        except Exception as reg_err:
+            log_event(f"DATA_ERROR | symbol=NIFTY50 detail=startup_regime_failed:{reg_err}", level=logging.WARNING, mode=self.mode)
+
         notifier = get_telegram_notifier()
         notifier.flush_updates()
         print("\n" + "=" * 80)
@@ -1480,11 +1574,14 @@ class SwingTradingEngine:
 
         consecutive_errors = 0
         cycles_run = 0
+        last_heartbeat_ts = time.time()
+        last_scan_hhmm = datetime.now(IST).strftime("%H:%M")
 
         try:
             while True:
                 try:
                     self.run_cycle(ignore_hours=ignore_hours)
+                    last_scan_hhmm = datetime.now(IST).strftime("%H:%M")
                     consecutive_errors = 0
                 except Exception as e:
                     consecutive_errors += 1
@@ -1492,16 +1589,37 @@ class SwingTradingEngine:
                         f"⚠️ [Swing Supervisor Alert] Exception in swing cycle ({consecutive_errors}/3):\n"
                         f"{e}"
                     )
+                    log_event(f"DATA_ERROR | symbol=CYCLE detail={e}", level=logging.ERROR, mode=self.mode)
                     print(f"\n🚨 [SWING SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
                     send_telegram_alert(err_msg)
                     if consecutive_errors >= 3:
+                        log_event("SHUTDOWN | reason=consecutive_errors_fatal", level=logging.CRITICAL, mode=self.mode)
+                        send_telegram_alert(
+                            "🛑 [Swing Agent] Loop halted after 3 consecutive cycle exceptions."
+                        )
                         print(
                             "🔥 [SWING SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Halting swing loop."
                         )
                         return
 
+                # Heartbeat every 5 minutes during market hours
+                now_ts = time.time()
+                if now_ts - last_heartbeat_ts >= 300:
+                    market_ok, _ = is_market_open()
+                    if market_ok or ignore_hours:
+                        open_n = len(self.portfolio_mgr.load_portfolio())
+                        log_event(
+                            f"HEARTBEAT | alive, last scan at {last_scan_hhmm}, open positions {open_n}",
+                            mode=self.mode,
+                        )
+                        last_heartbeat_ts = now_ts
+
                 cycles_run += 1
                 if max_cycles is not None and cycles_run >= max_cycles:
+                    log_event("SHUTDOWN | reason=max_cycles_completed", mode=self.mode)
+                    send_telegram_alert(
+                        f"🛑 [Swing Agent] Loop finished normally after {cycles_run} cycle(s) ({self.mode})."
+                    )
                     break
 
                 # Sleep with inter-cycle Telegram command listener every 2 seconds
@@ -1512,6 +1630,7 @@ class SwingTradingEngine:
                     for cmd in cmds:
                         clean_cmd = cmd.strip().lower()
                         if clean_cmd in ("/kill", "kill", "/stop", "stop"):
+                            log_event(f"SHUTDOWN | reason=telegram_command:{cmd}", mode=self.mode)
                             print(
                                 f"\n[Swing Agent] Received Telegram command '{cmd}'. Gracefully stopping loop."
                             )
@@ -1523,4 +1642,9 @@ class SwingTradingEngine:
                             self.send_status_reply()
 
         except KeyboardInterrupt:
+            log_event("SHUTDOWN | reason=KeyboardInterrupt", mode=self.mode)
             print("\n[Swing Agent] Stopped by user (Ctrl+C).")
+        except Exception as fatal_err:
+            log_event(f"SHUTDOWN | reason=fatal_exception:{fatal_err}", level=logging.CRITICAL, mode=self.mode)
+            send_telegram_alert(f"🚨 [Swing Agent] Loop exited with fatal error: {fatal_err}")
+            raise
