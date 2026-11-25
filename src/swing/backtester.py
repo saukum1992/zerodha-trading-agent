@@ -1276,6 +1276,7 @@ class SwingPortfolioBacktester:
                     break
 
         t_end_ts = pd.Timestamp(test_end_date) if test_end_date is not None else None
+        test_timeline: list[Any] = []
         # Replay Timeline Day-by-Day (warm-up through index start_idx)
         for i in range(start_idx, len(timeline)):
             curr_date = timeline[i]
@@ -1287,6 +1288,7 @@ class SwingPortfolioBacktester:
                     t_end_ts = t_end_ts.tz_localize(c_cmp.tzinfo)
                 if c_cmp > t_end_ts:
                     break
+            test_timeline.append(curr_date)
             day_realized_pnl = 0.0
             orders_today = 0
 
@@ -2007,7 +2009,7 @@ class SwingPortfolioBacktester:
             )
 
         # Close all remaining positions on final candle
-        final_date = timeline[-1]
+        final_date = test_timeline[-1] if test_timeline else timeline[-1]
         for sym, pos in list(open_positions.items()):
             df = prepared_dfs.get(sym)
             if df is not None and final_date in df.index:
@@ -2064,12 +2066,13 @@ class SwingPortfolioBacktester:
         )
         expectancy = (net_pnl / total_trades) if total_trades > 0 else 0.0
 
-        # Benchmark buy-and-hold return over the backtest window
+        # Benchmark buy-and-hold return strictly over the out-of-sample test window
         bench_ret_pct = None
         alpha_pct = None
         if benchmark_df is not None and not benchmark_df.empty:
             b_close = benchmark_df["Close"]
-            b_aligned = b_close.reindex(timeline).ffill().bfill().dropna()
+            bench_window = test_timeline if test_timeline else timeline[start_idx:]
+            b_aligned = b_close.reindex(bench_window).ffill().bfill().dropna()
             if len(b_aligned) >= 2:
                 b_start = float(b_aligned.iloc[0])
                 b_end = float(b_aligned.iloc[-1])

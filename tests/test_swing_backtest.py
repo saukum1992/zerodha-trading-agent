@@ -317,6 +317,49 @@ class TestSwingBacktest(unittest.TestCase):
             self.assertGreaterEqual(t.entry_date, t_start)
             self.assertLessEqual(t.entry_date, t_end)
 
+    def test_benchmark_return_uses_exact_test_window(self):
+        """Verifies benchmark B&H ROI is computed strictly over [test_start_date, test_end_date], not full 3y history."""
+        dates = pd.date_range("2024-01-01", periods=280, freq="B")
+        df_stock = pd.DataFrame(
+            {
+                "Open": [100.0] * 280,
+                "High": [101.0] * 280,
+                "Low": [99.0] * 280,
+                "Close": [100.0] * 280,
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+        # Benchmark rises +100% during warmup (100 -> 200), then rises +10% in test window (200 -> 220)
+        # and drops after test_end_date (220 -> 150)
+        bench_closes = (
+            [100.0 + i * (100.0 / 219.0) for i in range(220)]
+            + [200.0 + i * (20.0 / 30.0) for i in range(31)]
+            + [220.0 - i * (70.0 / 28.0) for i in range(29)]
+        )
+        bench_closes[220] = 200.0
+        bench_closes[250] = 220.0
+        bench = pd.DataFrame(
+            {
+                "Open": bench_closes,
+                "High": [c * 1.01 for c in bench_closes],
+                "Low": [c * 0.99 for c in bench_closes],
+                "Close": bench_closes,
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+
+        tester = SwingPortfolioBacktester(initial_capital=100_000.0)
+        res = tester.run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[220],
+            test_end_date=dates[250],
+        )
+        # Exact return over [dates[220], dates[250]] is (220 - 200) / 200 = +10.0%
+        self.assertEqual(res.get("benchmark_buy_and_hold_pct"), 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()
