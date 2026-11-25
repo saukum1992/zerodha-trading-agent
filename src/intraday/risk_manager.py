@@ -6,6 +6,7 @@ from typing import Any
 import pytz
 
 from src.common import config
+from src.common.agent_logger import guard_live_state_in_paper
 
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
@@ -33,6 +34,7 @@ class RiskManager:
         self.max_risk_per_trade = max_risk_per_trade
         self.max_open_positions = max_open_positions
         self.state_file = DATA_DIR / f"rms_state_{self.mode.lower()}.json"
+        guard_live_state_in_paper("RiskManager", self.mode, self.state_file)
 
         self.kill_switch_triggered = False
         self.kill_reason = ""

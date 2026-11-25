@@ -12,6 +12,8 @@ from typing import Any
 
 import pytz
 
+from src.common.agent_logger import guard_live_state_in_paper
+
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 
@@ -20,6 +22,7 @@ class GTTRegistry:
     def __init__(self, mode: str = "PAPER"):
         self.mode = mode.upper()
         self.registry_file = DATA_DIR / f"gtt_registry_{self.mode.lower()}.json"
+        guard_live_state_in_paper("GTTRegistry", self.mode, self.registry_file)
         self._ensure_file()
 
     def _ensure_file(self) -> None:

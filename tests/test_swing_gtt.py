@@ -40,11 +40,14 @@ class TestSwingGTT(unittest.TestCase):
         self.p_om = patch("src.common.order_manager.DATA_DIR", self.temp_path)
         self.p_pm = patch("src.swing.portfolio_manager.DATA_DIR", self.temp_path)
         self.p_reg = patch("src.common.gtt_registry.DATA_DIR", self.temp_path)
+        self.p_mode = patch("src.common.config.TRADING_MODE", "LIVE")
         self.p_om.start()
         self.p_pm.start()
         self.p_reg.start()
+        self.p_mode.start()
 
     def tearDown(self):
+        self.p_mode.stop()
         self.p_reg.stop()
         self.p_pm.stop()
         self.p_om.stop()

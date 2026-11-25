@@ -71,7 +71,8 @@ class TestAuditFixes(unittest.TestCase):
         Verifies that RiskManager in LIVE mode fails closed when broker positions
         query raises an exception (does not silently fall back to realized PnL).
         """
-        rm = RiskManager(mode="LIVE", daily_budget=100000.0, max_daily_loss=2000.0)
+        with patch("src.common.config.TRADING_MODE", "LIVE"):
+            rm = RiskManager(mode="LIVE", daily_budget=100000.0, max_daily_loss=2000.0)
         rm.state_file = self.temp_path / "rms_state_live.json"
 
         mock_kite = MagicMock()
@@ -200,7 +201,8 @@ class TestAuditFixes(unittest.TestCase):
         Verifies that PreTradeValidator in LIVE mode approves when verified live margin
         is sufficient, and strictly rejects when live margin is 0.0 or insufficient.
         """
-        rm = RiskManager(mode="LIVE", daily_budget=100000.0, max_daily_loss=2000.0)
+        with patch("src.common.config.TRADING_MODE", "LIVE"):
+            rm = RiskManager(mode="LIVE", daily_budget=100000.0, max_daily_loss=2000.0)
         rm.state_file = self.temp_path / "rms_state_live_margin.json"
         validator = PreTradeValidator(mode="LIVE", risk_manager=rm)
 

@@ -218,3 +218,40 @@ def install_crash_and_signal_handlers(mode: str | None = None) -> None:
             signal.signal(sig, _sig_handler)
         except Exception:
             pass
+
+
+def guard_live_state_in_paper(component: str, requested_mode: str, state_file: Path | str) -> None:
+    """
+    Refuses LIVE-mode state initialization when config.TRADING_MODE is PAPER,
+    unless ALLOW_LIVE_STATE_IN_PAPER=1 is explicitly set (with loud WARNING).
+    Always logs STATE_INIT with process command line and git commit hash.
+    """
+    req_mode = str(requested_mode).upper()
+    cfg_mode = str(getattr(config, "TRADING_MODE", "PAPER")).upper()
+    commit_hash = get_git_commit()
+    argv_str = " ".join(sys.argv)
+
+    if req_mode == "LIVE" and cfg_mode == "PAPER":
+        if os.getenv("ALLOW_LIVE_STATE_IN_PAPER") != "1":
+            log_event(
+                f"LIVE_STATE_BLOCKED | component={component} config_mode={cfg_mode} "
+                f"requested_mode={req_mode} file={state_file} commit={commit_hash} argv={argv_str}",
+                level=logging.CRITICAL,
+                mode=req_mode,
+            )
+            raise PermissionError(
+                f"Refusing to initialize {component} in LIVE mode while config TRADING_MODE is PAPER. "
+                "Set ALLOW_LIVE_STATE_IN_PAPER=1 only for deliberate verification scripts."
+            )
+        warn_msg = (
+            f"LIVE_STATE_OVERRIDE | ALLOW_LIVE_STATE_IN_PAPER=1 active for {component} in PAPER config | "
+            f"file={state_file} commit={commit_hash} argv={argv_str}"
+        )
+        log_event(warn_msg, level=logging.WARNING, mode=req_mode)
+        print(f"⚠️ [WARNING] {warn_msg}")
+
+    log_event(
+        f"STATE_INIT | component={component} mode={req_mode} file={state_file} "
+        f"commit={commit_hash} argv={argv_str}",
+        mode=req_mode,
+    )
