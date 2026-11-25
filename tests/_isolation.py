@@ -75,6 +75,7 @@ PATCH_TARGETS = [
     ("src.swing.portfolio_manager.DATA_DIR", lambda p: p),
     ("src.swing.backtester.DATA_DIR", lambda p: p / "backtest" / "swing"),
     ("src.swing.run_backtest.DATA_DIR", lambda p: p / "backtest" / "swing"),
+    ("src.common.config.TOKEN_FILE_PATH", lambda p: p / "access_token.txt"),
 ]
 
 
@@ -84,6 +85,10 @@ def _blocked_network(*args, **kwargs):
     )
 
 
+def _blocked_auth(*args, **kwargs):
+    raise RuntimeError("auth must be mocked in tests")
+
+
 NETWORK_PATCH_TARGETS = [
     "requests.Session.request",
     "urllib.request.urlopen",
@@ -91,16 +96,28 @@ NETWORK_PATCH_TARGETS = [
     "src.common.data_loader._get_kite",
 ]
 
+AUTH_PATCH_TARGETS = [
+    "src.common.auth.get_kite_client",
+    "src.common.order_manager.get_kite_client",
+    "src.common.market_regime.get_kite_client",
+    "src.common.data_loader.get_kite_client",
+    "src.intraday.agent.get_kite_client",
+    "webbrowser.open",
+    "builtins.input",
+]
+
 
 @contextmanager
 def isolated_test_context() -> Generator[Path, None, None]:
-    """Context manager providing a fresh isolated temporary directory with all DATA_DIR and network targets patched."""
+    """Context manager providing a fresh isolated temporary directory with all DATA_DIR, auth, and network targets patched."""
     with tempfile.TemporaryDirectory() as td:
         temp_path = Path(td)
         populate_isolated_dir(temp_path)
 
         patchers = [patch(target, transform(temp_path)) for target, transform in PATCH_TARGETS]
         patchers.extend(patch(target, side_effect=_blocked_network) for target in NETWORK_PATCH_TARGETS)
+        patchers.extend(patch(target, side_effect=_blocked_auth) for target in AUTH_PATCH_TARGETS)
+        patchers.append(patch("src.common.auth._cached_kite_client", None))
         for p in patchers:
             p.start()
         try:
