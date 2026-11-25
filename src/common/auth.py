@@ -1,7 +1,10 @@
 import os
 import re
+import tempfile
+import time
 import webbrowser
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -80,46 +83,54 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
 
     # 1. Try loading cached token from today
     if not force_refresh and is_token_valid(config.TOKEN_FILE_PATH):
+        access_token = ""
         try:
             with open(config.TOKEN_FILE_PATH) as f:
                 access_token = f.read().strip()
-            if access_token:
-                kite.set_access_token(access_token)
-                # Verify token validity against Zerodha servers
-                profile: Any = kite.profile()
-                user_name = profile.get("user_name", "User")
-                user_id = profile.get("user_id", "")
-                print(
-                    f"[Auth] Reusing existing valid access token from today ({user_name} - {user_id})."
-                )
-                _cached_kite_client = kite
-                return _cached_kite_client
-        except TokenException as te:
-            print(
-                f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication..."
-            )
-            try:
-                if hasattr(kite, "reqsession") and kite.reqsession:
-                    kite.reqsession.close()
-            except Exception:
-                pass
-            try:
-                if config.TOKEN_FILE_PATH.exists():
-                    config.TOKEN_FILE_PATH.unlink()
-            except Exception:
-                pass
-        except Exception as e:
-            print(f"[Auth] Cached token verification failed ({e}). Triggering re-authentication...")
-            try:
-                if hasattr(kite, "reqsession") and kite.reqsession:
-                    kite.reqsession.close()
-            except Exception:
-                pass
-            try:
-                if config.TOKEN_FILE_PATH.exists():
-                    config.TOKEN_FILE_PATH.unlink()
-            except Exception:
-                pass
+        except OSError as read_err:
+            print(f"[Auth] Could not read cached token file ({read_err}). Triggering re-authentication...")
+
+        if access_token:
+            kite.set_access_token(access_token)
+            max_attempts = 3
+            last_network_err: Exception | None = None
+            token_rejected = False
+            for attempt in range(max_attempts):
+                try:
+                    profile: Any = kite.profile()
+                    user_name = profile.get("user_name", "User")
+                    user_id = profile.get("user_id", "")
+                    print(
+                        f"[Auth] Reusing existing valid access token from today ({user_name} - {user_id})."
+                    )
+                    _cached_kite_client = kite
+                    return _cached_kite_client
+                except TokenException as te:
+                    print(
+                        f"[Auth] Zerodha rejected token (TokenException: {te}). Triggering re-authentication..."
+                    )
+                    token_rejected = True
+                    try:
+                        if hasattr(kite, "reqsession") and kite.reqsession:
+                            kite.reqsession.close()
+                    except Exception:
+                        pass
+                    break
+                except Exception as net_err:
+                    last_network_err = net_err
+                    if attempt < max_attempts - 1:
+                        time.sleep(0.5 * (2**attempt))
+
+            if not token_rejected and last_network_err is not None:
+                try:
+                    if hasattr(kite, "reqsession") and kite.reqsession:
+                        kite.reqsession.close()
+                except Exception:
+                    pass
+                raise ConnectionError(
+                    f"Failed to verify Kite access token after {max_attempts} attempts "
+                    f"(existing token preserved): {last_network_err}"
+                ) from last_network_err
 
     # 2. Need a fresh login
     login_url = kite.login_url()
@@ -140,13 +151,25 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
     raw_input = input("👉 Paste the entire redirected URL (or request_token): ").strip()
     request_token = extract_request_token(raw_input)
 
-    # 3. Generate session and save token
+    # 3. Generate session and save token atomically only after new token is obtained
     data: Any = kite.generate_session(request_token, api_secret=config.API_SECRET)
     access_token = data["access_token"]
     kite.set_access_token(access_token)
 
-    with open(config.TOKEN_FILE_PATH, "w") as f:
-        f.write(access_token)
+    token_path = Path(config.TOKEN_FILE_PATH)
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".access_token_", suffix=".tmp", dir=str(token_path.parent)
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_text(access_token, encoding="utf-8")
+        os.replace(tmp_path, token_path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
     user_name = data.get("user_name", "User")
     user_id = data.get("user_id", "")
