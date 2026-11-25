@@ -735,6 +735,11 @@ def main():
             print("Available intraday subcommands: scan, live, test, report, portfolio, backtest")
     elif command in ("help", "-h", "--help"):
         show_help()
+    elif command in ("eod", "eod-summary"):
+        from src.common.eod_summary import generate_eod_summary
+
+        target_dt = sys.argv[2] if len(sys.argv) > 2 else None
+        print(generate_eod_summary(target_date=target_dt))
     else:
         print(f"\nUnknown command: '{command}'")
         show_help()
