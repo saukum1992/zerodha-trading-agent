@@ -103,7 +103,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
-| `python -m unittest discover tests` | Runs the full automated test suite (83 tests: safety guards, RMS, and swing momentum backtester) |
+| `python -m unittest discover tests` | Runs the full automated test suite (131 tests: safety guards, RMS, and swing momentum backtester) |
 
 ---
 

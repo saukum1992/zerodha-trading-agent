@@ -197,14 +197,17 @@ class TestSwingTradingEngine(unittest.TestCase):
 
         with patch("src.swing.swing_engine.is_market_open", return_value=(True, "Market is Open")):
             with patch.object(self.engine, "fetch_daily_candles", return_value=df_loss):
-                with patch(
-                    "src.swing.swing_engine.check_symbol_regulatory_flags",
-                    return_value={"is_safe": True, "has_critical_issue": False},
+                with patch.object(
+                    self.engine.order_mgr, "get_broker_cnc_quantity", return_value=10
                 ):
-                    exits = self.engine.manage_open_positions()
-                    self.assertEqual(len(exits), 1)
-                    self.assertEqual(exits[0]["symbol"], "INFY")
-                    self.assertIn("Initial Stop-Loss", exits[0]["exit_reason"])
+                    with patch(
+                        "src.swing.swing_engine.check_symbol_regulatory_flags",
+                        return_value={"is_safe": True, "has_critical_issue": False},
+                    ):
+                        exits = self.engine.manage_open_positions()
+                        self.assertEqual(len(exits), 1)
+                        self.assertEqual(exits[0]["symbol"], "INFY")
+                        self.assertIn("Initial Stop-Loss", exits[0]["exit_reason"])
 
 
 if __name__ == "__main__":
