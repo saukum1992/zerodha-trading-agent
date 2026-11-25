@@ -111,3 +111,25 @@
 
 ## 5. Verdict
 **Verdict: `edge not supported`** — Stay in `PAPER` mode (`config.toml` untouched). Neither the baseline `STAGE2_BREAKOUT` configuration nor any of the 20 pre-registered structural variants demonstrated a statistically reliable, outlier-resistant net-of-costs edge at ₹1,00,000 capital.
+
+## 6. Data Correction Re-Run (2026-11-25)
+
+**Note:** The holdout window was already seen once in Section 4. This re-run is strictly a data-integrity correction after fixing partial intraday daily bar caching (`src/common/data_loader.py`, commit `6427d55`), not a new out-of-sample test. No parameters or variants were changed or re-run.
+
+- **Cache Repair Scope:** `201` files in `data/historical/*_1d.csv` (`*_1y_1d.csv`, `*_3y_1d.csv`, `NIFTY_50_*_1d.csv`) had `1` incomplete bar each (`2026-11-25 00:00:00+05:30`, captured prior to 15:30 IST) stripped (`201` rows total removed).
+- **Pre-Holdout `B0` (`W1..W6`, `2024-10-07..2026-05-22`):** `0` bars affected. Results reproduced identically (`39` positions, `33.33%` WR, `PF = 1.00`, `Net P&L = +₹48.66`, `Exp = +₹1.25/pos`, `WorstWinDD = 9.06%`, `-Top3 = -₹11,500.0`).
+- **Holdout `B0` Comparison (`2026-05-25` to last completed session `2026-11-23` vs prior `2026-11-25`):**
+
+| Metric | Old (With Partial `2026-11-25` Bar) | New (Completed Sessions Ending `2026-11-23`) | Difference |
+|---|---:|---:|---:|
+| Positions | 5 | 5 | 0 |
+| Win Rate / Profit Factor | 40.00% / 1.93 | 40.00% / 1.93 | 0.00 / 0.00 |
+| Net P&L / ROI | +₹4,283.73 / +4.28% | +₹4,283.73 / +4.28% | ₹0.00 / 0.00 pp |
+| CAGR | 8.68% | 8.78% | +0.10 pp |
+| Max Drawdown | 3.96% | 3.96% | 0.00 pp |
+| Exposure | 24.4% | 24.6% | +0.2 pp |
+| NIFTY 50 B&H | +7.31% | +5.48% | -1.83 pp |
+| NIFTY 200-SMA Trend | +3.73% | +1.97% | -1.76 pp |
+| `-Top1` Outlier P&L | -₹2,422.0 | -₹2,422.0 | ₹0.00 |
+
+- **Verdict Unchanged:** `edge not supported` (strategy P&L depends on 1 winning trade, and removing it leaves `-₹2,422.0`).
