@@ -100,7 +100,7 @@ sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh
 
 ## Zero-Paste Mobile & Laptop `/login` Over Tailscale Serve (Repeatable)
 
-`cloud-init` creates swap, installs and joins Tailscale early (so SSH and `/var/log/cloud-init-output.log` are reachable even while Python dependencies finish installing), sets `CALLBACK_BIND_HOST=127.0.0.1` and `CALLBACK_BIND_PORT=8765` in `/etc/default/zerodha-agent`, and runs `tailscale serve --bg 8765` on every new VM.
+`cloud-init` creates swap, installs and joins Tailscale early via an ephemeral RAM-only `/run` authkey file (`tailscale up --auth-key=file:...`, so keys never appear in `/proc/cmdline` and SSH + `/var/log/cloud-init-output.log` are reachable even while Python dependencies finish installing), sets `CALLBACK_BIND_HOST=127.0.0.1` and `CALLBACK_BIND_PORT=8765` in `/etc/default/zerodha-agent`, and runs `tailscale serve --bg 8765` on every new VM.
 
 1. **Once per Tailscale account (Admin Console → DNS):** Enable **MagicDNS** and **HTTPS Certificates**.
 2. **Check your VM's private HTTPS URL:** Run `tailscale serve status` on the VM (`https://zerodha-agent.<your-tailnet>.ts.net`).

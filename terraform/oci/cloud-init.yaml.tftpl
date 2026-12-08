@@ -134,8 +134,9 @@ write_files:
       fi
 
       BOOTSTRAP_VENV=""
+      TS_KEY_DIR=""
       cleanup() {
-        unset TS_AUTHKEY || true
+        [[ -n "$TS_KEY_DIR" ]] && rm -rf "$TS_KEY_DIR"
         [[ -n "$BOOTSTRAP_VENV" ]] && rm -rf "$BOOTSTRAP_VENV"
       }
       trap cleanup EXIT
@@ -149,8 +150,13 @@ write_files:
         PY_BIN="$BOOTSTRAP_VENV/bin/python"
       fi
 
-      TS_AUTHKEY="$("$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$TS_SECRET_OCID")"
-      tailscale up --authkey="$TS_AUTHKEY" --accept-dns=false --ssh
+      TS_KEY_DIR="$(mktemp -d /run/tailscale-auth-XXXXXX)"
+      chmod 700 "$TS_KEY_DIR"
+      TS_KEY_FILE="$TS_KEY_DIR/authkey"
+      "$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$TS_SECRET_OCID" "$TS_KEY_FILE"
+      tailscale up --auth-key="file:$TS_KEY_FILE" --accept-dns=false --ssh
+      rm -rf "$TS_KEY_DIR"
+      TS_KEY_DIR=""
 %{if enable_tailscale_serve && callback_bind_port > 0 ~}
       tailscale serve --bg ${callback_bind_port} || true
 %{endif ~}
