@@ -314,3 +314,42 @@ resource "oci_monitoring_alarm" "high_memory" {
   message_format        = "ONS_OPTIMIZED"
   freeform_tags         = var.freeform_tags
 }
+
+# 11. Free OCI Budget Cost Guardrail ($1 / ₹1 monthly threshold + Actual/Forecast email alerts when alert_email is set)
+resource "oci_budget_budget" "cost_guard" {
+  count          = var.enable_budget_alert ? 1 : 0
+  amount         = var.monthly_budget_amount
+  compartment_id = local.tenancy_ocid
+  reset_period   = "MONTHLY"
+  display_name   = "${var.name_prefix}-free-tier-guard"
+  description    = "Always Free cost guardrail alerting immediately if any paid charge accrues."
+  target_type    = "COMPARTMENT"
+  targets        = [var.compartment_ocid]
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_budget_alert_rule" "actual_spend" {
+  count          = var.enable_budget_alert && trimspace(var.alert_email) != "" ? 1 : 0
+  budget_id      = oci_budget_budget.cost_guard[0].id
+  threshold      = 50
+  threshold_type = "PERCENTAGE"
+  type           = "ACTUAL"
+  recipients     = trimspace(var.alert_email)
+  display_name   = "${var.name_prefix}-actual-spend-50pct"
+  description    = "Alerts immediately when actual monthly spend reaches 50% of monthly_budget_amount."
+  message        = "ALERT: OCI compartment spend reached 50% of your Always Free guardrail budget."
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_budget_alert_rule" "forecast_spend" {
+  count          = var.enable_budget_alert && trimspace(var.alert_email) != "" ? 1 : 0
+  budget_id      = oci_budget_budget.cost_guard[0].id
+  threshold      = 100
+  threshold_type = "PERCENTAGE"
+  type           = "FORECAST"
+  recipients     = trimspace(var.alert_email)
+  display_name   = "${var.name_prefix}-forecast-spend-100pct"
+  description    = "Alerts early when forecasted monthly spend exceeds 100% of monthly_budget_amount."
+  message        = "NOTICE: OCI forecasted spend exceeds your Always Free guardrail budget."
+  freeform_tags  = var.freeform_tags
+}

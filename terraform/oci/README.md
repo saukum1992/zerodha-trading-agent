@@ -10,6 +10,7 @@ Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Princip
 - **Secrets (`enable_vault_secrets = true`)**: Creates an Always Free `DEFAULT` OCI Vault, `SOFTWARE` Master Key (unlimited & \$0), a VM-scoped Dynamic Group (`instance.id`), and a least-privilege IAM policy (`read secret-family in tenancy`). Actual `.env` values stay **out** of `terraform.tfvars` and `terraform.tfstate`.
 - **State & Log Backups (`enable_backup_bucket = true`)**: Creates a private Always Free OCI Object Storage bucket (`zerodha-agent-state-backups`, 20 GB free pool) with an auto-expire lifecycle rule (`backup_retention_days = 30` under `snapshots/`). On the VM, `zerodha-backup.timer` syncs `data/*.json` and `logs/` daily at `16:05` IST via Instance Principal (intentionally excluding `access_token.txt` so sessions regenerate cleanly via `/login` on rebuilds), and `run-zerodha-agent.sh` restores missing state JSON files on fresh rebuilds (`--restore-if-missing`).
 - **Monitoring & Notifications (`enable_monitoring_alerts = true`)**: Creates an Always Free OCI Notifications topic (`zerodha-agent-alerts`), optional email subscription (`alert_email`), and `oci_computeagent` alarms (`CpuUtilization[5m].mean() > 90` and `MemoryUtilization[5m].mean() > 92`).
+- **Budget Cost Guardrail (`enable_budget_alert = true`)**: Creates a free monthly OCI Budget (`monthly_budget_amount = 1`) scoping `compartment_ocid`, with `50%` actual and `100%` forecast spend alert rules sent to `alert_email` when set.
 
 ## Usage
 

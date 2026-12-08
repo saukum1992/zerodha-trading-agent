@@ -239,5 +239,22 @@ variable "enable_monitoring_alerts" {
 variable "alert_email" {
   type        = string
   default     = ""
-  description = "Optional email address to subscribe to Always Free OCI Notifications (leave blank to configure subscriptions in Console or use topic only)."
+  description = "Optional email address for Always Free OCI Monitoring alarms and Budget spend alerts."
+}
+
+variable "enable_budget_alert" {
+  type        = bool
+  default     = true
+  description = "Provision a free OCI Monthly Budget guard (alerts via alert_email if spend ever becomes non-zero)."
+}
+
+variable "monthly_budget_amount" {
+  type        = number
+  default     = 1
+  description = "Monthly budget threshold in tenancy billing currency (e.g., 1 = $1 or ₹1 guardrail)."
+
+  validation {
+    condition     = var.monthly_budget_amount >= 1
+    error_message = "monthly_budget_amount must be at least 1."
+  }
 }

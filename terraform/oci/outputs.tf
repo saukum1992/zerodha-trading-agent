@@ -52,3 +52,8 @@ output "notification_topic_id" {
   description = "OCID of the Always Free OCI Notifications topic for Monitoring alarms."
   value       = var.enable_monitoring_alerts ? oci_ons_notification_topic.alerts[0].id : null
 }
+
+output "budget_id" {
+  description = "OCID of the OCI Monthly Budget Always Free cost guardrail."
+  value       = var.enable_budget_alert ? oci_budget_budget.cost_guard[0].id : null
+}
