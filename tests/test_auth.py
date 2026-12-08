@@ -3,8 +3,12 @@ Unit tests for src/common/auth.py token verification, retry on network errors,
 and re-authentication only on TokenException.
 """
 
+import http.client
+import socket
 import sys
 import tempfile
+import threading
+import time
 import types
 from datetime import datetime
 from pathlib import Path
@@ -323,3 +327,80 @@ class TestAuthTokenHandling(IsolatedTestCase):
         mock_notifier.reset_mock()
         self.assertFalse(intraday_agent._handle_telegram_command("random unknown text"))
         mock_notifier.send_unrecognized_command_error.assert_called_once_with("random unknown text")
+
+    def test_local_http_callback_captures_redirect_automatically(self):
+        """Verifies get_kite_client captures request_token automatically from local browser redirect."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            free_port = sock.getsockname()[1]
+
+        mock_kite = MagicMock()
+        mock_kite.login_url.return_value = "https://kite.zerodha.com/connect/login?api_key=dummy"
+        mock_kite.generate_session.return_value = {
+            "access_token": "tok_cb_555",
+            "user_name": "Browser User",
+            "user_id": "BU5555",
+        }
+        fake_kite_mod = types.ModuleType("kiteconnect")
+        fake_kite_mod.KiteConnect = MagicMock(return_value=mock_kite)  # type: ignore[attr-defined]
+        fake_exc_mod = types.ModuleType("kiteconnect.exceptions")
+        fake_exc_mod.TokenException = _FakeTokenException  # type: ignore[attr-defined]
+
+        mock_notifier = MagicMock()
+        mock_notifier.is_configured = False
+
+        def _fake_browser_open(_url: str) -> bool:
+            def _send_redirect() -> None:
+                for _ in range(20):
+                    try:
+                        conn = http.client.HTTPConnection("127.0.0.1", free_port, timeout=2)
+                        conn.request(
+                            "GET",
+                            "/?action=login&type=login&status=success&request_token=cb_tok_555",
+                        )
+                        resp = conn.getresponse()
+                        body = resp.read().decode("utf-8")
+                        conn.close()
+                        if resp.status == 200 and "Zerodha Login Successful" in body:
+                            return
+                    except OSError:
+                        time.sleep(0.05)
+
+            threading.Thread(target=_send_redirect, daemon=True).start()
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = Path(td) / "access_token.txt"
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"kiteconnect": fake_kite_mod, "kiteconnect.exceptions": fake_exc_mod},
+                ),
+                patch.object(config, "API_KEY", "dummy_key"),
+                patch.object(config, "API_SECRET", "dummy_secret"),
+                patch.object(config, "REDIRECT_URL", f"http://127.0.0.1:{free_port}"),
+                patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch("src.common.auth.get_kite_client", _real_get_kite_client),
+                patch("src.common.auth._cached_kite_client", None),
+                patch("src.common.auth.get_telegram_notifier", return_value=mock_notifier),
+                patch("src.common.auth.webbrowser.open", side_effect=_fake_browser_open),
+                patch("builtins.input", side_effect=EOFError),
+            ):
+                client = auth.get_kite_client()
+                self.assertIs(client, mock_kite)
+                self.assertEqual(tok_path.read_text(encoding="utf-8"), "tok_cb_555")
+                mock_kite.generate_session.assert_called_once_with(
+                    "cb_tok_555", api_secret="dummy_secret"
+                )
+
+    def test_local_http_callback_falls_back_gracefully_when_port_in_use(self):
+        """Verifies port bind conflict falls back to terminal/Telegram without raising."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+            occupied.bind(("127.0.0.1", 0))
+            occupied_port = occupied.getsockname()[1]
+
+            with patch.object(config, "REDIRECT_URL", f"http://127.0.0.1:{occupied_port}"):
+                stop_ev = threading.Event()
+                result_box: dict[str, object] = {}
+                cb = auth._start_local_callback_server(result_box, stop_ev)
+                self.assertIsNone(cb)

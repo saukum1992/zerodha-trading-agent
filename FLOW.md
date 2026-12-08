@@ -314,7 +314,7 @@ flowchart TD
 ```mermaid
 graph TD
     subgraph CommonCore ["src.common (Shared Foundation Layer)"]
-        Auth["auth.py (Kite OAuth, Telegram /login & Token Cache)"]
+        Auth["auth.py (Kite OAuth, Local Callback, Telegram /login & Token Cache)"]
         Config["config.py (config.toml Parser & stocks.md)"]
         DataLoader["data_loader.py (Exchange Candle Loader)"]
         Indicators["indicators.py (ADX, ATR, VWAP, RVol, Fees)"]

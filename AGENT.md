@@ -232,7 +232,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
-   * `src.common.auth`: Kite Connect token validation, dual terminal + Telegram `/login` authentication, `TelegramAuthController` (pre-market reminder & `TokenException` recovery), atomic token persistence, session cache.
+   * `src.common.auth`: Kite Connect token validation, triple-channel auth (local HTTP redirect callback listener, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder & `TokenException` recovery), atomic token persistence, session cache.
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.

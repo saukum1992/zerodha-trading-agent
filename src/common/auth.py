@@ -227,11 +227,11 @@ def _start_local_callback_server(
                 result_box["token"] = token_vals[0].strip()
                 result_box["source"] = "browser_callback"
                 body = (
-                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
-                    "<h2>&#9989; Zerodha Login Successful</h2>"
-                    "<p>Request token captured by Trading Agent. You may close this browser tab.</p>"
-                    "</body></html>"
-                ).encode("utf-8")
+                    b"<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    b"<h2>&#9989; Zerodha Login Successful</h2>"
+                    b"<p>Request token captured by Trading Agent. You may close this browser tab.</p>"
+                    b"</body></html>"
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -243,18 +243,18 @@ def _start_local_callback_server(
             status_vals = qs.get("status", [])
             if status_vals and status_vals[0].lower() != "success":
                 body = (
-                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
-                    "<h2>&#10060; Zerodha Login Did Not Succeed</h2>"
-                    "<p>Please retry logging in from your browser.</p>"
-                    "</body></html>"
-                ).encode("utf-8")
+                    b"<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    b"<h2>&#10060; Zerodha Login Did Not Succeed</h2>"
+                    b"<p>Please retry logging in from your browser.</p>"
+                    b"</body></html>"
+                )
                 self.send_response(400)
             else:
                 body = (
-                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
-                    "<h2>Waiting for Zerodha OAuth redirect...</h2>"
-                    "</body></html>"
-                ).encode("utf-8")
+                    b"<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    b"<h2>Waiting for Zerodha OAuth redirect...</h2>"
+                    b"</body></html>"
+                )
                 self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

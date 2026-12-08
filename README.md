@@ -48,7 +48,7 @@ zerodha-trading-agent/
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
 └── src/
     ├── common/                 # 🌐 Shared foundation modules imported by Intraday & Swing
-    │   ├── auth.py             # Zerodha Kite Connect login, Telegram /login & token caching
+    │   ├── auth.py             # Zerodha Kite login (local HTTP callback, Telegram /login & token cache)
     │   ├── config.py           # Master TOML config, watchlist loader, sector mapping
     │   ├── data_loader.py      # Universal candle loader (Zerodha Kite & yfinance), token cache
     │   ├── indicators.py       # Technical indicators (ADX, ATR, VWAP, RVol, RS, statutory fees)
