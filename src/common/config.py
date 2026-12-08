@@ -244,11 +244,6 @@ API_KEY = os.getenv("ZERODHA_API_KEY", "").strip()
 API_SECRET = os.getenv("ZERODHA_API_SECRET", "").strip()
 REDIRECT_URL = os.getenv("REDIRECT_URL", "http://127.0.0.1").strip()
 
-# Optional credentials for automated login
-USER_ID = os.getenv("ZERODHA_USER_ID", "").strip()
-PASSWORD = os.getenv("ZERODHA_PASSWORD", "").strip()
-TOTP_KEY = os.getenv("ZERODHA_TOTP_KEY", "").strip()
-
 # Settings from config.toml
 TRADING_MODE = trading_cfg.get("mode", "PAPER").upper()
 PRIMARY_ENGINE = trading_cfg.get("primary_engine", "swing").lower()

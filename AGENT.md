@@ -244,7 +244,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
    * `src.common.alerts`: Telegram notification alerts, strict remote command parsing (`/status`, `/login`, `/kill`) with redacted error replies for unrecognized messages, and `wait_for_login_token()`.
 
 4. **`terraform/oci` (Infrastructure-as-Code)**:
-   * Single-folder Terraform stack provisioning an OCI Always Free Ubuntu VM (`VM.Standard.A1.Flex` or `VM.Standard.E2.1.Micro`), VCN/subnet/security list (including stateless UDP `41641` for Tailscale direct WireGuard), and `cloud-init` (`Asia/Kolkata` timezone, swapfile, Tailscale `--accept-dns=false --ssh`, `zerodha-agent.service`).
+   * Single-folder Terraform stack provisioning an OCI Always Free Ubuntu VM (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex`), VCN/subnet/security list (stateless UDP `41641` for Tailscale), Always Free `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal Dynamic Group/IAM Policy, and `cloud-init` (`Asia/Kolkata` timezone, 2 GB swapfile, Tailscale `--accept-dns=false --ssh`, RAM-only Vault `.env` loader, `zerodha-agent.service`).
 
 2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
    * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.

@@ -1,5 +1,6 @@
 locals {
   is_flex_shape = length(regexall("Flex", var.instance_shape)) > 0
+  tenancy_ocid  = var.tenancy_ocid != "" ? var.tenancy_ocid : var.compartment_ocid
 }
 
 data "oci_identity_availability_domains" "ads" {
@@ -144,10 +145,14 @@ resource "oci_core_instance" "agent" {
   metadata = {
     ssh_authorized_keys = trimspace(var.ssh_public_key)
     user_data = base64encode(replace(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      app_dir            = var.app_dir
-      install_tailscale  = var.install_tailscale
-      tailscale_auth_key = var.tailscale_auth_key
-      swap_size_gb       = var.swap_size_gb
+      app_dir                        = var.app_dir
+      install_tailscale              = var.install_tailscale
+      tailscale_auth_key_secret_ocid = var.tailscale_auth_key_secret_ocid
+      swap_size_gb                   = var.swap_size_gb
+      git_token_secret_ocid          = var.git_token_secret_ocid
+      vault_secret_ocid              = var.vault_secret_ocid
+      repo_url                       = var.repo_url
+      repo_branch                    = var.repo_branch
     }), "\r\n", "\n"))
   }
 
@@ -158,4 +163,49 @@ resource "oci_core_instance" "agent" {
       metadata["user_data"],
     ]
   }
+}
+
+# 7. Always Free OCI Vault & SOFTWARE Master Key (0 cost; virtual private vaults & HSM keys avoided)
+resource "oci_kms_vault" "agent" {
+  count          = var.enable_vault_secrets ? 1 : 0
+  compartment_id = var.compartment_ocid
+  display_name   = "${var.name_prefix}-vault"
+  vault_type     = "DEFAULT"
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_kms_key" "agent" {
+  count               = var.enable_vault_secrets ? 1 : 0
+  compartment_id      = var.compartment_ocid
+  display_name        = "${var.name_prefix}-master-key"
+  management_endpoint = oci_kms_vault.agent[0].management_endpoint
+  protection_mode     = "SOFTWARE"
+  freeform_tags       = var.freeform_tags
+
+  key_shape {
+    algorithm = "AES"
+    length    = 32
+  }
+}
+
+# 8. Instance Principal Dynamic Group + Least-Privilege IAM Policy to read Vault secrets
+resource "oci_identity_dynamic_group" "agent" {
+  count          = var.enable_vault_secrets ? 1 : 0
+  compartment_id = local.tenancy_ocid
+  name           = "${var.name_prefix}-vm-dg"
+  description    = "Dynamic group authorizing VMs in the compartment to read shared OCI Vault secrets (e.g. github-pat-read)."
+  matching_rule  = var.dynamic_group_matching_rule != "" ? var.dynamic_group_matching_rule : "All {instance.compartment.id = '${var.compartment_ocid}'}"
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_identity_policy" "agent_vault" {
+  count          = var.enable_vault_secrets ? 1 : 0
+  compartment_id = local.tenancy_ocid
+  name           = "${var.name_prefix}-vault-read-policy"
+  description    = "Allow zerodha-agent VM dynamic group to read OCI Vault secrets."
+  freeform_tags  = var.freeform_tags
+
+  statements = [
+    "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to read secret-family in tenancy",
+  ]
 }

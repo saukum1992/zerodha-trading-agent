@@ -6,15 +6,15 @@ package_upgrade: false
 timezone: Asia/Kolkata
 
 bootcmd:
-  # Configure swapfile early (before apt/packages) to guard against OOM on 1 GB VM.Standard.E2.1.Micro
+  # Configure dedicated swapfile early (OCI images ship a tiny /swapfile, so use /swapfile_agent)
 %{if swap_size_gb > 0 ~}
   - |
-    if [ ! -f /swapfile ]; then
-      fallocate -l ${swap_size_gb}G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=${swap_size_gb * 1024}
-      chmod 600 /swapfile
-      mkswap /swapfile
-      swapon /swapfile
-      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    if [ ! -f /swapfile_agent ]; then
+      fallocate -l ${swap_size_gb}G /swapfile_agent || dd if=/dev/zero of=/swapfile_agent bs=1M count=${swap_size_gb * 1024}
+      chmod 600 /swapfile_agent
+      mkswap /swapfile_agent
+      swapon /swapfile_agent
+      grep -q '^/swapfile_agent ' /etc/fstab || echo '/swapfile_agent none swap sw 0 0' >> /etc/fstab
     fi
 %{endif ~}
 
@@ -27,6 +27,172 @@ packages:
   - tmux
 
 write_files:
+  - path: /usr/local/bin/fetch-oci-vault-env.py
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env python3
+      """Fetches a secret from OCI Vault using VM Instance Principals."""
+      import base64
+      import os
+      import sys
+      from oci.auth.signers import InstancePrincipalsSecurityTokenSigner
+      from oci.secrets import SecretsClient
+
+      if len(sys.argv) not in (2, 3):
+          raise SystemExit("Usage: fetch-oci-vault-env.py <secret_ocid> [dest_path]")
+
+      secret_ocid = sys.argv[1]
+      signer = InstancePrincipalsSecurityTokenSigner()
+      client = SecretsClient(config={}, signer=signer)
+      bundle = client.get_secret_bundle(secret_id=secret_ocid).data
+      plaintext = base64.b64decode(bundle.secret_bundle_content.content).decode("utf-8")
+
+      if len(sys.argv) == 2:
+          sys.stdout.write(plaintext.strip())
+          sys.exit(0)
+
+      dest_path = sys.argv[2]
+      os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+      tmp_path = f"{dest_path}.tmp"
+      with open(tmp_path, "w", encoding="utf-8") as f:
+          os.chmod(tmp_path, 0o600)
+          f.write(plaintext)
+          if not plaintext.endswith("\n"):
+              f.write("\n")
+      os.replace(tmp_path, dest_path)
+
+  - path: /usr/local/bin/sync-zerodha-repo.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      if [[ -f /etc/default/zerodha-agent ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source /etc/default/zerodha-agent
+        set +a
+      fi
+
+      APP_DIR="${app_dir}"
+      REPO_URL="$${OCI_REPO_URL:-}"
+      REPO_BRANCH="$${OCI_REPO_BRANCH:-develop}"
+      GIT_SECRET_OCID="$${OCI_GIT_TOKEN_SECRET_OCID:-}"
+
+      if [[ -z "$REPO_URL" ]]; then
+        echo "OCI_REPO_URL is not set; skipping git clone/pull."
+        exit 0
+      fi
+
+      ASKPASS_SCRIPT=""
+      BOOTSTRAP_VENV=""
+      cleanup() {
+        unset OCI_SYNC_GIT_TOKEN || true
+        [[ -n "$ASKPASS_SCRIPT" ]] && rm -f "$ASKPASS_SCRIPT"
+        [[ -n "$BOOTSTRAP_VENV" ]] && rm -rf "$BOOTSTRAP_VENV"
+      }
+      trap cleanup EXIT
+
+      if [[ -n "$GIT_SECRET_OCID" ]]; then
+        if [[ -x "$APP_DIR/.venv/bin/python" ]]; then
+          PY_BIN="$APP_DIR/.venv/bin/python"
+        else
+          BOOTSTRAP_VENV="$(mktemp -d /tmp/oci-bootstrap-XXXXXX)"
+          python3 -m venv "$BOOTSTRAP_VENV"
+          "$BOOTSTRAP_VENV/bin/pip" install --quiet --upgrade pip oci
+          PY_BIN="$BOOTSTRAP_VENV/bin/python"
+        fi
+        export OCI_SYNC_GIT_TOKEN="$("$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$GIT_SECRET_OCID")"
+        ASKPASS_SCRIPT="$(mktemp /tmp/git-askpass-XXXXXX.sh)"
+        chmod 700 "$ASKPASS_SCRIPT"
+        cat <<'EOF' > "$ASKPASS_SCRIPT"
+      #!/usr/bin/env bash
+      case "$1" in
+        *Username*) printf '%s\n' "x-access-token" ;;
+        *) printenv OCI_SYNC_GIT_TOKEN ;;
+      esac
+      EOF
+        export GIT_ASKPASS="$ASKPASS_SCRIPT"
+        export GIT_TERMINAL_PROMPT=0
+      fi
+
+      if [[ ! -d "$APP_DIR/.git" ]]; then
+        git clone --branch "$REPO_BRANCH" "$REPO_URL" "$APP_DIR"
+      else
+        git -C "$APP_DIR" pull --ff-only origin "$REPO_BRANCH"
+      fi
+
+      if [[ ! -x "$APP_DIR/.venv/bin/python" ]]; then
+        python3 -m venv "$APP_DIR/.venv"
+      fi
+      "$APP_DIR/.venv/bin/pip" install --upgrade pip
+      "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt" oci
+
+  - path: /usr/local/bin/join-tailscale.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      if [[ -f /etc/default/zerodha-agent ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source /etc/default/zerodha-agent
+        set +a
+      fi
+
+      APP_DIR="${app_dir}"
+      TS_SECRET_OCID="$${OCI_TAILSCALE_SECRET_OCID:-}"
+      if [[ -z "$TS_SECRET_OCID" ]]; then
+        echo "OCI_TAILSCALE_SECRET_OCID is not set; run 'sudo tailscale up --accept-dns=false --ssh' manually."
+        exit 0
+      fi
+
+      BOOTSTRAP_VENV=""
+      cleanup() {
+        unset TS_AUTHKEY || true
+        [[ -n "$BOOTSTRAP_VENV" ]] && rm -rf "$BOOTSTRAP_VENV"
+      }
+      trap cleanup EXIT
+
+      if [[ -x "$APP_DIR/.venv/bin/python" ]]; then
+        PY_BIN="$APP_DIR/.venv/bin/python"
+      else
+        BOOTSTRAP_VENV="$(mktemp -d /tmp/oci-ts-bootstrap-XXXXXX)"
+        python3 -m venv "$BOOTSTRAP_VENV"
+        "$BOOTSTRAP_VENV/bin/pip" install --quiet --upgrade pip oci
+        PY_BIN="$BOOTSTRAP_VENV/bin/python"
+      fi
+
+      TS_AUTHKEY="$("$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$TS_SECRET_OCID")"
+      tailscale up --authkey="$TS_AUTHKEY" --accept-dns=false --ssh
+
+  - path: /usr/local/bin/run-zerodha-agent.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      APP_DIR="${app_dir}"
+      if [[ -n "$${OCI_SECRET_OCID:-}" ]]; then
+        TMP_ENV="/run/zerodha-agent/agent.env"
+        "$APP_DIR/.venv/bin/python" /usr/local/bin/fetch-oci-vault-env.py "$OCI_SECRET_OCID" "$TMP_ENV"
+        set -a
+        # shellcheck disable=SC1090
+        source "$TMP_ENV"
+        set +a
+        rm -f "$TMP_ENV"
+      fi
+      cd "$APP_DIR"
+      exec "$APP_DIR/.venv/bin/python" trade.py live
+
+  - path: /etc/default/zerodha-agent
+    permissions: "0644"
+    content: |
+      # OCI Vault secret OCIDs (fetched via VM Instance Principal — zero plaintext secrets in tfvars/tfstate)
+      OCI_TAILSCALE_SECRET_OCID=${tailscale_auth_key_secret_ocid}
+      OCI_GIT_TOKEN_SECRET_OCID=${git_token_secret_ocid}
+      OCI_SECRET_OCID=${vault_secret_ocid}
+      OCI_REPO_URL=${repo_url}
+      OCI_REPO_BRANCH=${repo_branch}
+
   - path: /etc/systemd/system/zerodha-agent.service
     permissions: "0644"
     content: |
@@ -39,8 +205,11 @@ write_files:
       Type=simple
       User=ubuntu
       WorkingDirectory=${app_dir}
+      RuntimeDirectory=zerodha-agent
+      RuntimeDirectoryMode=0700
       Environment=PYTHONUNBUFFERED=1
-      ExecStart=${app_dir}/.venv/bin/python trade.py live
+      EnvironmentFile=-/etc/default/zerodha-agent
+      ExecStart=/usr/local/bin/run-zerodha-agent.sh
       Restart=always
       RestartSec=15
 
@@ -51,13 +220,18 @@ runcmd:
   # 1. Prepare application directory owned by ubuntu
   - mkdir -p ${app_dir}
   - chown -R ubuntu:ubuntu ${app_dir}
+%{if repo_url != "" ~}
+  # 2. Clone repo using OCI Vault Git token (if set) and create .venv
+  - su - ubuntu -c "/usr/local/bin/sync-zerodha-repo.sh"
+%{endif ~}
 %{if install_tailscale ~}
-  # 2. Install Tailscale & allow direct WireGuard UDP 41641 + tailscale0 on OCI Ubuntu iptables
+  # 3. Install Tailscale, open OCI Ubuntu iptables, and join via OCI Vault auth key (if set)
   - curl -fsSL https://tailscale.com/install.sh | sh
   - iptables -C INPUT -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i tailscale0 -j ACCEPT
   - iptables -C INPUT -p udp --dport 41641 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 41641 -j ACCEPT
-%{if tailscale_auth_key != "" ~}
-  - tailscale up --authkey='${tailscale_auth_key}' --accept-dns=false --ssh
-%{endif ~}
+  - /usr/local/bin/join-tailscale.sh
 %{endif ~}
   - systemctl daemon-reload
+%{if repo_url != "" && vault_secret_ocid != "" ~}
+  - systemctl enable --now zerodha-agent
+%{endif ~}

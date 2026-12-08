@@ -24,7 +24,14 @@ ssh_public_key = "ssh-ed25519 AAAA... your-email@example.com"
 ssh_allowed_cidrs = ["<YOUR_PUBLIC_IP>/32"]
 
 install_tailscale = true
-# Optional: paste a one-off Tailscale auth key (Settings -> Keys) to auto-join on first boot.
-# Leave empty if you prefer running `sudo tailscale up --accept-dns=false --ssh` manually after SSH.
-tailscale_auth_key = ""
-swap_size_gb       = 2
+swap_size_gb      = 2
+
+# Always Free OCI Vault + Instance Principal secret loading (zero secrets in tfvars/tfstate/user_data)
+enable_vault_secrets           = true
+tailscale_auth_key_secret_ocid = "" # OCID of Vault secret (e.g. 'tailscale-auth-key') for Tailscale auto-join
+git_token_secret_ocid          = "" # OCID of shared Vault secret (e.g. 'github-pat-read') for private repo clone/pull
+vault_secret_ocid              = "" # Optional OCID of Vault secret holding .env lines (or scp .env manually)
+
+# Optional: auto-clone repo and build .venv on first boot (set for fresh/rebuilt VMs)
+repo_url    = "https://github.com/saukum1992/zerodha-trading-agent.git"
+repo_branch = "develop"

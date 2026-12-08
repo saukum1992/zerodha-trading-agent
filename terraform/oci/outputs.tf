@@ -22,3 +22,18 @@ output "ssh_command" {
   description = "SSH command (requires your IP in ssh_allowed_cidrs or Tailscale SSH)."
   value       = "ssh ubuntu@${oci_core_instance.agent.public_ip}"
 }
+
+output "vault_id" {
+  description = "OCID of the Always Free OCI Vault (for storing .env secrets)."
+  value       = var.enable_vault_secrets ? oci_kms_vault.agent[0].id : null
+}
+
+output "vault_key_id" {
+  description = "OCID of the SOFTWARE-protected Master Encryption Key in OCI Vault."
+  value       = var.enable_vault_secrets ? oci_kms_key.agent[0].id : null
+}
+
+output "dynamic_group_name" {
+  description = "IAM Dynamic Group name granting Instance Principal access to the VM."
+  value       = var.enable_vault_secrets ? oci_identity_dynamic_group.agent[0].name : null
+}

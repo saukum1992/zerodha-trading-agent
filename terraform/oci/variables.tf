@@ -125,11 +125,10 @@ variable "install_tailscale" {
   description = "Install Tailscale via cloud-init and open stateless UDP/41641 for direct WireGuard connections."
 }
 
-variable "tailscale_auth_key" {
+variable "tailscale_auth_key_secret_ocid" {
   type        = string
   default     = ""
-  sensitive   = true
-  description = "Optional Tailscale pre-auth key (tskey-auth-...) to auto-join your tailnet on boot with --accept-dns=false --ssh."
+  description = "Optional OCID of an OCI Vault Secret (e.g. 'tailscale-auth-key') storing your Tailscale auth key so no plaintext key touches tfvars, tfstate, or user_data."
 }
 
 variable "swap_size_gb" {
@@ -153,4 +152,46 @@ variable "freeform_tags" {
   type        = map(string)
   default     = { "project" = "zerodha-trading-agent", "tier" = "always-free" }
   description = "Optional freeform tags applied to all OCI resources."
+}
+
+variable "enable_vault_secrets" {
+  type        = bool
+  default     = true
+  description = "Provision an Always Free OCI Vault (DEFAULT), SOFTWARE Master Key, Dynamic Group, and IAM Policy for secret-free VM auth."
+}
+
+variable "tenancy_ocid" {
+  type        = string
+  default     = ""
+  description = "OCI Tenancy OCID for IAM Dynamic Group & Policy (defaults to compartment_ocid when deploying in root tenancy)."
+}
+
+variable "dynamic_group_matching_rule" {
+  type        = string
+  default     = ""
+  description = "Optional OCI Dynamic Group matching rule. Defaults to all instances in compartment_ocid so multiple VMs can share the generic Git token secret."
+}
+
+variable "git_token_secret_ocid" {
+  type        = string
+  default     = ""
+  description = "Optional OCID of a shared OCI Vault Secret (e.g. 'github-pat-read') storing your read-only GitHub PAT for cloning/pulling private repos across VMs."
+}
+
+variable "vault_secret_ocid" {
+  type        = string
+  default     = ""
+  description = "Optional OCID of an OCI Vault Secret containing .env key=value lines (created outside Terraform so secrets stay out of tfstate)."
+}
+
+variable "repo_url" {
+  type        = string
+  default     = ""
+  description = "Optional Git repository URL to clone automatically on first boot into app_dir."
+}
+
+variable "repo_branch" {
+  type        = string
+  default     = "develop"
+  description = "Git branch to checkout when repo_url is set."
 }
