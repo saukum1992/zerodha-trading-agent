@@ -1,5 +1,5 @@
 """
-Unit tests for `terraform/oci/push_env_secret.py`.
+Unit tests for `scripts/push_env_secret.py`.
 """
 
 import base64
@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 from tests._isolation import IsolatedTestCase
 
-_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "terraform" / "oci" / "push_env_secret.py"
+_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "push_env_secret.py"
 
 
 def _load_push_env_secret() -> ModuleType:

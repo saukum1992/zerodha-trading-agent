@@ -245,12 +245,17 @@ To host `python trade.py live` 24/7 for free on Oracle Cloud Infrastructure (Mum
 - Use the Terraform stack at [terraform/oci](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/terraform/oci/README.md) (`cd terraform/oci`, copy `terraform.tfvars.example` to `terraform.tfvars`, then `terraform init && terraform apply`).
 - Enforces Always Free limits via strict variable validations (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex` up to 2 OCPUs / 12 GB RAM, 50–200 GB boot volume, VCN + ephemeral public IP, `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal policy).
 - Bootstraps `Asia/Kolkata` timezone, 2 GB swapfile, Python venv dependencies, optional Tailscale (`tailscale serve --bg 8765`) + OCI Vault Git-token repo clone/venv builder (`sync-zerodha-repo.sh`), RAM-only OCI Vault secret loader (`run-zerodha-agent.sh`), and `zerodha-agent.service` (`systemd`).
-- **Push updated `.env` to OCI Vault**: Whenever you change `.env` locally (e.g., `REDIRECT_URL`), run:
+- **Push updated `.env` or Tailscale auth key to OCI Vault**:
   ```powershell
-  python terraform/oci/push_env_secret.py --dry-run
-  python terraform/oci/push_env_secret.py --restart-vm
+  # `.env` -> OCI Vault (`zerodha-agent-env`)
+  python scripts/push_env_secret.py --dry-run
+  python scripts/push_env_secret.py --restart-vm
+
+  # Tailscale auth key -> OCI Vault (`tailscale-auth-key`, masked prompt / --stdin / --key-file)
+  python scripts/push_tailscale_secret.py
+  python scripts/push_tailscale_secret.py --rejoin-vm
   ```
-  This reads `vault_secret_ocid` from `terraform/oci/terraform.tfvars`, uploads a new `CURRENT` secret version to `zerodha-agent-env` via OCI CLI without printing secret values, and restarts `zerodha-agent.service` so the VM pulls the latest `.env` automatically (future VM rebuilds also fetch it on boot).
+  Both scripts read target Secret OCIDs from `terraform/oci/terraform.tfvars`, upload a new `CURRENT` version via OCI CLI without printing secret values, and optionally refresh the live VM (future VM rebuilds also fetch the latest `CURRENT` secrets on boot).
 
 ---
 

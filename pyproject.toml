@@ -17,8 +17,9 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.pyright]
-include = ["src", "tests", "trade.py", "report.py", "main.py"]
+include = ["src", "tests", "scripts", "trade.py", "report.py", "main.py"]
 exclude = [".venv", "**/__pycache__"]
+extraPaths = ["scripts"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "basic"

@@ -62,19 +62,30 @@ oci vault secret create-base64 \
 
 Copy the returned `ocid1.vaultsecret...` IDs into `tailscale_auth_key_secret_ocid`, `git_token_secret_ocid`, and `vault_secret_ocid` (along with `repo_url`) in `terraform.tfvars`.
 
-### Updating `.env` in OCI Vault (`push_env_secret.py`)
+### Updating Secrets in OCI Vault (`scripts/push_env_secret.py` & `scripts/push_tailscale_secret.py`)
 
-Whenever you edit `.env` locally (for example, changing `REDIRECT_URL`), push a new `CURRENT` secret version to `zerodha-agent-env` using [`push_env_secret.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/terraform/oci/push_env_secret.py):
+Whenever you edit `.env` locally (for example, changing `REDIRECT_URL`), push a new `CURRENT` secret version to `zerodha-agent-env` using [`push_env_secret.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/push_env_secret.py):
 
 ```powershell
 # 1. Validate `.env`, key names, and target Secret OCID without uploading
-python terraform/oci/push_env_secret.py --dry-run
+python scripts/push_env_secret.py --dry-run
 
 # 2. Upload `.env` as the new CURRENT OCI Vault version and restart the VM agent
-python terraform/oci/push_env_secret.py --restart-vm
+python scripts/push_env_secret.py --restart-vm
 ```
 
-`run-zerodha-agent.sh` fetches the `CURRENT` version from OCI Vault on every service start or VM boot, so `terraform.tfvars` does not need to change when `.env` values are updated.
+To rotate the reusable/new Tailscale auth key in `tailscale-auth-key` via [`push_tailscale_secret.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/push_tailscale_secret.py) (uses `tailscale_auth_key_secret_ocid` from `terraform.tfvars` with a masked prompt, `--stdin`, or `--key-file` so keys never enter shell history):
+
+```powershell
+# Masked prompt + upload to OCI Vault
+python scripts/push_tailscale_secret.py
+
+# Or read from a key file / dry-run / push and re-run join-tailscale.sh on VM
+python scripts/push_tailscale_secret.py --key-file tailscale.key --dry-run
+python scripts/push_tailscale_secret.py --rejoin-vm
+```
+
+`run-zerodha-agent.sh` and `join-tailscale.sh` fetch the `CURRENT` versions from OCI Vault on startup/boot, so `terraform.tfvars` does not need to change when rotating secret contents.
 
 To pull the repo & build `.venv` manually on an existing VM (after updating `/etc/default/zerodha-agent`):
 

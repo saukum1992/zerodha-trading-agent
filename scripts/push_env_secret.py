@@ -9,16 +9,16 @@ without echoing any secret values to stdout/stderr.
 
 Usage Examples:
     # Preview parsed `.env` keys and target Secret OCID without uploading
-    python terraform/oci/push_env_secret.py --dry-run
+    python scripts/push_env_secret.py --dry-run
 
     # Push local `.env` as the new CURRENT OCI Vault secret version
-    python terraform/oci/push_env_secret.py
+    python scripts/push_env_secret.py
 
     # Push local `.env` and restart `zerodha-agent.service` over Tailscale SSH
-    python terraform/oci/push_env_secret.py --restart-vm
+    python scripts/push_env_secret.py --restart-vm
 
     # Override `.env`, `terraform.tfvars`, secret OCID, or rotation stage
-    python terraform/oci/push_env_secret.py \\
+    python scripts/push_env_secret.py \\
         --env-file .env \\
         --tfvars terraform/oci/terraform.tfvars \\
         --secret-id ocid1.vaultsecret... \\
@@ -42,32 +42,33 @@ Flags:
 from __future__ import annotations
 
 import argparse
-import base64
-import json
-import os
-import re
-import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from oci_vault_common import (  # noqa: E402
+    extract_tfvars_var,
+    mask_ocid,
+    resolve_oci_binary,
+    run_vm_ssh_command,
+    upload_vault_secret_bytes,
+)
+from oci_vault_common import (  # noqa: E402
+    resolve_secret_ocid as _resolve_vault_secret_ocid,
+)
+
+_REPO_ROOT = _SCRIPT_DIR.parent
 _DEFAULT_ENV_FILE = _REPO_ROOT / ".env"
-_DEFAULT_TFVARS = Path(__file__).resolve().parent / "terraform.tfvars"
-_TFVARS_SECRET_RE = re.compile(r'^\s*vault_secret_ocid\s*=\s*"([^"]+)"\s*(?:#.*)?$')
-_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9._@-]+$")
+_DEFAULT_TFVARS = _REPO_ROOT / "terraform" / "oci" / "terraform.tfvars"
 
 
 def extract_secret_ocid_from_tfvars(tfvars_path: Path) -> str:
     """Extract `vault_secret_ocid` from a Terraform `.tfvars` file if present."""
-    if not tfvars_path.is_file():
-        return ""
-    for line in tfvars_path.read_text(encoding="utf-8").splitlines():
-        match = _TFVARS_SECRET_RE.match(line)
-        if match:
-            return match.group(1).strip()
-    return ""
+    return extract_tfvars_var(tfvars_path, "vault_secret_ocid")
 
 
 def resolve_secret_ocid(
@@ -75,17 +76,11 @@ def resolve_secret_ocid(
     tfvars_path: Path,
 ) -> str:
     """Resolve target OCI Vault secret OCID from CLI flag, env var, or tfvars."""
-    candidates = [
-        (explicit_secret_id or "").strip(),
-        os.environ.get("OCI_SECRET_OCID", "").strip(),
-        extract_secret_ocid_from_tfvars(tfvars_path),
-    ]
-    for candidate in candidates:
-        if candidate and candidate.startswith("ocid1.vaultsecret."):
-            return candidate
-    raise ValueError(
-        "No valid `ocid1.vaultsecret.*` OCID found. Pass `--secret-id`, set "
-        "`OCI_SECRET_OCID`, or define `vault_secret_ocid` in `terraform/oci/terraform.tfvars`."
+    return _resolve_vault_secret_ocid(
+        explicit_secret_id,
+        "OCI_SECRET_OCID",
+        tfvars_path,
+        "vault_secret_ocid",
     )
 
 
@@ -102,50 +97,6 @@ def parse_env_keys(env_text: str) -> list[str]:
         if key:
             keys.append(key)
     return keys
-
-
-def build_oci_update_command(
-    oci_bin: str,
-    secret_ocid: str,
-    env_b64: str,
-    stage: str = "CURRENT",
-) -> list[str]:
-    """Build the `oci vault secret update-base64` argument vector."""
-    return [
-        oci_bin,
-        "vault",
-        "secret",
-        "update-base64",
-        "--secret-id",
-        secret_ocid,
-        "--secret-content-content",
-        env_b64,
-        "--secret-content-stage",
-        stage,
-        "--force",
-    ]
-
-
-def resolve_oci_binary(explicit_bin: str | None = None) -> str:
-    """Locate the `oci` CLI binary via explicit path, PATH, or standard install path."""
-    if explicit_bin:
-        return explicit_bin
-    found = shutil.which("oci")
-    if found:
-        return found
-    windows_default = Path(r"C:\Program Files (x86)\Oracle\oci_cli\oci.exe")
-    if windows_default.is_file():
-        return str(windows_default)
-    raise FileNotFoundError(
-        "Could not find `oci` CLI on PATH. Install OCI CLI or pass `--oci-bin`."
-    )
-
-
-def mask_ocid(ocid: str) -> str:
-    """Return a shortened OCID representation suitable for status logs."""
-    if len(ocid) <= 28:
-        return ocid
-    return f"{ocid[:20]}...{ocid[-6:]}"
 
 
 @dataclass
@@ -202,36 +153,12 @@ def push_env_secret(
     if dry_run:
         return summary
 
-    env_b64 = base64.b64encode(raw_bytes).decode("ascii")
-    cmd = build_oci_update_command(resolved_oci, target_ocid, env_b64, stage=stage)
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "Unknown OCI CLI error").strip()
-        raise RuntimeError(f"OCI secret update failed: {err}")
-
-    try:
-        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
-    except json.JSONDecodeError:
-        payload = {}
-
-    data = payload.get("data", {}) if isinstance(payload, dict) else {}
-    raw_ver = data.get("current-version-number")
-    summary.version_number = raw_ver if isinstance(raw_ver, int) else None
-    raw_state = data.get("lifecycle-state")
-    summary.lifecycle_state = raw_state if isinstance(raw_state, str) else None
+    upload = upload_vault_secret_bytes(raw_bytes, target_ocid, resolved_oci, stage=stage)
+    summary.version_number = upload.version_number
+    summary.lifecycle_state = upload.lifecycle_state
 
     if restart_vm:
-        if not _SSH_HOST_RE.fullmatch(ssh_host):
-            raise ValueError(f"Invalid SSH host format: {ssh_host!r}")
-        ssh_proc = subprocess.run(
-            ["ssh", ssh_host, "sudo systemctl restart zerodha-agent"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if ssh_proc.returncode != 0:
-            err = (ssh_proc.stderr or ssh_proc.stdout or "Unknown SSH error").strip()
-            raise RuntimeError(f"VM service restart failed: {err}")
+        run_vm_ssh_command(ssh_host, "sudo systemctl restart zerodha-agent")
         summary.vm_restarted = True
 
     return summary
