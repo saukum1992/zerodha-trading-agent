@@ -235,7 +235,13 @@ Once activated, run `python trade.py <command>`.
    - On your local machine (`REDIRECT_URL=http://127.0.0.1[:port]`), the callback server intercepts `request_token` automatically.
    - On a cloud VM behind **Tailscale Serve** (`REDIRECT_URL=https://<node>.<tailnet>.ts.net`, `CALLBACK_BIND_HOST=127.0.0.1`, `CALLBACK_BIND_PORT=8765`), both `get_kite_client()` and `TelegramAuthController` (on `/login`, `08:50` IST reminder, or `TokenException`) open the temporary listener so tapping the Telegram link on your phone or laptop captures `request_token` automatically with **zero copy-pasting**.
 5. **Remote / Mobile / Headless fallback**: Paste the redirected URL (or `request_token`) into **either** the terminal prompt **or** Telegram as `/login <redirected_url_or_token>` (whichever arrives first wins). Standalone pasted redirect URLs (`http://...request_token=...`) are also accepted, while unrecognized slash commands or messages (e.g., `/logon ...`) are strictly rejected with an error reply listing supported commands. The agent extracts `request_token`, writes `access_token.txt` atomically, and confirms via Telegram.
-6. **Pre-Market Reminder & Mid-Session Recovery**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, and automatically pauses trading cycles on `TokenException` until you refresh the session via `/login <redirected_url_or_token>` without triggering the 3-strike supervisor halt.
+6. **Pre-Market Reminder, Mid-Session Recovery & Remote Commands**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, pauses trading cycles on `TokenException` until `/login` completes without triggering the 3-strike supervisor halt, and responds to Telegram remote controls:
+   - `/status` — Local strategy status, budget, and persistent halt state.
+   - `/portfolio` — **Live Zerodha account feed** (Demat holdings, equity margins, cash, and open positions) **irrespective of PAPER or LIVE mode**.
+   - `/log` (or `/log 0` / `/log <n>`) — Sends the last `n` lines of the secret-redacted running log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to the last **10** lines, capped at 50).
+   - `/kill` (or `/stop` / `/halt`) — Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`) so even `systemd` restarts stay halted while keeping `/portfolio`, `/log`, `/status`, `/login`, `/resume`, and `/help` responsive. (In Intraday mode, also squares off open MIS positions and cancels pending MIS orders.)
+   - `/resume` — Clears the persistent `/kill` halt lock and resumes trading cycles.
+   - `/help` — Shows the full Telegram command reference (`SUPPORTED_COMMANDS_HTML`); `/login` prompts also show automatic Tailscale Serve HTTPS / localhost zero-paste instructions alongside the manual fallback.
 
 ---
 

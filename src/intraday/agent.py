@@ -9,6 +9,15 @@ from typing import Any
 import pytz
 
 from src.common import config
+from src.common.agent_logger import log_event
+from src.common.alerts.remote_commands import (
+    activate_trading_halt,
+    clear_trading_halt,
+    handle_help_command,
+    handle_log_command,
+    is_trading_halted,
+    send_live_portfolio_reply,
+)
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
 from src.common.auth import TelegramAuthController, get_kite_client, is_token_exception
 from src.common.data_loader import get_historical_candles
@@ -76,6 +85,10 @@ class TradingAgent:
             mode=self.mode,
             on_authenticated=lambda new_kite: setattr(self.order_manager, "kite", new_kite),
         )
+        halted, halt_reason = is_trading_halted(self.mode)
+        if halted and self.order_manager.risk_manager is not None:
+            self.order_manager.risk_manager.kill_switch_triggered = True
+            self.order_manager.risk_manager.kill_reason = halt_reason
         self.stock_sectors = config.load_watchlist_sectors()
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.min_conviction_score = config.MIN_CONVICTION_SCORE
@@ -1723,22 +1736,36 @@ class TradingAgent:
             )
 
         lines.append("\n<b>Remote Commands:</b>")
-        lines.append("• <code>/kill</code> - Emergency square-off & halt trading")
+        lines.append("• <code>/status</code> - Refresh strategy status &amp; budget")
+        lines.append("• <code>/portfolio</code> - Live Zerodha account holdings &amp; margins")
+        lines.append("• <code>/log [n]</code> - Last <i>n</i> lines of running log (default 10)")
         lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
-        lines.append("• <code>/status</code> - Refresh current portfolio & budget")
+        lines.append("• <code>/kill</code> - Emergency square-off &amp; persistent halt")
+        lines.append("• <code>/resume</code> - Resume after <code>/kill</code>")
+        lines.append("• <code>/help</code> - Show all supported commands")
 
         self.notifier.send_message("\n".join(lines))
 
     def _handle_telegram_command(self, cmd: str) -> bool:
         """
         Handles a single incoming Telegram command.
-        Returns True if an emergency kill/square-off was triggered, False otherwise.
+        Returns True if an emergency kill/square-off halted the current cycle, False otherwise.
         Replies with an error notice on unrecognized commands/messages.
         """
         if self.auth_controller.handle_telegram_command(cmd, self.notifier):
             return False
 
-        clean_cmd = cmd.strip().lower()
+        if handle_help_command(cmd, self.notifier):
+            return False
+
+        if handle_log_command(cmd, self.notifier):
+            return False
+
+        parts = cmd.strip().split()
+        if not parts:
+            return False
+        clean_cmd = parts[0].lower().split("@", 1)[0]
+
         if clean_cmd in (
             "/kill",
             "kill",
@@ -1746,10 +1773,46 @@ class TradingAgent:
             "squareoff",
             "/stop",
             "stop",
+            "/halt",
+            "halt",
         ):
+            activate_trading_halt(self.mode, reason=f"Telegram command: {cmd}")
+            log_event(f"HALT | reason=telegram_command:{cmd}", mode=self.mode)
             self.emergency_kill_and_square_off(reason=f"Telegram Command ('{cmd}')")
+            self.notifier.send_message(
+                "🔒 <b>[PERSISTENT HALT ACTIVE]</b>\n"
+                "• Halt persists across restarts. Send <code>/resume</code> to resume trading.\n"
+                "• <code>/portfolio</code>, <code>/log</code>, and <code>/status</code> remain active."
+            )
             return True
-        if clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+
+        if clean_cmd in ("/resume", "resume", "/unhalt", "unhalt"):
+            rm = self.order_manager.risk_manager
+            if rm is not None and "daily" in str(getattr(rm, "kill_reason", "")).lower():
+                self.notifier.send_message(
+                    "⚠️ <b>[RESUME BLOCKED]</b>\n"
+                    f"• Intraday RMS daily loss lock is active: <code>{rm.kill_reason}</code>"
+                )
+                return False
+            clear_trading_halt(self.mode)
+            if rm is not None:
+                rm.kill_switch_triggered = False
+                rm.kill_reason = ""
+                rm._save_daily_state()
+            log_event(f"RESUME | reason=telegram_command:{cmd}", mode=self.mode)
+            self.notifier.send_message("▶️ <b>[TRADING RESUMED]</b>\n• Persistent halt cleared.")
+            return False
+
+        if clean_cmd in ("/portfolio", "portfolio"):
+            send_live_portfolio_reply(
+                self.order_manager.kite,
+                self.auth_controller,
+                self.notifier,
+                mode=self.mode,
+            )
+            return False
+
+        if clean_cmd in ("/status", "status"):
             self.send_status_reply()
             return False
 
@@ -1764,6 +1827,11 @@ class TradingAgent:
         for cmd in cmds:
             if self._handle_telegram_command(cmd):
                 return
+
+        halted, halt_reason = is_trading_halted(self.mode)
+        if halted and self.order_manager.risk_manager is not None:
+            self.order_manager.risk_manager.kill_switch_triggered = True
+            self.order_manager.risk_manager.kill_reason = halt_reason
 
         # If kill-switch is active, ensure all open positions are flattened first, then halt
         if self.order_manager.risk_manager.kill_switch_triggered:
@@ -1973,20 +2041,37 @@ class TradingAgent:
             f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}"
         )
         print(
-            "Telegram Remote Controls Active: Send /status to check, /login to refresh session, /kill to exit."
+            "Telegram Remote Controls Active: Send /status, /portfolio, /log, /login, /kill, /resume, or /help."
         )
         print("Press Ctrl+C to stop.\n")
 
         consecutive_errors = 0
         cycles_run = 0
+        halted_notice_printed = False
         try:
             while True:
                 self.auth_controller.check_premarket_reminder(self.notifier)
                 self.auth_controller.poll_callback(self.notifier)
 
-                if self.auth_controller.awaiting_auth:
+                halted, halt_reason = is_trading_halted(self.mode)
+                if halted or (
+                    self.order_manager.risk_manager is not None
+                    and self.order_manager.risk_manager.kill_switch_triggered
+                ):
+                    if self.active_positions:
+                        self.square_off_all_positions(
+                            reason=halt_reason or "Persistent Kill-Switch Active"
+                        )
+                    if not halted_notice_printed:
+                        print(
+                            f"🛑 [Agent] Trading HALTED ({halt_reason or 'Kill-Switch'}). "
+                            "Waiting for Telegram /resume..."
+                        )
+                        halted_notice_printed = True
+                elif self.auth_controller.awaiting_auth:
                     print("[Auth] Waiting for Telegram /login <url_or_token> to resume cycles...")
                 else:
+                    halted_notice_printed = False
                     try:
                         self.run_cycle(ignore_hours=ignore_hours)
                         consecutive_errors = 0
@@ -2027,8 +2112,7 @@ class TradingAgent:
                     self.auth_controller.poll_callback(self.notifier)
                     cmds = self.notifier.poll_commands()
                     for cmd in cmds:
-                        if self._handle_telegram_command(cmd):
-                            return
+                        self._handle_telegram_command(cmd)
         except KeyboardInterrupt:
             print("\n[Agent] Stopped by user.")
         finally:

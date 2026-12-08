@@ -186,6 +186,19 @@ sequenceDiagram
         else Clean Cycle
             Supervisor->>Supervisor: consecutive_errors = 0
         end
+        alt Telegram Remote Control Command
+            User->>Telegram: /kill | /resume | /portfolio | /log [n] | /status | /help
+            alt /kill
+                Telegram->>Agent: Persist trading_halt_<mode>.json & Pause Cycles
+            else /resume
+                Telegram->>Agent: Clear Halt Lock & Resume Cycles
+            else /portfolio
+                Telegram->>Kite: Fetch Live Profile, Margins, Holdings & Positions
+                Kite-->>Telegram: Reply Live Account Feed (PAPER or LIVE)
+            else /log [n] (0 -> last 10)
+                Telegram->>Agent: Read Last n Lines of agent_YYYY-MM-DD.log (Redacted)
+            end
+        end
     end
 ```
 
@@ -323,7 +336,7 @@ graph TD
         PreTrade["pre_trade.py (PreTradeValidator & OrderIntent)"]
         OrderManager["order_manager.py (Kite Order Gateway)"]
         News["news/ (Google News RSS & NSE Disclosures)"]
-        Alerts["alerts/ (Telegram Bot & Remote Controls)"]
+        Alerts["alerts/ (Telegram Bot, Persistent /kill & /resume, Live /portfolio, /log [n])"]
     end
 
     subgraph IntradayDomain ["src.intraday (Intraday MIS Engine)"]

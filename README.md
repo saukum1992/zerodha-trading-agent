@@ -59,7 +59,7 @@ zerodha-trading-agent/
     │   ├── events.py           # RBI MPC calendar, budget dates, NFO expiry cache
     │   ├── order_manager.py    # Universal Kite order execution gateway & tick snapping
     │   ├── news/               # Google News RSS sentiment analyzer & direct NSE disclosures
-    │   └── alerts/             # Telegram notification alerts and remote control handler
+    │   └── alerts/             # Telegram alerts, persistent /kill & /resume halt, live /portfolio, /log [n] & /login controls
     ├── intraday/               # ⚡ Dedicated Intraday (MIS) Source Code
     │   ├── agent.py            # IntradayTradingAgent (15m continuous loop, 15:15 square-off)
     │   ├── strategies.py       # Multi-factor ensemble (SuperTrend, EMA Crossover, RSI)
@@ -107,7 +107,18 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |
 | `python trade.py alert` | Tests Telegram bot connectivity and sends a status report message |
-| `python -m unittest discover tests` | Runs the full automated test suite (132 tests: safety guards, RMS, and swing momentum backtester) |
+| `python -m unittest discover tests` | Runs the full automated test suite (safety guards, RMS, remote commands, and swing momentum backtester) |
+
+### 📲 Telegram Remote Control Commands (While `trade.py live` Is Running)
+| Command | Action |
+|---|---|
+| `/status` | Strategy status, segregated budget, open strategy positions, and halt state |
+| `/portfolio` | Live Zerodha account feed (Demat holdings, equity margins, cash, and net positions) irrespective of `PAPER` or `LIVE` mode |
+| `/log [n]` | Last `n` lines of the secret-redacted running agent log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to last **10** lines, max 50) |
+| `/login [url_or_token]` | Sends clickable Kite login link (auto-captured via Tailscale Serve / localhost) or completes session from pasted URL/token |
+| `/kill` | Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`, survives `systemd`/VM restarts; squares off MIS in Intraday) while keeping query/login commands active |
+| `/resume` | Clears the persistent `/kill` halt lock and resumes trading cycles |
+| `/help` | Shows all supported Telegram commands and usage |
 
 ---
 

@@ -21,6 +21,14 @@ from src.common.agent_logger import (
     install_crash_and_signal_handlers,
     log_event,
 )
+from src.common.alerts.remote_commands import (
+    activate_trading_halt,
+    clear_trading_halt,
+    handle_help_command,
+    handle_log_command,
+    is_trading_halted,
+    send_live_portfolio_reply,
+)
 from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
 from src.common.auth import TelegramAuthController, is_token_exception
 from src.common.data_loader import get_historical_candles
@@ -112,6 +120,10 @@ class SwingTradingEngine:
         self.sector_map = config.load_watchlist_sectors()
         self.kill_switch_triggered = False
         self.kill_reason = ""
+        halted, halt_reason = is_trading_halted(self.mode)
+        if halted:
+            self.kill_switch_triggered = True
+            self.kill_reason = halt_reason
         self._reg_feed_alert_timestamps: dict[str, float] = {}
         self._foreign_gtt_alert_dates: dict[str, str] = {}
 
@@ -1170,9 +1182,13 @@ class SwingTradingEngine:
             return []
 
         # 2. Daily Loss / Kill-Switch Gate
+        halted, halt_reason = is_trading_halted(self.mode)
+        if halted:
+            self.kill_switch_triggered = True
+            self.kill_reason = halt_reason
         loss_ok, loss_msg = self.check_swing_daily_loss()
         if not loss_ok or self.kill_switch_triggered:
-            print(f"[Swing Kill-Switch] Entry blocked: {loss_msg or self.kill_reason}")
+            print(f"[Swing Kill-Switch] Entry blocked: {self.kill_reason or loss_msg}")
             return []
 
         # 3. Market Regime Gate (Longs must be permitted; fails closed on error)
@@ -1485,6 +1501,23 @@ class SwingTradingEngine:
           3. Deploys available segregated capital into top qualified setups
         """
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        halted, halt_reason = is_trading_halted(self.mode)
+        if halted or self.kill_switch_triggered:
+            self.kill_switch_triggered = True
+            reason_text = halt_reason or self.kill_reason or "Telegram /kill halt active"
+            print(f"\n🛑 [SWING HALTED] All trading activities paused: {reason_text}")
+            return {
+                "timestamp": now_str,
+                "mode": self.mode,
+                "status": "halted",
+                "reason": reason_text,
+                "closed_trades": [],
+                "candidates_found": 0,
+                "new_entries": [],
+                "deployed_capital": self.portfolio_mgr.get_deployed_capital(),
+                "available_budget": self.portfolio_mgr.get_available_budget(),
+            }
+
         print(f"\n{'#' * 75}")
         print(f"🚀 [SWING CYCLE STARTED] Mode: {self.mode} | Time: {now_str}")
         print(
@@ -1548,18 +1581,25 @@ class SwingTradingEngine:
         deployed = self.portfolio_mgr.get_deployed_capital()
         avail = self.portfolio_mgr.get_available_budget()
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        halted, halt_reason = is_trading_halted(self.mode)
+        state_label = (
+            f"🛑 HALTED ({halt_reason or self.kill_reason or '/kill'})"
+            if (halted or self.kill_switch_triggered)
+            else "🟢 ACTIVE"
+        )
 
         lines = [
-            "💼 <b>[SWING PORTFOLIO STATUS]</b>",
+            "💼 <b>[SWING STRATEGY STATUS]</b>",
             f"• <b>Time</b>: <code>{now_str}</code>",
+            f"• <b>Agent State</b>: <code>{state_label}</code>",
             f"• <b>Mode</b>: <code>{self.mode}</code> (CNC Delivery)",
             f"• <b>Budget</b>: <code>₹{self.portfolio_mgr.capital_budget:,.2f}</code>",
             f"• <b>Deployed</b>: <code>₹{deployed:,.2f}</code>",
             f"• <b>Available</b>: <code>₹{avail:,.2f}</code>",
-            f"• <b>Holdings ({len(portfolio)}/{self.portfolio_mgr.max_positions})</b>:",
+            f"• <b>Strategy Positions ({len(portfolio)}/{self.portfolio_mgr.max_positions})</b>:",
         ]
         if not portfolio:
-            lines.append("  <i>No active swing holdings currently open.</i>")
+            lines.append("  <i>No active swing strategy positions open.</i>")
         else:
             for sym, pos in portfolio.items():
                 qty = pos.get("quantity", 0)
@@ -1568,28 +1608,74 @@ class SwingTradingEngine:
                 lines.append(f"  • <b>{sym}</b>: {qty} qty @ ₹{ep:,.2f} (SL: ₹{sl:,.2f})")
 
         lines.append("\n<b>Remote Commands:</b>")
-        lines.append("• <code>/status</code> - Refresh swing portfolio &amp; budget")
+        lines.append("• <code>/status</code> - Strategy status, budget &amp; halt state")
+        lines.append("• <code>/portfolio</code> - Live Zerodha account holdings &amp; margins")
+        lines.append("• <code>/log [n]</code> - Last <i>n</i> lines of running log (default 10)")
         lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
-        lines.append("• <code>/kill</code> - Stop continuous swing loop")
+        lines.append("• <code>/kill</code> - Halt all trading activities persistently")
+        lines.append("• <code>/resume</code> - Resume trading after <code>/kill</code>")
+        lines.append("• <code>/help</code> - Show all supported commands")
 
         send_telegram_alert("\n".join(lines))
 
     def _handle_telegram_command(self, cmd: str, notifier: Any) -> bool:
         """
         Handles a single incoming Telegram command.
-        Returns True if the loop should stop (/kill, /stop), False otherwise.
+        Returns True only if the loop must exit, False otherwise (/kill pauses persistently).
         Replies with an error notice on unrecognized commands/messages.
         """
         if self.auth_controller.handle_telegram_command(cmd, notifier):
             return False
 
-        clean_cmd = cmd.strip().lower()
-        if clean_cmd in ("/kill", "kill", "/stop", "stop"):
-            log_event(f"SHUTDOWN | reason=telegram_command:{cmd}", mode=self.mode)
-            print(f"\n[Swing Agent] Received Telegram command '{cmd}'. Gracefully stopping loop.")
-            send_telegram_alert("🛑 [Swing Agent] Continuous loop stopped via Telegram command.")
-            return True
-        if clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+        if handle_help_command(cmd, notifier):
+            return False
+
+        if handle_log_command(cmd, notifier):
+            return False
+
+        parts = cmd.strip().split()
+        if not parts:
+            return False
+        clean_cmd = parts[0].lower().split("@", 1)[0]
+
+        if clean_cmd in ("/kill", "kill", "/stop", "stop", "/halt", "halt"):
+            reason = f"Telegram command:{cmd}"
+            activate_trading_halt(self.mode, reason=reason)
+            self.kill_switch_triggered = True
+            self.kill_reason = reason
+            log_event(f"HALT | reason={reason}", mode=self.mode)
+            print(
+                f"\n🛑 [Swing Agent] Received '{cmd}'. All trading activities halted persistently."
+            )
+            notifier.send_message(
+                "🛑 <b>[TRADING HALTED]</b>\n"
+                "• All trading activities are now <b>stopped persistently</b> (even across restarts).\n"
+                "• Send <code>/resume</code> to resume trading.\n"
+                "• <code>/portfolio</code>, <code>/log</code>, and <code>/status</code> remain active."
+            )
+            return False
+
+        if clean_cmd in ("/resume", "resume", "/unhalt", "unhalt"):
+            was_halted = clear_trading_halt(self.mode)
+            self.kill_switch_triggered = False
+            self.kill_reason = ""
+            log_event(f"RESUME | reason=telegram_command:{cmd}", mode=self.mode)
+            print("\n▶️ [Swing Agent] Trading halt cleared via Telegram. Resuming cycles.")
+            status_note = (
+                "Persistent halt cleared. Trading cycles will resume."
+                if was_halted
+                else "No persistent halt was active; trading cycles are active."
+            )
+            notifier.send_message(f"▶️ <b>[TRADING RESUMED]</b>\n• {status_note}")
+            return False
+
+        if clean_cmd in ("/portfolio", "portfolio"):
+            send_live_portfolio_reply(
+                self.order_mgr.kite, self.auth_controller, notifier, mode=self.mode
+            )
+            return False
+
+        if clean_cmd in ("/status", "status"):
             self.send_status_reply()
             return False
 
@@ -1648,7 +1734,7 @@ class SwingTradingEngine:
             f"   Capital Budget: ₹{self.portfolio_mgr.capital_budget:,.2f} | Max Concurrent Slots: {self.portfolio_mgr.max_positions}"
         )
         print(
-            "   Telegram Remote Controls Active: Send /status for holdings, /login to refresh session, /kill to exit."
+            "   Telegram Remote Controls Active: Send /status, /portfolio, /log, /login, /kill, /resume, or /help."
         )
         print("   Press Ctrl+C to stop.")
         print("=" * 80 + "\n")
@@ -1657,17 +1743,28 @@ class SwingTradingEngine:
         cycles_run = 0
         last_heartbeat_ts = time.time()
         last_scan_hhmm = datetime.now(IST).strftime("%H:%M")
+        halted_notice_printed = False
 
         try:
             while True:
                 self.auth_controller.check_premarket_reminder(notifier)
                 self.auth_controller.poll_callback(notifier)
 
-                if self.auth_controller.awaiting_auth:
+                halted, halt_reason = is_trading_halted(self.mode)
+                if halted or self.kill_switch_triggered:
+                    self.kill_switch_triggered = True
+                    if not halted_notice_printed:
+                        print(
+                            f"🛑 [Swing Agent] Trading HALTED ({halt_reason or self.kill_reason}). "
+                            "Send Telegram /resume to resume trading."
+                        )
+                        halted_notice_printed = True
+                elif self.auth_controller.awaiting_auth:
                     print(
                         "[Auth] Waiting for Telegram /login <url_or_token> to resume swing cycles..."
                     )
                 else:
+                    halted_notice_printed = False
                     try:
                         self.run_cycle(ignore_hours=ignore_hours)
                         last_scan_hhmm = datetime.now(IST).strftime("%H:%M")

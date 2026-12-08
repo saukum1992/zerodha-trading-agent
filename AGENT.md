@@ -241,7 +241,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
    * `src.common.pre_trade`: Institutional `PreTradeValidator` and `OrderIntent` separating signals from execution.
    * `src.common.order_manager`: Universal Kite order gateway (tick snapping, order polling, SL-limit, independent slot cap).
    * `src.common.news`: Google News RSS sentiment analyzer and direct NSE disclosures API.
-   * `src.common.alerts`: Telegram notification alerts, strict remote command parsing (`/status`, `/login`, `/kill`) with redacted error replies for unrecognized messages, and `wait_for_login_token()`.
+   * `src.common.alerts`: Telegram notification alerts, shared remote command handlers (`src.common.alerts.remote_commands`) supporting persistent `/kill` & `/resume` halt lockfiles (`data/trading_halt_<mode>.json` surviving restarts), live Zerodha `/portfolio` account feed (holdings, margins, positions in both PAPER and LIVE modes), secret-redacted `/log [n]` tailing (default/`0` = last 10 lines), `/status`, `/help` command reference, Tailscale-aware `/login` prompts with automatic callback guidance + fallback instructions, strict `/login` parsing with redacted error replies, and `wait_for_login_token()`.
 
 4. **`terraform/oci` (Infrastructure-as-Code)**:
    * Single-folder Terraform stack provisioning an OCI Always Free Ubuntu VM (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex`), VCN/subnet/security list (stateless UDP `41641` for Tailscale), Always Free `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal Dynamic Group/IAM Policy, and `cloud-init` (`Asia/Kolkata` timezone, 2 GB swapfile, Tailscale `--accept-dns=false --ssh` + `tailscale serve --bg 8765`, RAM-only Vault `.env` loader, `zerodha-agent.service`).

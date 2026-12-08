@@ -322,6 +322,27 @@ class TelegramNotifier:
 
         return False, ""
 
+    SUPPORTED_COMMANDS_HTML = (
+        "<b>Supported Commands:</b>\n"
+        "• <code>/status</code> — Strategy status, budget &amp; halt state\n"
+        "• <code>/portfolio</code> — Live Zerodha holdings, margins &amp; positions\n"
+        "• <code>/log [n]</code> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
+        "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite login\n"
+        "• <code>/kill</code> (or <code>/stop</code>) — Halt all trading activities persistently\n"
+        "• <code>/resume</code> — Resume trading after <code>/kill</code>\n"
+        "• <code>/help</code> — Show this command reference"
+    )
+
+    def send_help_reply(self) -> bool:
+        """Sends the full Telegram remote command reference to the user."""
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        msg = (
+            f"🤖 <b>[ZERODHA AGENT COMMANDS]</b>\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n\n"
+            f"{self.SUPPORTED_COMMANDS_HTML}"
+        )
+        return self.send_message(msg)
+
     def send_unrecognized_command_error(self, raw_command: str) -> bool:
         """
         Replies to Telegram when an unidentified command or message is received.
@@ -337,27 +358,42 @@ class TelegramNotifier:
         msg = (
             f"⚠️ <b>[UNRECOGNIZED COMMAND]</b>\n"
             f"• <b>Received</b>: <code>{safe_preview}</code>\n\n"
-            f"<b>Supported Commands:</b>\n"
-            f"• <code>/status</code> (or <code>/portfolio</code>) — Portfolio &amp; budget status\n"
-            f"• <code>/login &lt;redirect_url_or_token&gt;</code> — Refresh Zerodha Kite session\n"
-            f"• <code>/kill</code> (or <code>/stop</code>) — Stop continuous loop"
+            f"{self.SUPPORTED_COMMANDS_HTML}"
         )
         return self.send_message(msg)
 
     def send_login_prompt(
         self, login_url: str, reason: str = "Zerodha authentication required"
     ) -> bool:
-        """Sends the Zerodha Kite OAuth login URL and reply instructions to Telegram."""
+        """Sends the Zerodha Kite OAuth login URL and current auto-capture/fallback steps."""
         safe_reason = html.escape(str(reason))
         safe_url = html.escape(str(login_url), quote=True)
+        redirect_url = str(getattr(config, "REDIRECT_URL", "http://127.0.0.1") or "").strip()
+        safe_redirect = html.escape(redirect_url)
         now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        if ".ts.net" in redirect_url.lower() or redirect_url.lower().startswith("https://"):
+            auto_hint = (
+                f"1. Ensure <b>Tailscale VPN is On</b> on your phone/laptop.\n"
+                f"2. Tap the login link above &amp; complete Zerodha 2FA.\n"
+                f"3. Your browser will redirect to <code>{safe_redirect}</code> and "
+                f"complete login automatically (zero copy-pasting)."
+            )
+        else:
+            auto_hint = (
+                f"1. Tap the login link above &amp; complete Zerodha 2FA.\n"
+                f"2. If running locally, redirecting to <code>{safe_redirect}</code> "
+                f"captures the session automatically."
+            )
         msg = (
             f"🔐 <b>[ZERODHA LOGIN REQUIRED]</b>\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n"
             f"• <b>Reason</b>: {safe_reason}\n"
             f'• <b>Login Link</b>: <a href="{safe_url}">Tap here to open Zerodha Kite login</a>\n'
             f"• <b>URL</b>: <code>{safe_url}</code>\n\n"
-            f"After completing 2FA, copy the redirected URL (<code>127.0.0.1/?...&amp;request_token=...</code>) and reply:\n"
+            f"<b>Automatic Login:</b>\n"
+            f"{auto_hint}\n\n"
+            f"<b>Fallback (if auto-redirect didn't reach the VM):</b>\n"
+            f"Copy the redirected URL containing <code>request_token=...</code> and reply:\n"
             f"<code>/login &lt;paste_redirect_url_or_token&gt;</code>\n"
             f"<i>(Or paste the redirected URL directly.)</i>"
         )

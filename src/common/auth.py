@@ -736,5 +736,31 @@ class TelegramAuthController:
         return True
 
 
+def get_active_kite_client(preferred_client: Any = None) -> Any | None:
+    """
+    Returns an authenticated KiteConnect client without triggering interactive login.
+    Checks preferred_client, cached singleton, or today's access_token.txt file.
+    """
+    global _cached_kite_client
+    if preferred_client is not None:
+        return preferred_client
+    if _cached_kite_client is not None:
+        return _cached_kite_client
+    if not config.API_KEY or not is_token_valid(config.TOKEN_FILE_PATH):
+        return None
+    try:
+        access_token = config.TOKEN_FILE_PATH.read_text(encoding="utf-8").strip()
+        if not access_token:
+            return None
+        from kiteconnect import KiteConnect
+
+        kite = KiteConnect(api_key=config.API_KEY)
+        kite.set_access_token(access_token)
+        _cached_kite_client = kite
+        return _cached_kite_client
+    except Exception:
+        return None
+
+
 if __name__ == "__main__":
     get_kite_client()

@@ -77,6 +77,7 @@ PATCH_TARGETS = [
     ("src.swing.run_backtest.DATA_DIR", lambda p: p / "backtest" / "swing"),
     ("src.common.config.TOKEN_FILE_PATH", lambda p: p / "access_token.txt"),
     ("src.common.agent_logger.LOGS_DIR", lambda p: p / "logs"),
+    ("src.common.alerts.remote_commands.DATA_DIR", lambda p: p),
 ]
 
 
@@ -116,7 +117,9 @@ def isolated_test_context() -> Generator[Path, None, None]:
         populate_isolated_dir(temp_path)
 
         patchers = [patch(target, transform(temp_path)) for target, transform in PATCH_TARGETS]
-        patchers.extend(patch(target, side_effect=_blocked_network) for target in NETWORK_PATCH_TARGETS)
+        patchers.extend(
+            patch(target, side_effect=_blocked_network) for target in NETWORK_PATCH_TARGETS
+        )
         patchers.extend(patch(target, side_effect=_blocked_auth) for target in AUTH_PATCH_TARGETS)
         patchers.append(patch("src.common.auth._cached_kite_client", None))
         for p in patchers:
