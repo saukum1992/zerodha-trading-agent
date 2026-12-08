@@ -92,10 +92,13 @@ def read_tailscale_auth_key(
         raw_key = key_file.read_text(encoding="utf-8")
     elif use_stdin:
         raw_key = sys.stdin.read()
-    elif os.environ.get("TAILSCALE_AUTH_KEY", "").strip():
+    elif "TAILSCALE_AUTH_KEY" in os.environ:
         raw_key = os.environ["TAILSCALE_AUTH_KEY"]
     elif sys.stdin.isatty():
-        raw_key = getpass.getpass("Tailscale Auth Key (hidden): ")
+        try:
+            raw_key = getpass.getpass("Tailscale Auth Key (hidden): ")
+        except EOFError as exc:
+            raise ValueError("Tailscale auth key input is empty or aborted.") from exc
     else:
         raise ValueError(
             "No Tailscale auth key provided. Use `--key-file`, `--stdin`, "
@@ -104,12 +107,15 @@ def read_tailscale_auth_key(
 
     cleaned = raw_key.strip()
     if not cleaned:
-        raise ValueError("Tailscale auth key is empty.")
-    if not allow_any_key and not cleaned.startswith("tskey-auth-"):
-        raise ValueError(
-            "Tailscale auth key does not start with `tskey-auth-`. "
-            "Pass `--allow-any-key` if using another key format."
-        )
+        raise ValueError("Tailscale auth key cannot be empty or whitespace-only.")
+    if any(ch.isspace() for ch in cleaned):
+        raise ValueError("Tailscale auth key cannot contain whitespace characters.")
+    if not allow_any_key:
+        if not cleaned.startswith("tskey-auth-") or len(cleaned) <= len("tskey-auth-"):
+            raise ValueError(
+                "Tailscale auth key must start with `tskey-auth-` and include the token "
+                "value. Pass `--allow-any-key` if using another key format."
+            )
     return cleaned
 
 

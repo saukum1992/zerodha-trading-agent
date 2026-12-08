@@ -111,6 +111,8 @@ def upload_vault_secret_bytes(
     stage: str = "CURRENT",
 ) -> SecretUploadResult:
     """Base64-encode raw bytes and create a new OCI Vault secret version."""
+    if not raw_bytes or not raw_bytes.strip():
+        raise ValueError("Vault secret payload cannot be empty or whitespace-only.")
     content_b64 = base64.b64encode(raw_bytes).decode("ascii")
     cmd = build_oci_update_command(oci_bin, secret_ocid, content_b64, stage=stage)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)

@@ -6,6 +6,7 @@ import base64
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -14,9 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from tests._isolation import IsolatedTestCase
 
-_SCRIPT_PATH = (
-    Path(__file__).resolve().parents[1] / "scripts" / "push_tailscale_secret.py"
-)
+_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "push_tailscale_secret.py"
 
 
 def _load_push_tailscale_secret() -> ModuleType:
@@ -164,3 +163,134 @@ class TestPushTailscaleSecret(IsolatedTestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn("tskey-auth-", stderr_buf.getvalue())
+
+    def test_rejects_empty_stdin_file_env_and_interactive_prompt(self) -> None:
+        mod = _load_push_tailscale_secret()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            tfvars_path = tmp / "terraform.tfvars"
+            tfvars_path.write_text(
+                'tailscale_auth_key_secret_ocid = "ocid1.vaultsecret.oc1.ap-mumbai-1.ts123456"\n',
+                encoding="utf-8",
+            )
+            empty_file = tmp / "empty.key"
+            empty_file.write_text("   \n\t", encoding="utf-8")
+
+            # 1. Empty / whitespace stdin
+            for bad_stdin in ("", "   \n"):
+                stderr_buf = io.StringIO()
+                with (
+                    patch("sys.stdin", io.StringIO(bad_stdin)),
+                    patch("sys.stderr", stderr_buf),
+                    patch("subprocess.run") as run_mock,
+                ):
+                    code = mod.main(
+                        [
+                            "--stdin",
+                            "--allow-any-key",
+                            "--tfvars",
+                            str(tfvars_path),
+                            "--oci-bin",
+                            "oci",
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                self.assertIn("cannot be empty", stderr_buf.getvalue())
+                run_mock.assert_not_called()
+
+            # 2. Empty / whitespace key file
+            stderr_buf = io.StringIO()
+            with patch("sys.stderr", stderr_buf), patch("subprocess.run") as run_mock:
+                code = mod.main(
+                    [
+                        "--key-file",
+                        str(empty_file),
+                        "--allow-any-key",
+                        "--tfvars",
+                        str(tfvars_path),
+                        "--oci-bin",
+                        "oci",
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("cannot be empty", stderr_buf.getvalue())
+            run_mock.assert_not_called()
+
+            # 3. Empty TAILSCALE_AUTH_KEY environment variable
+            stderr_buf = io.StringIO()
+            fake_stdin = MagicMock()
+            fake_stdin.isatty.return_value = False
+            with (
+                patch.dict(os.environ, {"TAILSCALE_AUTH_KEY": "   "}, clear=False),
+                patch("sys.stdin", fake_stdin),
+                patch("sys.stderr", stderr_buf),
+                patch("subprocess.run") as run_mock,
+            ):
+                code = mod.main(
+                    [
+                        "--allow-any-key",
+                        "--tfvars",
+                        str(tfvars_path),
+                        "--oci-bin",
+                        "oci",
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("cannot be empty", stderr_buf.getvalue())
+            run_mock.assert_not_called()
+
+            # 4. Empty interactive prompt (Enter without typing or EOF)
+            tty_stdin = MagicMock()
+            tty_stdin.isatty.return_value = True
+            for prompt_side_effect in ([""], EOFError()):
+                stderr_buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, {}, clear=False),
+                    patch("sys.stdin", tty_stdin),
+                    patch("getpass.getpass", side_effect=prompt_side_effect),
+                    patch("sys.stderr", stderr_buf),
+                    patch("subprocess.run") as run_mock,
+                ):
+                    os.environ.pop("TAILSCALE_AUTH_KEY", None)
+                    code = mod.main(
+                        [
+                            "--tfvars",
+                            str(tfvars_path),
+                            "--oci-bin",
+                            "oci",
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                self.assertIn("empty", stderr_buf.getvalue())
+                run_mock.assert_not_called()
+
+            # 5. Bare prefix without token body & embedded whitespace
+            for bad_key in ("tskey-auth-", "tskey-auth-part1 part2"):
+                stderr_buf = io.StringIO()
+                with (
+                    patch("sys.stdin", io.StringIO(bad_key)),
+                    patch("sys.stderr", stderr_buf),
+                    patch("subprocess.run") as run_mock,
+                ):
+                    code = mod.main(
+                        [
+                            "--stdin",
+                            "--tfvars",
+                            str(tfvars_path),
+                            "--oci-bin",
+                            "oci",
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                run_mock.assert_not_called()
+
+    def test_upload_vault_secret_bytes_rejects_empty_payload(self) -> None:
+        mod = _load_push_tailscale_secret()
+        with patch("subprocess.run") as run_mock:
+            with self.assertRaises(ValueError):
+                mod.upload_vault_secret_bytes(
+                    b"   \n",
+                    "ocid1.vaultsecret.oc1.ap-mumbai-1.ts123456",
+                    "oci",
+                )
+        run_mock.assert_not_called()
