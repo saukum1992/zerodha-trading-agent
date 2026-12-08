@@ -189,7 +189,9 @@ def run_swing_backtest_cli(
     print(f"Compound Annual Growth Rate: {result.get('cagr_pct', 0.0):.2f}% CAGR (Pre-Tax)")
     post_xirr = result.get("post_tax_xirr_pct", 0.0)
     post_xirr_sign = "+" if post_xirr >= 0 else ""
-    print(f"Post-Tax Annualized XIRR   : {post_xirr_sign}{post_xirr:.2f}% XIRR (20% STCG Section 111A)")
+    print(
+        f"Post-Tax Annualized XIRR   : {post_xirr_sign}{post_xirr:.2f}% XIRR (20% STCG Section 111A)"
+    )
     print(f"Max Underwater Duration    : {result.get('max_underwater_days', 0)} calendar days")
     print(
         f"Max Consecutive W / L      : {result.get('max_consecutive_wins', 0)} wins / {result.get('max_consecutive_losses', 0)} losses"
@@ -256,6 +258,47 @@ def run_swing_backtest_cli(
         print("No completed swing trades generated in this historical period.")
 
     return result
+
+
+def _build_swing_portfolio_backtester(
+    init_cap: float,
+    strat: str,
+    trail_profit_hurdle: float | None = None,
+) -> SwingPortfolioBacktester:
+    """Builds a SwingPortfolioBacktester synchronized with config.toml swing governance."""
+    hurdle = (
+        float(trail_profit_hurdle)
+        if trail_profit_hurdle is not None
+        else float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04))
+    )
+    return SwingPortfolioBacktester(
+        initial_capital=init_cap,
+        max_open_positions=int(config.SWING_MAX_POSITIONS),
+        max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
+        max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
+        max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
+        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
+        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
+        trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
+        trail_requires_profit_pct=hurdle,
+        stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
+        target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
+        target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
+        min_adx=float(config.SWING_MIN_ADX),
+        min_rvol=float(config.SWING_MIN_RVOL),
+        partial_ratio=0.50,
+        use_partial_profit=True,
+        max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
+        max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
+        sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
+        sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
+        regime_mode=str(getattr(config, "SWING_REGIME_MODE", "HYBRID_VOL_SMA200")).upper(),
+        vol_threshold_pct=float(getattr(config, "SWING_REGIME_VOL_THRESHOLD_PCT", 18.0)),
+        high_vol_cap_pct=float(getattr(config, "SWING_REGIME_HIGH_VOL_CAP_PCT", 22.0)),
+        weak_size_mult=float(getattr(config, "SWING_REGIME_WEAK_SIZE_MULT", 0.50)),
+        compound_sizing=bool(getattr(config, "SWING_COMPOUND_SIZING", False)),
+        strategy_type=strat,
+    )
 
 
 def run_swing_portfolio_backtest_cli(
@@ -352,33 +395,10 @@ def run_swing_portfolio_backtest_cli(
     )
 
     # 4. Run Shared-Capital Simulation on Out-of-Sample Test Data
-    trail_profit_hurdle = (
-        float(trail_requires_profit_pct)
-        if trail_requires_profit_pct is not None
-        else float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.05))
-    )
-    tester = SwingPortfolioBacktester(
-        initial_capital=init_cap,
-        max_open_positions=int(config.SWING_MAX_POSITIONS),
-        max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
-        max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
-        max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
-        max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
-        max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
-        trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
-        trail_requires_profit_pct=trail_profit_hurdle,
-        stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
-        target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
-        target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
-        min_adx=float(config.SWING_MIN_ADX),
-        min_rvol=float(config.SWING_MIN_RVOL),
-        partial_ratio=0.50,
-        use_partial_profit=True,
-        max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
-        max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
-        sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
-        sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
-        strategy_type=strat,
+    tester = _build_swing_portfolio_backtester(
+        init_cap=init_cap,
+        strat=strat,
+        trail_profit_hurdle=trail_requires_profit_pct,
     )
 
     try:
@@ -440,15 +460,11 @@ def run_swing_portfolio_backtest_cli(
     print(
         f"Calmar Ratio                 : {results.get('calmar_ratio', 0.0):.2f} (CAGR / Max Drawdown)"
     )
-    print(
-        f"Compound Annual Growth Rate  : {results.get('cagr_pct', 0.0):.2f}% CAGR (Pre-Tax)"
-    )
+    print(f"Compound Annual Growth Rate  : {results.get('cagr_pct', 0.0):.2f}% CAGR (Pre-Tax)")
     print(
         f"Post-Tax Annualized XIRR     : {post_xirr_sign}{post_xirr:.2f}% XIRR (20% STCG Section 111A)"
     )
-    print(
-        f"Max Underwater Duration      : {results.get('max_underwater_days', 0)} calendar days"
-    )
+    print(f"Max Underwater Duration      : {results.get('max_underwater_days', 0)} calendar days")
     print(
         f"Max Consecutive W / L        : Max {results.get('max_consecutive_wins', 0)} wins / Max {results.get('max_consecutive_losses', 0)} losses"
     )
@@ -633,29 +649,7 @@ def run_swing_strategy_comparison_cli(
 
     print("\nExecuting backtest across all 4 strategies on identical out-of-sample candles...")
     for strat in strategies:
-        tester = SwingPortfolioBacktester(
-            initial_capital=init_cap,
-            max_open_positions=int(config.SWING_MAX_POSITIONS),
-            max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
-            max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
-            max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
-            max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
-            max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
-            trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
-            trail_requires_profit_pct=float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)),
-            stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
-            target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
-            target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
-            min_adx=float(config.SWING_MIN_ADX),
-            min_rvol=float(config.SWING_MIN_RVOL),
-            partial_ratio=0.50,
-            use_partial_profit=True,
-            max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
-            max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
-            sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
-            sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
-            strategy_type=strat,
-        )
+        tester = _build_swing_portfolio_backtester(init_cap=init_cap, strat=strat)
         res = tester.run(
             watchlist_dfs,
             benchmark_df=benchmark_df,
@@ -830,7 +824,9 @@ def run_swing_rolling_wfo_cli(
     fold_metrics: list[dict[str, Any]] = []
     all_wfo_trades: list[Any] = []
 
-    print(f"\nExecuting {n_folds}-Fold Rolling Walk-Forward Backtest across timeline ({len(timeline)} bars)...")
+    print(
+        f"\nExecuting {n_folds}-Fold Rolling Walk-Forward Backtest across timeline ({len(timeline)} bars)..."
+    )
 
     for k in range(n_folds):
         test_start_idx = min_warmup + (k * fold_size)
@@ -845,29 +841,7 @@ def run_swing_rolling_wfo_cli(
         train_start_date = timeline[train_start_idx]
         train_end_date = timeline[test_start_idx - 1]
 
-        tester = SwingPortfolioBacktester(
-            initial_capital=init_cap,
-            max_open_positions=int(config.SWING_MAX_POSITIONS),
-            max_allocation_per_stock=float(config.SWING_MAX_ALLOCATION_PER_STOCK),
-            max_sector_allocation=int(config.SWING_MAX_SECTOR_POSITIONS),
-            max_conglomerate_allocation=int(config.SWING_MAX_CONGLOMERATE_POSITIONS),
-            max_portfolio_risk_pct=float(getattr(config, "SWING_MAX_PORTFOLIO_RISK_PCT", 0.08)),
-            max_daily_loss=float(getattr(config, "SWING_MAX_DAILY_LOSS", 3000.0)),
-            trail_ema_period=int(config.SWING_TRAIL_EMA_PERIOD),
-            trail_requires_profit_pct=float(getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)),
-            stop_loss_pct=float(config.SWING_STOP_LOSS_PCT),
-            target_1_pct=float(config.SWING_TAKE_PROFIT_TARGET_1),
-            target_2_pct=float(config.SWING_TAKE_PROFIT_TARGET_2),
-            min_adx=float(config.SWING_MIN_ADX),
-            min_rvol=float(config.SWING_MIN_RVOL),
-            partial_ratio=0.50,
-            use_partial_profit=True,
-            max_holding_days=int(getattr(config, "SWING_MAX_HOLDING_DAYS", 11)),
-            max_extension_pct=float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10)),
-            sector_rotation_top_n=int(getattr(config, "SWING_SECTOR_ROTATION_TOP_N", 4)),
-            sector_rotation_min_rs=float(getattr(config, "SWING_SECTOR_ROTATION_MIN_RS", 0.0)),
-            strategy_type=strat,
-        )
+        tester = _build_swing_portfolio_backtester(init_cap=init_cap, strat=strat)
 
         fold_res = tester.run(
             watchlist_dfs,

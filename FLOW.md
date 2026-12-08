@@ -233,12 +233,12 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-    subgraph SwingBudget ["0. Capital Segregation Engine"]
-        Budget["[swing] capital_budget (₹100,000 CNC)"]
+    subgraph SwingBudget ["0. Capital Segregation & Compounding Engine"]
+        Budget["[swing] capital_budget + Realized Net PnL (compound_sizing)"]
         ActivePos["swing_portfolio_{mode}.json (Active Holdings)"]
         Budget --> Deployed["Deployed Capital = Sum(Qty * BuyPrice)"]
-        Deployed --> FreeBudget["Available Swing Budget = Budget - Deployed"]
-        FreeBudget --> SlotSize["Slot Allocation: Budget / 5 (~₹20,000 / Stock)"]
+        Deployed --> FreeBudget["Available Swing Budget = Effective Budget - Deployed"]
+        FreeBudget --> SlotSize["Slot Allocation: 50% Slot Cap (2 Slots) x regime_size_mult"]
     end
 
     subgraph SwingScanner ["1. Stage 2 Daily Candle Screener"]
@@ -271,13 +271,13 @@ flowchart TD
         Qualify --> Rank["Sort Candidates by Conviction Descending"]
         Rank --> MarketOpenGate{"is_market_open() True?"}
         MarketOpenGate -->|No| BlockClock["🚫 BLOCK: Market Closed / Weekend"]
-        MarketOpenGate -->|Yes| RegimeGate{"Market Regime allow_longs True?"}
-        RegimeGate -->|No| BlockRegime["🚫 BLOCK: Macro Bearish Regime"]
-        RegimeGate -->|Yes| RiskCapGate{"Aggregate Risk <= 3% Budget?"}
+        MarketOpenGate -->|Yes| RegimeGate{"HYBRID_VOL_SMA200 Regime allow_longs?"}
+        RegimeGate -->|No| BlockRegime["🚫 BLOCK: Macro Bearish / High-Vol Regime"]
+        RegimeGate -->|Yes: 1.0x or 0.5x Mult| RiskCapGate{"Aggregate Risk <= 8% Effective Budget?"}
         RiskCapGate -->|No| BlockRisk["🚫 BLOCK: Portfolio Risk Cap Reached"]
         RiskCapGate -->|Yes| PreTradeGate{"PreTradeValidator (Sector Cap <= 2)?"}
         PreTradeGate -->|No| BlockPTV["🚫 BLOCK: Sector / RMS Veto"]
-        PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 5?"}
+        PreTradeGate -->|Yes| BudgetCheck{"Available Budget >= Slot Cost & Slots < 2?"}
         BudgetCheck -->|Yes| ExecMode{"Mode: PAPER or LIVE?"}
         ExecMode -->|PAPER| SimCNC["Simulate Fill with Tick-Snapped Slippage (BUY up) & Simulated GTT"]
         ExecMode -->|LIVE| LiveCNC["Zerodha Kite place_order: product='CNC', type='MARKET' (Record Real Fill Price & Qty)"]

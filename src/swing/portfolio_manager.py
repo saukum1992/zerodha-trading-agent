@@ -71,11 +71,16 @@ class SwingPortfolioManager:
     Guarantees strict segregation from the intraday risk budget.
     """
 
-    def __init__(self, mode: str = config.SWING_MODE):
+    def __init__(
+        self,
+        mode: str = config.SWING_MODE,
+        compound_sizing: bool = False,
+    ):
         self.mode = mode.upper()
         self.capital_budget = float(config.SWING_CAPITAL_BUDGET)
         self.max_positions = int(config.SWING_MAX_POSITIONS)
         self.max_allocation_per_stock = float(config.SWING_MAX_ALLOCATION_PER_STOCK)
+        self.compound_sizing = bool(compound_sizing)
 
         self.portfolio_file = DATA_DIR / f"swing_portfolio_{self.mode.lower()}.json"
         self.trades_file = DATA_DIR / f"swing_trades_{self.mode.lower()}.json"
@@ -130,10 +135,22 @@ class SwingPortfolioManager:
             total_invested += qty * price
         return round(total_invested, 2)
 
+    def get_effective_capital_budget(self) -> float:
+        """
+        Returns effective swing capital budget.
+        When compound_sizing is enabled, adds closed realized net PnL to base capital_budget.
+        """
+        if not self.compound_sizing:
+            return self.capital_budget
+        history = self.load_trade_history()
+        realized_pnl = sum(float(t.get("net_pnl", 0.0)) for t in history)
+        return max(0.0, round(self.capital_budget + realized_pnl, 2))
+
     def get_available_budget(self) -> float:
         """Returns remaining available budget strictly reserved for swing trades."""
         deployed = self.get_deployed_capital()
-        return max(0.0, round(self.capital_budget - deployed, 2))
+        effective = self.get_effective_capital_budget()
+        return max(0.0, round(effective - deployed, 2))
 
     def can_open_position(self, symbol: str, estimated_cost: float) -> tuple[bool, str]:
         """
@@ -162,7 +179,8 @@ class SwingPortfolioManager:
                 f"Insufficient swing budget: Required ₹{estimated_cost:,.2f} > Available ₹{available_budget:,.2f}",
             )
 
-        max_allowed_per_stock = self.capital_budget * self.max_allocation_per_stock
+        effective_budget = self.get_effective_capital_budget()
+        max_allowed_per_stock = effective_budget * self.max_allocation_per_stock
         if estimated_cost > max_allowed_per_stock:
             return (
                 False,
@@ -355,16 +373,18 @@ class SwingPortfolioManager:
             pos_copy["unrealized_pnl_pct"] = round(unrealized_pnl_pct, 2)
             positions_list.append(pos_copy)
 
-        available = max(0.0, round(self.capital_budget - deployed, 2))
+        effective_budget = self.get_effective_capital_budget()
+        available = max(0.0, round(effective_budget - deployed, 2))
         total_unrealized_pnl = round(current_market_value - deployed, 2)
 
         return {
             "mode": self.mode,
             "capital_budget": self.capital_budget,
+            "effective_capital_budget": effective_budget,
             "deployed_capital": round(deployed, 2),
             "available_budget": available,
-            "utilization_pct": round((deployed / self.capital_budget * 100.0), 2)
-            if self.capital_budget > 0
+            "utilization_pct": round((deployed / effective_budget * 100.0), 2)
+            if effective_budget > 0
             else 0.0,
             "open_positions_count": len(portfolio),
             "max_positions": self.max_positions,

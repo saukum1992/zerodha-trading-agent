@@ -202,9 +202,10 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
 * **Regulatory Cleanliness**: Zero active Critical Red Flags via direct NSE corporate announcement analysis.
 * **Pre-Trade & Risk Guardrails**:
   * **Shared Market Hours Gate**: Swing entries and exits call `is_market_open()` and fail closed on weekends / holidays.
-  * **Market Regime Validation**: Long entries permitted only when NIFTY 50 macro regime confirms `allow_longs = True`.
+  * **Market Regime Validation (`HYBRID_VOL_SMA200`)**: Evaluates `NIFTY 50` 200-SMA, 50-EMA, and 20d annualized realized volatility via `MarketRegimeDetector`. Permits full sizing above `98% × 200-SMA` (scaling by `weak_size_mult = 0.50` when 20d vol > `22%`), permits `0.50x` entries below `98% × 200-SMA` when `Close >= 50-EMA` and 20d vol `<= 18%`, and vetoes downtrends/high-vol regimes.
+  * **Compounding 50%-Slot Risk-Parity Sizing**: `SwingPortfolioManager.get_effective_capital_budget()` compounds realized closed-trade P&L when `compound_sizing = true`; `SwingTradingEngine` (`risk_pct = 0.040` for conviction $\ge 85$, `0.030` otherwise) and `SwingPortfolioBacktester` scale `slot_cap` and `risk_budget` by `regime_size_mult`.
   * **Unified PreTradeValidator**: PAPER and LIVE entries enforce sector limits (max 2 per sector) based on active swing portfolio.
-  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{capital\_budget}$ (8% default = ₹1,600 max portfolio open risk across 2 positions).
+  * **Aggregate Portfolio Open Risk Cap**: Total portfolio risk $\sum (\text{entry} - \text{stop}) \times \text{qty} \le \text{max\_portfolio\_risk\_pct} \times \text{effective\_capital\_budget}$ (8% default).
   * **Swing Daily Loss Limit & Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹1,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹1,000 per-trade risk cap, safely applying swing allocation risk limits.
 * **Real Order Fill Accounting & Paper Slippage Parity**:
@@ -217,10 +218,10 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Durable Kite GTT Stop-Loss with 4% Gap Buffer**: LIVE CNC delivery entries automatically register a durable single-trigger SELL GTT stop-loss on Kite with a configurable 4% limit buffer (`swing.gtt_limit_buffer_pct = 0.04`) to withstand overnight gap-downs (MIS stops remain 0.3%).
   * **Graceful GTT Rejection & Same-Day Settlement Defense**: If Kite rejects GTT placement on same-day (T+0) purchases, the agent retries once after a delay; if still rejected, it retains the position with status `gtt_pending`, protects it under software stop-loss check, and retries GTT placement on the next cycle, strictly preventing erroneous auto-flattening of delivery holdings.
   * **Gap-Down Software Stop-Loss**: At the start of cycle evaluation, if CMP is at or below stop price, verifies broker holdings: if 0 shares remain (GTT executed), position is closed in portfolio without placing duplicate orders; if shares remain, MARKET SELL is placed and the GTT is deleted.
-  * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
-  * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.05` / +5.0%).
-  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and updates exchange GTT trigger.
-  * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+  * **Initial Stop-Loss**: Hard $-6.0\%$ below entry (`swing.stop_loss_pct = 0.06`).
+  * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.04` / +4.0%).
+  * **Target 1 Scale-out (`+9.4%`)**: Scales out 50%, locks stop-loss to breakeven minimum, and updates exchange GTT trigger.
+  * **Target 2 Runner Profit (`+16.0%`)**: Realizes full trend target.
   * **GTT Lifecycle & Registry Isolation**: GTTs are registered in `data/gtt_registry_{mode}.json` (atomic writes) and deleted on position exit. Per-cycle reconciliation in `run_cycle` only manages agent-registered GTTs (re-arming missing stops, cancelling orphan agent GTTs, and verifying broker holdings if a GTT becomes inactive). Foreign manual GTTs are strictly preserved and never modified or deleted. The `SwingTradingEngine` constructor has zero broker side effects.
 
 ---

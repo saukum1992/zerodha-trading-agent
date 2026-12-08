@@ -123,18 +123,19 @@ The agent includes a dedicated Swing / Momentum Trend-Following engine (`src/swi
   * **Direct NSE Regulatory Clearance**: Zero Critical Red Flags (SEBI raids, CFO/auditor resignations, NCLT insolvency).
 * **Execution & Pre-Trade Risk Guardrails**:
   * **Market Hours Gate**: Evaluates `is_market_open()` across entries, exits, and cycles, strictly failing closed on weekends and outside market hours.
-  * **Macro Regime Gate**: Verifies NIFTY 50 macro regime allows long entries (`allow_longs`); fails closed on disruption.
+  * **Hybrid Volatility + 200-SMA Macro Regime Gate (`HYBRID_VOL_SMA200`)**: Permits full-sized entries above `98% × 200-SMA` (scaling to `0.50x` if 20d realized NIFTY volatility > `22%`), permits cautious `0.50x` entries below `98% × 200-SMA` only when NIFTY reclaims its `50-EMA` with calm volatility (`<= 18%`), and vetoes downtrends/high-vol regimes (`allow_longs = False`); fails closed on disruption.
+  * **Compounding Risk-Parity Sizing (50% Slot Parity)**: `SwingTradingEngine` (`risk_pct = 0.040` for conviction $\ge 85$, `0.030` otherwise) and `SwingPortfolioBacktester` (`compound_sizing = true`) scale `slot_cap` and aggregate risk budget with realized portfolio equity and `regime_size_mult`.
   * **Unified PreTradeValidator Parity**: Routes BOTH PAPER and LIVE entries through `PreTradeValidator.validate_intent` enforcing sector caps (max 2 per sector) derived from active swing holdings.
-  * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 8% of capital budget = ₹1,600 max portfolio open risk across 2 positions) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
+  * **Aggregate Portfolio Open Risk Cap**: Enforces `swing.max_portfolio_risk_pct` (default 8% of effective portfolio equity) across total open position risk $\sum (\text{entry} - \text{stop}) \times \text{qty}$.
   * **Dedicated Swing Daily Loss Kill-Switch**: Monitored via `swing.max_daily_loss` (default ₹1,000) halting entries upon breach.
   * **Segregated Live RMS**: Decoupled from intraday ₹1,000 per-trade risk cap, safely applying swing allocation risk limits.
 * **Multi-Stage Dynamic Exits & Durable GTT Protection**:
   * **Durable Kite GTT Stop-Loss with 4% Gap Buffer**: For LIVE CNC delivery entries, stop-loss orders are placed as durable Kite GTT (single-leg SELL) orders valid across trading sessions, with a configurable 4% limit execution buffer (`swing.gtt_limit_buffer_pct = 0.04`) to safely absorb overnight gap-downs without remaining unfilled (intraday MIS stops maintain 0.3%).
   * **Gap-Down Software Stop-Loss**: Evaluates CMP against the stop price at the start of each cycle. If price is at or below stop price, it checks broker net quantity first (preventing double-sell if the exchange GTT already fired), places a MARKET sell via `place_order` if held, and deletes the GTT.
-  * **Initial Stop-Loss**: Hard $-8.0\%$ below entry.
-  * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA (configurable profit hurdle via `swing.trail_requires_profit_pct`, default `0.05` / +5.0%).
-  * **Target 1 Scale-out (+15%)**: Locks stop-loss to breakeven minimum and modifies the exchange GTT trigger.
-  * **Target 2 Runner Profit (+25%)**: Realizes full trend target.
+  * **Initial Stop-Loss**: Hard $-6.0\%$ below entry.
+  * **Dynamic Trailing Stop**: Closes position if daily close falls below the rising 50-day EMA (configurable profit hurdle via `swing.trail_requires_profit_pct`, default `0.04` / +4.0%).
+  * **Target 1 Scale-out (`take_profit_target_1`, default `+9.4%`)**: Scales out 50%, locks stop-loss to breakeven minimum, and modifies the exchange GTT trigger.
+  * **Target 2 Runner Profit (`take_profit_target_2`, default `+16.0%`)**: Realizes full trend target.
   * **GTT Reconciliation & Foreign GTT Protection**: GTT orders placed by the agent are tracked in an atomic registry (`data/gtt_registry_{mode}.json`). In `run_cycle`, reconciliation only manages registered GTTs: orphan agent GTTs are cancelled, missing stops for held positions are re-armed, and if a stop is inactive, broker holdings are checked before re-arming or removing. Manual/foreign GTTs placed on the Kite account are strictly protected and never cancelled or touched (alerted once per day).
 * **Real Order Fill Accounting & Paper Slippage**: Position records capture actual broker-reported fill prices and quantities (`order_res["price"]`, `order_res["quantity"]`). Initial stop-loss, profit targets, and invested capital are recomputed from the true execution price. In PAPER and TEST modes, orders apply tick-snapped slippage (`config.PAPER_SLIPPAGE_PCT`, BUY up, SELL down) so reported P&L and delivery statutory fees reflect realistic friction.
 * **Exact Statutory Delivery Charges & DP Fees**: Calculates exact delivery fees with ₹0 Zerodha delivery brokerage, STT 0.1% buy + 0.1% sell, exchange charges 0.00297% (NSE equity cash), SEBI turnover fees ₹10/crore, GST 18% on (exchange + SEBI charges), stamp duty 0.015%, and DP charges ₹13.50 + 18% GST (₹15.93 per scrip debited on sell).

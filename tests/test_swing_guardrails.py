@@ -510,6 +510,58 @@ class TestSwingGuardrails(unittest.TestCase):
                 self.assertEqual(om.cnc_trades_today_count, 2)
                 self.assertEqual(om.trades_today_count, 1)
 
+    @patch("src.common.pre_trade.is_corporate_action_blackout")
+    @patch("src.swing.swing_engine.MarketRegimeDetector")
+    @patch("src.swing.swing_engine.is_market_open")
+    def test_live_sizing_fills_50pct_slot_and_respects_regime_multiplier(
+        self, mock_is_open, mock_regime_cls, mock_corp
+    ):
+        """Verifies SwingTradingEngine fills 50% slot at A+ conviction and scales by regime_size_mult."""
+        mock_is_open.return_value = (True, "Market is OPEN")
+        mock_corp.return_value = (False, "VALID", "No upcoming corporate actions")
+
+        cand = {
+            "symbol": "TCS",
+            "current_price": 2500.0,
+            "ema_50": 2400.0,
+            "adx": 30.0,
+            "rvol": 1.6,
+            "rs_alpha": 5.0,
+            "conviction_score": 90.0,
+        }
+
+        # 1. Full Bull Regime (regime_size_mult=1.0) -> 50% of 100,000 = 50,000 -> 20 shares
+        mock_regime = MagicMock()
+        mock_regime.detect_regime.return_value = {
+            "allow_longs": True,
+            "regime": "BULLISH",
+            "regime_size_mult": 1.0,
+            "description": "Bullish",
+        }
+        mock_regime_cls.return_value = mock_regime
+
+        engine_full = SwingTradingEngine(mode="PAPER", capital_budget=100000.0)
+        engine_full.portfolio_mgr.max_positions = 2
+        engine_full.max_allocation_per_stock = 0.50
+        engine_full.stop_loss_pct = 0.06
+        entries_full = engine_full.execute_new_entries([cand])
+        self.assertEqual(len(entries_full), 1)
+        self.assertEqual(entries_full[0]["quantity"], 20)
+
+        # Clean up active position for second check
+        engine_full.portfolio_mgr.remove_position("TCS")
+
+        # 2. Hybrid Recovery Regime (regime_size_mult=0.50) -> 25,000 -> 10 shares
+        mock_regime.detect_regime.return_value = {
+            "allow_longs": True,
+            "regime": "HYBRID_RECOVERY",
+            "regime_size_mult": 0.50,
+            "description": "Hybrid calm recovery",
+        }
+        entries_half = engine_full.execute_new_entries([cand])
+        self.assertEqual(len(entries_half), 1)
+        self.assertEqual(entries_half[0]["quantity"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()

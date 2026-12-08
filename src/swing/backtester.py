@@ -181,15 +181,11 @@ def compute_advanced_institutional_metrics(
     daily_ret = eq_series.pct_change().dropna()
     daily_mean = float(daily_ret.mean()) if not daily_ret.empty else 0.0
     daily_std = float(daily_ret.std()) if not daily_ret.empty else 0.0
-    annualized_sharpe = (
-        float((daily_mean / daily_std) * np.sqrt(252)) if daily_std > 0.0 else 0.0
-    )
+    annualized_sharpe = float((daily_mean / daily_std) * np.sqrt(252)) if daily_std > 0.0 else 0.0
 
     # 2. Sortino Ratio (downside deviation)
     neg_ret = daily_ret[daily_ret < 0]
-    downside_std = (
-        float(neg_ret.std()) if not neg_ret.empty and len(neg_ret) > 1 else 0.0
-    )
+    downside_std = float(neg_ret.std()) if not neg_ret.empty and len(neg_ret) > 1 else 0.0
     annualized_sortino = (
         float((daily_mean / downside_std) * np.sqrt(252))
         if downside_std > 0.0
@@ -203,14 +199,10 @@ def compute_advanced_institutional_metrics(
         n_days = max(len(daily_records), 1)
     years = max(n_days / 365.25, 0.1)
     cagr_pct = (
-        float((((cash / initial_capital) ** (1.0 / years)) - 1.0) * 100.0)
-        if cash > 0
-        else -100.0
+        float((((cash / initial_capital) ** (1.0 / years)) - 1.0) * 100.0) if cash > 0 else -100.0
     )
     post_tax_val = (
-        post_tax_pnl
-        if post_tax_pnl is not None
-        else (net_pnl * 0.80 if net_pnl > 0 else net_pnl)
+        post_tax_pnl if post_tax_pnl is not None else (net_pnl * 0.80 if net_pnl > 0 else net_pnl)
     )
     post_tax_end_val = initial_capital + post_tax_val
     post_tax_xirr_pct = (
@@ -359,12 +351,8 @@ class SwingBacktester:
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
-        self.failure_stop_days = int(
-            getattr(config, "SWING_FAILURE_STOP_DAYS", 6)
-        )
-        self.sector_blacklist = list(
-            getattr(config, "SECTOR_BLACKLIST", [])
-        )
+        self.failure_stop_days = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
+        self.sector_blacklist = list(getattr(config, "SECTOR_BLACKLIST", []))
         self.max_extension_pct = float(
             max_extension_pct
             if max_extension_pct is not None
@@ -669,7 +657,8 @@ class SwingBacktester:
                         # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
                         if position.highest_price >= position.entry_price * 1.12:
                             position.current_stop_loss = max(
-                                position.current_stop_loss, snap_to_tick(position.entry_price * 1.08)
+                                position.current_stop_loss,
+                                snap_to_tick(position.entry_price * 1.08),
                             )
 
                     # Check A: Target 2 Runner Hit
@@ -692,7 +681,9 @@ class SwingBacktester:
                         elif position.current_stop_loss >= position.entry_price:
                             exit_reason = "Breakeven Trailing Stop Hit"
                         else:
-                            exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                            exit_reason = (
+                                f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                            )
 
                     # Check C: Target 1 Scale-Out / Breakeven Stop Adjustment (+15%)
                     elif high_p >= position.target_1 and not position.target_1_hit:
@@ -728,7 +719,7 @@ class SwingBacktester:
                                     post_tax_pnl=round(post_tax, 2),
                                     roi_pct=round(roi, 2),
                                     holding_days=position.days_held,
-                                    reason="Target 1 Partial Scale-Out (+15.0%)",
+                                    reason=f"Target 1 Partial Scale-Out (+{self.target_1_pct * 100:.1f}%)",
                                     conviction_score=position.conviction_score,
                                     sector=position.sector,
                                     conglomerate=position.conglomerate,
@@ -1065,7 +1056,8 @@ class SwingPortfolioBacktester:
       - Conglomerate cluster caps (default max 1 per group)
       - Aggregate portfolio open risk cap (default 3.0% of capital budget)
       - Daily loss kill-switch (default ₹3,000)
-      - Macro regime filter (NIFTY 50 Close > 200-SMA)
+      - Macro regime filter (NIFTY_SMA200, HYBRID_VOL_SMA200, REALIZED_VOL, HALF_SIZE_WEAK, BREADTH_50DMA)
+      - Optional compounding slot_cap & risk budget (compound_sizing=True)
       - Conviction ranking priority queue (best A+ setups allocated first)
       - Accurate Indian delivery statutory charges + flat 20.0% STCG post-tax analytics
     """
@@ -1119,6 +1111,9 @@ class SwingPortfolioBacktester:
         regime_mode: str = "NIFTY_SMA200",
         breadth_threshold: float = 0.50,
         vol_threshold_pct: float = 18.0,
+        high_vol_cap_pct: float = 22.0,
+        weak_size_mult: float = 0.50,
+        compound_sizing: bool = False,
         exit_mode: str = "DEFAULT",
         atr_trail_mult: float = 2.5,
         pit_eligible_symbols_by_date: dict[Any, set[str]] | None = None,
@@ -1155,6 +1150,9 @@ class SwingPortfolioBacktester:
         self.regime_mode = str(regime_mode).upper()
         self.breadth_threshold = float(breadth_threshold)
         self.vol_threshold_pct = float(vol_threshold_pct)
+        self.high_vol_cap_pct = float(high_vol_cap_pct)
+        self.weak_size_mult = float(weak_size_mult)
+        self.compound_sizing = bool(compound_sizing)
         self.exit_mode = str(exit_mode).upper()
         self.atr_trail_mult = float(atr_trail_mult)
         self.pit_eligible_symbols_by_date = pit_eligible_symbols_by_date
@@ -1189,12 +1187,8 @@ class SwingPortfolioBacktester:
             if max_holding_days is not None
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
-        self.failure_stop_days = int(
-            getattr(config, "SWING_FAILURE_STOP_DAYS", 6)
-        )
-        self.sector_blacklist = list(
-            getattr(config, "SECTOR_BLACKLIST", [])
-        )
+        self.failure_stop_days = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
+        self.sector_blacklist = list(getattr(config, "SECTOR_BLACKLIST", []))
         self.max_extension_pct = float(
             max_extension_pct
             if max_extension_pct is not None
@@ -1313,13 +1307,15 @@ class SwingPortfolioBacktester:
                 f"Refusing to run."
             )
 
-        # Benchmark 200 SMA series and 20d annualized realized volatility for macro filter
+        # Benchmark 200 SMA, 50 EMA, and 20d annualized realized volatility for macro filter
         bench_close_map = {}
         bench_sma200_map = {}
+        bench_ema50_map = {}
         bench_vol20_map = {}
         if benchmark_df is not None and not benchmark_df.empty:
             b_close = benchmark_df["Close"]
             b_sma200 = b_close.rolling(200).mean()
+            b_ema50 = b_close.ewm(span=50, adjust=False).mean()
             b_vol20 = b_close.pct_change().rolling(20).std() * np.sqrt(252) * 100.0
             for ts in timeline:
                 if ts in b_close.index:
@@ -1329,6 +1325,11 @@ class SwingPortfolioBacktester:
                         if (ts in b_sma200.index and not np.isnan(b_sma200.loc[ts]))
                         else c_val
                     )
+                    e50_val = (
+                        float(b_ema50.loc[ts])
+                        if (ts in b_ema50.index and not np.isnan(b_ema50.loc[ts]))
+                        else c_val
+                    )
                     v_val = (
                         float(b_vol20.loc[ts])
                         if (ts in b_vol20.index and not np.isnan(b_vol20.loc[ts]))
@@ -1336,6 +1337,7 @@ class SwingPortfolioBacktester:
                     )
                     bench_close_map[ts] = c_val
                     bench_sma200_map[ts] = s_val
+                    bench_ema50_map[ts] = e50_val
                     bench_vol20_map[ts] = v_val
 
         # Portfolio State
@@ -1415,7 +1417,9 @@ class SwingPortfolioBacktester:
                     close_price = float(df.loc[curr_date, "Close"])
 
                     # Circuit Lock Check (Frozen in circuit: zero liquidity / no counterparty)
-                    if (open_price == high_price == low_price == close_price) or (high_price == low_price):
+                    if (open_price == high_price == low_price == close_price) or (
+                        high_price == low_price
+                    ):
                         rejections.append(
                             SwingRejectionRecord(
                                 timestamp=curr_date,
@@ -1438,9 +1442,13 @@ class SwingPortfolioBacktester:
                         risk_pct = self.risk_pct_override
                     else:
                         risk_pct = 0.040 if score_val >= 85.0 else 0.030
-                    current_portfolio_value = max(
-                        self.initial_capital,
-                        cash + sum(p.quantity * p.entry_price for p in open_positions.values()),
+                    realized_portfolio_value = cash + sum(
+                        p.quantity * p.entry_price for p in open_positions.values()
+                    )
+                    current_portfolio_value = (
+                        max(0.0, realized_portfolio_value)
+                        if self.compound_sizing
+                        else max(self.initial_capital, realized_portfolio_value)
                     )
                     risk_budget = current_portfolio_value * risk_pct * regime_size_mult
 
@@ -1452,42 +1460,47 @@ class SwingPortfolioBacktester:
                     risk_per_share = entry_fill * sl_ratio
                     risk_qty = int(risk_budget // risk_per_share) if risk_per_share > 0 else 1
 
-                    # Capital Allocation Cap (strictly capped at initial_capital * max_allocation_per_stock)
+                    # Capital Allocation Cap (compounds with realized portfolio equity when compound_sizing=True)
                     alloc_pct = (
                         self.max_allocation_per_stock
                         if score_val >= 85.0
                         else round(self.max_allocation_per_stock * 0.90, 2)
                     )
+                    cap_base = (
+                        current_portfolio_value if self.compound_sizing else self.initial_capital
+                    )
                     slot_cap = (
-                        self.initial_capital * self.max_allocation_per_stock
+                        cap_base * self.max_allocation_per_stock
                         if self.max_allocation_per_stock <= 1.0
                         else self.max_allocation_per_stock
                     )
-                    base_alloc = min(
-                        (
-                            current_portfolio_value * alloc_pct
-                            if alloc_pct <= 1.0
-                            else alloc_pct
-                        ),
-                        slot_cap,
-                    ) * regime_size_mult
+                    base_alloc = (
+                        min(
+                            (
+                                current_portfolio_value * alloc_pct
+                                if alloc_pct <= 1.0
+                                else alloc_pct
+                            ),
+                            slot_cap,
+                        )
+                        * regime_size_mult
+                    )
                     budget_alloc = min(cash, base_alloc)
                     cap_qty = int(budget_alloc // entry_fill)
 
                     qty = min(risk_qty, cap_qty) if risk_qty > 0 else cap_qty
 
                     # Liquidity & Volume Participation Cap (Max 2% of day volume)
-                    day_vol = (
-                        float(df.loc[curr_date, "Volume"])
-                        if "Volume" in df.columns
-                        else 0.0
-                    )
+                    day_vol = float(df.loc[curr_date, "Volume"]) if "Volume" in df.columns else 0.0
                     if day_vol > 0:
                         max_allowed_qty = int(day_vol * 0.02)
                         if max_allowed_qty > 0 and qty > max_allowed_qty:
                             qty = max_allowed_qty
 
-                    if qty <= 0 or (self.min_position_notional > 0 and (qty * entry_fill) < self.min_position_notional):
+                    if qty <= 0 or (
+                        self.min_position_notional > 0
+                        and (qty * entry_fill) < self.min_position_notional
+                    ):
                         rejections.append(
                             SwingRejectionRecord(
                                 timestamp=curr_date,
@@ -1566,7 +1579,15 @@ class SwingPortfolioBacktester:
                         (p.entry_price - p.current_stop_loss) * p.quantity
                         for p in open_positions.values()
                     )
-                    max_allowed_risk = self.initial_capital * self.max_portfolio_risk_pct
+                    risk_cap_base = (
+                        max(
+                            0.0,
+                            cash + sum(p.quantity * p.entry_price for p in open_positions.values()),
+                        )
+                        if self.compound_sizing
+                        else self.initial_capital
+                    )
+                    max_allowed_risk = risk_cap_base * self.max_portfolio_risk_pct
 
                     if (current_open_risk + new_risk) > max_allowed_risk:
                         rejections.append(
@@ -1696,7 +1717,9 @@ class SwingPortfolioBacktester:
                         else (pos.entry_price * 0.02)
                     )
                     if self.exit_mode == "ATR_ONLY":
-                        atr_trail = snap_to_tick(pos.highest_price - (self.atr_trail_mult * atr_val))
+                        atr_trail = snap_to_tick(
+                            pos.highest_price - (self.atr_trail_mult * atr_val)
+                        )
                         pos.current_stop_loss = max(pos.current_stop_loss, atr_trail)
                         if low_p <= pos.current_stop_loss:
                             if open_p < pos.current_stop_loss:
@@ -1718,10 +1741,14 @@ class SwingPortfolioBacktester:
                                 exit_price = snap_to_tick(
                                     pos.current_stop_loss * (1 - self.slippage_pct)
                                 )
-                            exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                            exit_reason = (
+                                f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                            )
                         elif self.max_holding_days > 0 and pos.days_held >= self.max_holding_days:
                             exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                            exit_reason = f"Time-Stop Only Hit ({pos.days_held}d >= {self.max_holding_days}d)"
+                            exit_reason = (
+                                f"Time-Stop Only Hit ({pos.days_held}d >= {self.max_holding_days}d)"
+                            )
                     else:
                         # Ratchet Stop to Breakeven once in substantial profit (>=5.0% gain, allowing breakout pivot pullback)
                         if pos.highest_price >= pos.entry_price * 1.05:
@@ -1733,12 +1760,16 @@ class SwingPortfolioBacktester:
                             pos.current_stop_loss = max(pos.current_stop_loss, atr_trail)
                             # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
                             if pos.highest_price >= pos.entry_price * 1.12:
-                                pos.current_stop_loss = max(pos.current_stop_loss, snap_to_tick(pos.entry_price * 1.08))
+                                pos.current_stop_loss = max(
+                                    pos.current_stop_loss, snap_to_tick(pos.entry_price * 1.08)
+                                )
 
                         # Check A: Target 2 Runner Hit (+16%)
                         if high_p >= pos.target_2:
                             exit_price = snap_to_tick(pos.target_2 * (1 - self.slippage_pct))
-                            exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+                            exit_reason = (
+                                f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+                            )
 
                         # Check B: Stop-Loss Hit (Initial SL, Breakeven SL, or Trailing ATR Stop)
                         elif low_p <= pos.current_stop_loss:
@@ -1755,7 +1786,9 @@ class SwingPortfolioBacktester:
                             elif pos.current_stop_loss >= pos.entry_price:
                                 exit_reason = "Breakeven Trailing Stop Hit"
                             else:
-                                exit_reason = f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                                exit_reason = (
+                                    f"Initial Stop-Loss Hit (-{self.stop_loss_pct * 100:.1f}%)"
+                                )
 
                         # Check C: Target 1 Scale-out / Breakeven Move (+15%)
                         elif high_p >= pos.target_1 and not pos.target_1_hit:
@@ -1765,7 +1798,9 @@ class SwingPortfolioBacktester:
                             if self.use_partial_profit and pos.quantity >= 2:
                                 part_qty = int(pos.quantity * self.partial_ratio)
                                 if part_qty > 0:
-                                    part_exit_p = snap_to_tick(pos.target_1 * (1 - self.slippage_pct))
+                                    part_exit_p = snap_to_tick(
+                                        pos.target_1 * (1 - self.slippage_pct)
+                                    )
                                     fee = calculate_indian_delivery_charges(
                                         pos.entry_price, part_exit_p, part_qty
                                     )
@@ -1787,7 +1822,7 @@ class SwingPortfolioBacktester:
                                         post_tax_pnl=round(post_tax, 2),
                                         roi_pct=round(roi, 2),
                                         holding_days=pos.days_held,
-                                        reason="Target 1 Partial Scale-Out (+15.0%)",
+                                        reason=f"Target 1 Partial Scale-Out (+{self.target_1_pct * 100:.1f}%)",
                                         conviction_score=pos.conviction_score,
                                         sector=pos.sector,
                                         conglomerate=pos.conglomerate,
@@ -1903,17 +1938,34 @@ class SwingPortfolioBacktester:
                     for _sym_b, df_b in prepared_dfs.items():
                         if curr_date in df_b.index:
                             total_active += 1
-                            if float(df_b.loc[curr_date, "Close"]) > float(df_b.loc[curr_date, "EMA_50"]):
+                            if float(df_b.loc[curr_date, "Close"]) > float(
+                                df_b.loc[curr_date, "EMA_50"]
+                            ):
                                 above_50 += 1
                     breadth_ratio = (above_50 / total_active) if total_active > 0 else 1.0
                     macro_ok = breadth_ratio >= self.breadth_threshold
                 elif self.regime_mode == "REALIZED_VOL":
                     vol_val = bench_vol20_map.get(curr_date, 15.0)
                     macro_ok = vol_val <= self.vol_threshold_pct
+                elif self.regime_mode == "HYBRID_VOL_SMA200":
+                    if curr_date in bench_close_map and curr_date in bench_sma200_map:
+                        c_b = bench_close_map[curr_date]
+                        s200_b = bench_sma200_map[curr_date]
+                        e50_b = bench_ema50_map.get(curr_date, c_b)
+                        v20_b = bench_vol20_map.get(curr_date, 15.0)
+                        if c_b >= s200_b * 0.98:
+                            macro_ok = True
+                            if v20_b > self.high_vol_cap_pct:
+                                regime_size_mult = self.weak_size_mult
+                        elif c_b >= e50_b and v20_b <= self.vol_threshold_pct:
+                            macro_ok = True
+                            regime_size_mult = self.weak_size_mult
+                        else:
+                            macro_ok = False
                 elif self.regime_mode == "HALF_SIZE_WEAK":
                     if curr_date in bench_close_map and curr_date in bench_sma200_map:
                         if bench_close_map[curr_date] < bench_sma200_map[curr_date] * 0.98:
-                            regime_size_mult = 0.5
+                            regime_size_mult = self.weak_size_mult
                     macro_ok = True
                 else:
                     if curr_date in bench_close_map and curr_date in bench_sma200_map:
@@ -1928,9 +1980,7 @@ class SwingPortfolioBacktester:
                         if sec_name and "RS_Alpha" in df_c.columns:
                             rs_val = float(df_c.loc[curr_date, "RS_Alpha"])
                             sec_scores.setdefault(sec_name, []).append(rs_val)
-                sec_rankings = {
-                    s: sum(vals) / len(vals) for s, vals in sec_scores.items() if vals
-                }
+                sec_rankings = {s: sum(vals) / len(vals) for s, vals in sec_scores.items() if vals}
                 sorted_sec = sorted(sec_rankings.items(), key=lambda x: x[1], reverse=True)
                 leading_sectors = {
                     s
@@ -1986,9 +2036,7 @@ class SwingPortfolioBacktester:
                         if self.require_stage2
                         else True
                     )
-                    is_breakout = (
-                        (close_p >= (high_20d * 0.99)) if self.require_breakout else True
-                    )
+                    is_breakout = (close_p >= (high_20d * 0.99)) if self.require_breakout else True
                     adx_pass = adx >= self.min_adx
                     rvol_pass = rvol >= self.min_rvol
                     rs_pass = (rs_alpha > 0.0) if self.require_positive_rs else True
@@ -2141,11 +2189,23 @@ class SwingPortfolioBacktester:
                 pending_orders = candidates_today[:available_slots]
 
             elif not macro_ok:
+                if self.regime_mode == "HYBRID_VOL_SMA200":
+                    veto_reason = "MACRO_REGIME_VETO (HYBRID_VOL_SMA200: Downtrend / High Vol)"
+                elif self.regime_mode == "REALIZED_VOL":
+                    veto_reason = (
+                        f"MACRO_REGIME_VETO (REALIZED_VOL > {self.vol_threshold_pct:.1f}%)"
+                    )
+                elif self.regime_mode == "BREADTH_50DMA":
+                    veto_reason = (
+                        f"MACRO_REGIME_VETO (BREADTH_50DMA < {self.breadth_threshold:.2f})"
+                    )
+                else:
+                    veto_reason = "MACRO_REGIME_VETO (NIFTY 50 < 200-SMA)"
                 rejections.append(
                     SwingRejectionRecord(
                         timestamp=curr_date,
                         symbol="PORTFOLIO",
-                        reason="MACRO_REGIME_VETO (NIFTY 50 < 200-SMA)",
+                        reason=veto_reason,
                         score=0.0,
                         price=0.0,
                     )
@@ -2417,6 +2477,8 @@ class SwingPortfolioBacktester:
             "total_charges": round(total_charges, 2),
             "net_pnl": round(net_pnl, 2),
             "post_tax_pnl": round(post_tax_pnl, 2),
+            "regime_mode": self.regime_mode,
+            "compound_sizing": self.compound_sizing,
             "roi_pct": round(roi_pct, 2),
             "expectancy_per_trade": round(expectancy, 2),
             "max_drawdown_pct": round(max_drawdown, 2),
@@ -2505,6 +2567,12 @@ class SwingPortfolioBacktester:
             "slippage": "10 bps delivery slippage snapped to ₹0.05",
             "statutory_charges": "Exact Zerodha equity delivery charges (₹0 brokerage, 0.1% STT buy/sell, ₹15.93 DP charge on sell, 18% GST)",
             "taxation": "Flat 20.0% Short-Term Capital Gains (STCG Sec 111A)",
+            "position_sizing": (
+                "Compounding realized equity slot_cap & risk budget"
+                if self.compound_sizing
+                else "Static initial-capital slot_cap"
+            ),
+            "regime_gate": self.regime_mode,
             "stop_loss_gap": "Conservative gap-down execution at min(Open, stop_loss) * (1 - slippage)",
             "lookahead_prevention": "Signals generated on Day T Close execute on Day T+1 Open",
         }

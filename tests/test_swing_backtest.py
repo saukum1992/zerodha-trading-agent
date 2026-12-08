@@ -262,9 +262,7 @@ class TestSwingBacktest(unittest.TestCase):
         )
         res = tester.run({"AXISBANK": df})
         rejections = res.get("rejections", [])
-        circuit_rejections = [
-            r for r in rejections if "CIRCUIT_LOCKED" in getattr(r, "reason", "")
-        ]
+        circuit_rejections = [r for r in rejections if "CIRCUIT_LOCKED" in getattr(r, "reason", "")]
         self.assertGreaterEqual(len(circuit_rejections), 1)
 
     def test_volume_participation_cap(self):
@@ -559,6 +557,151 @@ class TestSwingBacktest(unittest.TestCase):
         self.assertNotEqual(res_early["roi_pct"], res_shifted["roi_pct"])
         for pos in res_shifted.get("positions", []):
             self.assertGreaterEqual(pos.entry_date, dates[235])
+
+    def test_compounding_slot_cap_scales_with_realized_profits(self):
+        """Verifies compound_sizing=True scales slot_cap above initial_capital * max_alloc after wins."""
+        dates = pd.date_range("2024-01-01", periods=280, freq="B")
+        closes = [80.0 + i * 0.1 for i in range(280)]
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        opens = list(closes)
+        vols = [200000.0] * 280
+
+        # Trade 1 breakout on bar 229 -> big winner hitting T2 by bar 234
+        closes[229] = 109.0
+        highs[229] = 110.0
+        vols[229] = 600000.0
+        for k in range(230, 235):
+            px = 109.0 + (k - 230) * 7.0
+            opens[k] = px
+            closes[k] = px + 0.5
+            highs[k] = px + 1.5
+            lows[k] = px - 0.5
+        highs[234] = 140.0
+        closes[234] = 139.0
+
+        # Reset flat for >20 bars (clearing 20d high of 140) then Trade 2 breakout on bar 265
+        for k in range(235, 265):
+            px = 104.0 + (k - 235) * 0.2
+            opens[k] = px
+            closes[k] = px
+            highs[k] = px + 0.5
+            lows[k] = px - 0.5
+        closes[265] = 118.0
+        highs[265] = 119.0
+        vols[265] = 600000.0
+        opens[266] = 118.0
+        closes[266] = 119.0
+
+        df_stock = pd.DataFrame(
+            {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols},
+            index=dates,
+        )
+        bench = pd.DataFrame(
+            {
+                "Open": [100.0 + i * 0.1 for i in range(280)],
+                "High": [101.0 + i * 0.1 for i in range(280)],
+                "Low": [99.0 + i * 0.1 for i in range(280)],
+                "Close": [100.0 + i * 0.1 for i in range(280)],
+                "Volume": [1000000.0] * 280,
+            },
+            index=dates,
+        )
+
+        common_kw = dict(
+            initial_capital=100_000.0,
+            max_open_positions=2,
+            max_allocation_per_stock=0.50,
+            max_portfolio_risk_pct=0.10,
+            stop_loss_pct=0.06,
+            min_rvol=1.0,
+            min_adx=0.0,
+            max_extension_pct=0.50,
+        )
+        res_static = SwingPortfolioBacktester(compound_sizing=False, **common_kw).run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[229],
+            test_end_date=dates[279],
+        )
+        res_comp = SwingPortfolioBacktester(compound_sizing=True, **common_kw).run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[229],
+            test_end_date=dates[279],
+        )
+
+        self.assertGreaterEqual(len(res_static["positions"]), 2)
+        self.assertGreaterEqual(len(res_comp["positions"]), 2)
+        static_second = res_static["positions"][1]
+        comp_second = res_comp["positions"][1]
+        self.assertLessEqual(static_second.entry_price * static_second.entry_quantity, 50_000.0)
+        self.assertGreater(comp_second.entry_price * comp_second.entry_quantity, 50_000.0)
+
+    def test_hybrid_vol_sma200_regime_gate(self):
+        """Verifies HYBRID_VOL_SMA200 permits calm EMA50 recovery (<200-SMA) at weak_size_mult."""
+        dates = pd.date_range("2024-01-01", periods=260, freq="B")
+        # Benchmark: high early level (200) -> drifts down to 140 -> calm 90-bar recovery above EMA50 while still < 0.98*SMA200
+        b_closes = [200.0] * 140 + [140.0 + i * 0.25 for i in range(120)]
+        bench = pd.DataFrame(
+            {
+                "Open": b_closes,
+                "High": [c + 0.5 for c in b_closes],
+                "Low": [c - 0.5 for c in b_closes],
+                "Close": b_closes,
+                "Volume": [1000000.0] * 260,
+            },
+            index=dates,
+        )
+
+        # Stock in steady Stage-2 uptrend with breakout on bar 230
+        s_closes = [80.0 + i * 0.25 for i in range(260)]
+        s_closes[230] = s_closes[229] + 3.0
+        s_vols = [200000.0] * 260
+        s_vols[230] = 600000.0
+        df_stock = pd.DataFrame(
+            {
+                "Open": s_closes,
+                "High": [c + 1.0 for c in s_closes],
+                "Low": [c - 1.0 for c in s_closes],
+                "Close": s_closes,
+                "Volume": s_vols,
+            },
+            index=dates,
+        )
+
+        common_kw = dict(
+            initial_capital=100_000.0,
+            max_open_positions=2,
+            max_allocation_per_stock=0.50,
+            min_rvol=1.0,
+            min_adx=0.0,
+            max_extension_pct=0.50,
+            require_positive_rs=False,
+        )
+        res_sma = SwingPortfolioBacktester(regime_mode="NIFTY_SMA200", **common_kw).run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[225],
+            test_end_date=dates[259],
+        )
+        res_hyb = SwingPortfolioBacktester(
+            regime_mode="HYBRID_VOL_SMA200",
+            vol_threshold_pct=18.0,
+            weak_size_mult=0.50,
+            **common_kw,
+        ).run(
+            {"INFY": df_stock},
+            benchmark_df=bench,
+            test_start_date=dates[225],
+            test_end_date=dates[259],
+        )
+
+        self.assertEqual(res_sma["total_trades"], 0)
+        self.assertGreater(res_hyb["total_trades"], 0)
+        first_pos = res_hyb["positions"][0]
+        # Half-sized recovery entry must stay <= 25% of capital (₹25,000)
+        self.assertLessEqual(first_pos.entry_price * first_pos.entry_quantity, 25_000.0)
 
 
 if __name__ == "__main__":

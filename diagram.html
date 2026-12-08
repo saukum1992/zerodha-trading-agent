@@ -304,10 +304,10 @@
             <p class="diagram-desc">Dedicated daily Stage 2 momentum trend-following system with strictly segregated capital budget and Zerodha CNC delivery orders.</p>
             <div class="mermaid">
                 flowchart TD
-                    subgraph CapitalSegregation ["Dedicated Capital Isolation"]
-                        Budget["Dedicated Swing Budget: ₹100,000"] --> Deployed["Deployed: sum(Qty * BuyPrice)"]
-                        Deployed --> FreeCap["Available Capital = Budget - Deployed"]
-                        FreeCap --> Slot["Slot Sizing: Budget / 5 (~₹20,000 / stock)"]
+                    subgraph CapitalSegregation ["Dedicated Capital Isolation & Compounding"]
+                        Budget["Effective Swing Budget: Base + Realized Net PnL"] --> Deployed["Deployed: sum(Qty * BuyPrice)"]
+                        Deployed --> FreeCap["Available Capital = Effective Budget - Deployed"]
+                        FreeCap --> Slot["Slot Sizing: 50% Slot Cap (2 Slots) x regime_size_mult"]
                     end
 
                     subgraph Stage2Screener ["Daily Candle Stage 2 Screener"]
@@ -328,7 +328,7 @@
                     end
 
                     subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
-                        RankSetup --> PreTradeSwing{"PreTradeValidator & Risk Cap <= 3%?"}
+                        RankSetup --> PreTradeSwing{"HYBRID_VOL_SMA200 & Risk Cap <= 8%?"}
                         PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC', Record Real Fill Price/Qty & Paper Slippage)"]
                         PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 4% Limit Buffer)"]

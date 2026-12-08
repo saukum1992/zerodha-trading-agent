@@ -61,9 +61,15 @@ class SwingTradingEngine:
         order_manager: OrderManager | None = None,
     ):
         self.mode = mode.upper()
-        self.portfolio_mgr = SwingPortfolioManager(mode=self.mode)
+        self.compound_sizing = bool(getattr(config, "SWING_COMPOUND_SIZING", False))
+        self.portfolio_mgr = SwingPortfolioManager(
+            mode=self.mode, compound_sizing=self.compound_sizing
+        )
         if capital_budget is not None:
             self.portfolio_mgr.capital_budget = float(capital_budget)
+        self.max_allocation_per_stock = float(
+            getattr(config, "SWING_MAX_ALLOCATION_PER_STOCK", 0.50)
+        )
 
         self.watchlist = watchlist or config.load_watchlist_from_file()
         self.order_mgr = order_manager or OrderManager(mode=self.mode, kite_client=kite_client)
@@ -405,12 +411,17 @@ class SwingTradingEngine:
             clean_sym = symbol.upper().strip()
             df = self.fetch_daily_candles(clean_sym)
             if df is None:
-                log_event(f"REJECTION | symbol={clean_sym} reason=missing_or_stale_data", mode=self.mode)
+                log_event(
+                    f"REJECTION | symbol={clean_sym} reason=missing_or_stale_data", mode=self.mode
+                )
                 continue
 
             metrics = self.compute_swing_metrics(df, benchmark_df=bench_df)
             if not metrics:
-                log_event(f"REJECTION | symbol={clean_sym} reason=insufficient_history_for_metrics", mode=self.mode)
+                log_event(
+                    f"REJECTION | symbol={clean_sym} reason=insufficient_history_for_metrics",
+                    mode=self.mode,
+                )
                 continue
             data_ok_count += 1
 
@@ -432,15 +443,14 @@ class SwingTradingEngine:
 
             stock_sector = self.get_symbol_sector(clean_sym)
             if config.SECTOR_BLACKLIST and stock_sector in config.SECTOR_BLACKLIST:
-                log_event(f"REJECTION | symbol={clean_sym} reason=sector_blacklist:{stock_sector}", mode=self.mode)
+                log_event(
+                    f"REJECTION | symbol={clean_sym} reason=sector_blacklist:{stock_sector}",
+                    mode=self.mode,
+                )
                 continue
 
             sec_rs = sector_rs_rankings.get(stock_sector, 0.0)
-            sector_rs_pass = (
-                (sec_rs >= self.sector_rotation_min_rs)
-                if sector_rs_rankings
-                else True
-            )
+            sector_rs_pass = (sec_rs >= self.sector_rotation_min_rs) if sector_rs_rankings else True
             if sector_rs_pass:
                 sector_ok_count += 1
 
@@ -1161,6 +1171,7 @@ class SwingTradingEngine:
             return []
 
         # 3. Market Regime Gate (Longs must be permitted; fails closed on error)
+        regime_size_mult = 1.0
         try:
             regime_detector = MarketRegimeDetector(
                 benchmark_symbol=config.BENCHMARK_INDEX, mode=self.mode
@@ -1174,15 +1185,26 @@ class SwingTradingEngine:
                 mode=self.mode,
             )
             if not regime.get("allow_longs", False):
-                reason_msg = regime.get("reason") or regime.get("description") or "Macro conditions unfavorable"
+                reason_msg = (
+                    regime.get("reason")
+                    or regime.get("description")
+                    or "Macro conditions unfavorable"
+                )
                 print(
                     f"[Swing Regime Block] Regime '{regime.get('regime')}' does not allow longs: {reason_msg}. Skipping swing entries."
                 )
-                log_event(f"REJECTION | symbol=PORTFOLIO reason=regime_veto:{reason_msg}", mode=self.mode)
+                log_event(
+                    f"REJECTION | symbol=PORTFOLIO reason=regime_veto:{reason_msg}", mode=self.mode
+                )
                 return []
+            regime_size_mult = float(regime.get("regime_size_mult", 1.0))
         except Exception as e:
             print(f"[Swing Regime Error] Failed to determine market regime: {e}. Failing closed.")
-            log_event(f"REJECTION | symbol=PORTFOLIO reason=regime_error:{e}", level=logging.WARNING, mode=self.mode)
+            log_event(
+                f"REJECTION | symbol=PORTFOLIO reason=regime_error:{e}",
+                level=logging.WARNING,
+                mode=self.mode,
+            )
             return []
 
         portfolio = self.portfolio_mgr.load_portfolio()
@@ -1218,9 +1240,8 @@ class SwingTradingEngine:
             )
             open_risk += max(0.0, (p_entry - p_sl) * p_qty)
 
-        max_allowed_portfolio_risk = round(
-            self.max_portfolio_risk_pct * self.portfolio_mgr.capital_budget, 2
-        )
+        effective_budget = self.portfolio_mgr.get_effective_capital_budget()
+        max_allowed_portfolio_risk = round(self.max_portfolio_risk_pct * effective_budget, 2)
 
         # In LIVE mode, verify available cash margin from broker to prevent reject (C8)
         available_cash = available_budget
@@ -1237,9 +1258,13 @@ class SwingTradingEngine:
                 print(f"[Warning] Failed to verify live cash margin: {me}")
 
         new_entries = []
+        slot_cap_pct = min(
+            self.max_allocation_per_stock,
+            1.0 / max(1, self.portfolio_mgr.max_positions),
+        )
         slot_budget = round(
             min(
-                self.portfolio_mgr.capital_budget / self.portfolio_mgr.max_positions,
+                effective_budget * slot_cap_pct * regime_size_mult,
                 available_budget,
                 available_cash,
             ),
@@ -1269,11 +1294,26 @@ class SwingTradingEngine:
             curr_price = cand["current_price"]
             cap_qty = int(slot_budget // curr_price)
 
-            # Institutional Risk-Parity Sizing: Fixed 1.2% - 1.8% Risk Budget
+            # Institutional Risk-Parity Sizing aligned with 50%-slot Stage-2 Backtest:
+            # 4.0% risk budget for A+ setups (>=85 conviction), 3.0% otherwise, scaled by regime_size_mult.
             cand_score = float(cand.get("conviction_score", 75.0))
-            risk_pct = 0.018 if cand_score >= 85.0 else 0.012
-            risk_budget = self.portfolio_mgr.capital_budget * risk_pct
-            risk_per_share = max(1.0, curr_price - (curr_price * (1.0 - (min(self.stop_loss_pct, 0.05) if pos_strat == "RSI2_MEAN_REVERSION" else self.stop_loss_pct))))
+            risk_pct = 0.040 if cand_score >= 85.0 else 0.030
+            risk_budget = effective_budget * risk_pct * regime_size_mult
+            risk_per_share = max(
+                1.0,
+                curr_price
+                - (
+                    curr_price
+                    * (
+                        1.0
+                        - (
+                            min(self.stop_loss_pct, 0.05)
+                            if pos_strat == "RSI2_MEAN_REVERSION"
+                            else self.stop_loss_pct
+                        )
+                    )
+                ),
+            )
             risk_qty = int(risk_budget // risk_per_share)
             quantity = min(risk_qty, cap_qty)
 
@@ -1452,7 +1492,9 @@ class SwingTradingEngine:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing cycle."
             )
-            log_event(f"REJECTION | symbol=PORTFOLIO reason=market_closed:{open_reason}", mode=self.mode)
+            log_event(
+                f"REJECTION | symbol=PORTFOLIO reason=market_closed:{open_reason}", mode=self.mode
+            )
             return {
                 "timestamp": now_str,
                 "mode": self.mode,
@@ -1558,7 +1600,11 @@ class SwingTradingEngine:
                 mode=self.mode,
             )
         except Exception as reg_err:
-            log_event(f"DATA_ERROR | symbol=NIFTY50 detail=startup_regime_failed:{reg_err}", level=logging.WARNING, mode=self.mode)
+            log_event(
+                f"DATA_ERROR | symbol=NIFTY50 detail=startup_regime_failed:{reg_err}",
+                level=logging.WARNING,
+                mode=self.mode,
+            )
 
         notifier = get_telegram_notifier()
         notifier.flush_updates()
@@ -1589,11 +1635,17 @@ class SwingTradingEngine:
                         f"⚠️ [Swing Supervisor Alert] Exception in swing cycle ({consecutive_errors}/3):\n"
                         f"{e}"
                     )
-                    log_event(f"DATA_ERROR | symbol=CYCLE detail={e}", level=logging.ERROR, mode=self.mode)
+                    log_event(
+                        f"DATA_ERROR | symbol=CYCLE detail={e}", level=logging.ERROR, mode=self.mode
+                    )
                     print(f"\n🚨 [SWING SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
                     send_telegram_alert(err_msg)
                     if consecutive_errors >= 3:
-                        log_event("SHUTDOWN | reason=consecutive_errors_fatal", level=logging.CRITICAL, mode=self.mode)
+                        log_event(
+                            "SHUTDOWN | reason=consecutive_errors_fatal",
+                            level=logging.CRITICAL,
+                            mode=self.mode,
+                        )
                         send_telegram_alert(
                             "🛑 [Swing Agent] Loop halted after 3 consecutive cycle exceptions."
                         )
@@ -1645,6 +1697,10 @@ class SwingTradingEngine:
             log_event("SHUTDOWN | reason=KeyboardInterrupt", mode=self.mode)
             print("\n[Swing Agent] Stopped by user (Ctrl+C).")
         except Exception as fatal_err:
-            log_event(f"SHUTDOWN | reason=fatal_exception:{fatal_err}", level=logging.CRITICAL, mode=self.mode)
+            log_event(
+                f"SHUTDOWN | reason=fatal_exception:{fatal_err}",
+                level=logging.CRITICAL,
+                mode=self.mode,
+            )
             send_telegram_alert(f"🚨 [Swing Agent] Loop exited with fatal error: {fatal_err}")
             raise

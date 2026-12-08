@@ -149,17 +149,23 @@ midday_blackout_end = "13:15"
 source_file = "stocks.md"
 
 [swing]
-mode = "PAPER"                     # "PAPER" or "LIVE"
-capital_budget = 20000.0          # Dedicated swing capital in INR
-max_positions = 2                  # Maximum concurrent swing positions (~₹10,000 / slot)
+enabled = true
+capital_budget = 100000.0         # Dedicated swing capital in INR
+max_positions = 2                  # Maximum concurrent swing positions (₹50,000 base / slot)
 max_allocation_per_stock = 0.50    # Max 50% capital to any single stock
-max_portfolio_risk_pct = 0.08       # Aggregate portfolio open risk cap (8% of budget)
-max_daily_loss = 1000.0             # Daily loss kill-switch threshold for swing trading
-stop_loss_pct = 0.08               # Initial stop-loss: 8% below buy price
+compound_sizing = true             # Compound slot_cap & risk budget with realized portfolio equity
+max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of effective equity)
+max_daily_loss = 3000.0            # Daily loss kill-switch threshold for swing trading
+strategy_type = "STAGE2_BREAKOUT"
+regime_mode = "HYBRID_VOL_SMA200"  # Hybrid volatility + 200-SMA macro regime gate
+regime_vol_threshold_pct = 18.0    # Calm 20d realized vol ceiling for sub-200SMA EMA50 recoveries
+regime_high_vol_cap_pct = 22.0     # Above 200-SMA vol cap before scaling down via weak_size_mult
+regime_weak_size_mult = 0.50       # Size multiplier in cautious / hybrid recovery regimes
+stop_loss_pct = 0.06               # Initial stop-loss: 6% below buy price
 trail_ema_period = 50              # Dynamic trailing stop: daily close < 50-EMA
-trail_requires_profit_pct = 0.05   # Minimum profit hurdle (+5.0%) before 50-day EMA trailing exit activates
-take_profit_target_1 = 0.15        # +15% First profit target (breakeven lock)
-take_profit_target_2 = 0.25        # +25% Runner target
+trail_requires_profit_pct = 0.04   # Minimum profit hurdle (+4.0%) before 50-day EMA trailing exit activates
+take_profit_target_1 = 0.094       # +9.4% First profit target (50% scale-out & breakeven lock)
+take_profit_target_2 = 0.16        # +16.0% Runner target
 ```
 
 ---

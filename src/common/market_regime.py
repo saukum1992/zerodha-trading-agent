@@ -197,9 +197,7 @@ class MarketRegimeDetector:
             pass
         return 0.0
 
-    def detect_regime(
-        self, mode: str | None = None, timeframe: str = "15m"
-    ) -> dict[str, Any]:
+    def detect_regime(self, mode: str | None = None, timeframe: str = "15m") -> dict[str, Any]:
         """
         Evaluates current macro trend of NIFTY 50, Opening Gap, India VIX, and Event Blackouts.
         Supports both intraday timeframe ('15m') and swing macro timeframe ('1d').
@@ -269,7 +267,9 @@ class MarketRegimeDetector:
             if is_daily:
                 df = get_historical_candles(self.benchmark_symbol, period="1y", interval="1d")
                 if df.empty or len(df) < 50:
-                    reason_msg = "Insufficient daily index data for regime calculation (Failing Closed)"
+                    reason_msg = (
+                        "Insufficient daily index data for regime calculation (Failing Closed)"
+                    )
                     return {
                         "regime": "UNKNOWN (FAIL-CLOSED)",
                         "price": 0.0,
@@ -288,24 +288,101 @@ class MarketRegimeDetector:
                 prev_close = float(df["Close"].iloc[-2])
                 change_pct = round(((latest_close - prev_close) / prev_close) * 100, 2)
 
-                # Moving averages for swing momentum (Stage 2 base confirmation)
+                # Moving averages and 20d annualized realized volatility for swing momentum
                 sma200 = float(df["Close"].rolling(min(200, len(df))).mean().iloc[-1])
                 ema50 = float(df["Close"].ewm(span=50, adjust=False).mean().iloc[-1])
                 ema20 = float(df["Close"].ewm(span=20, adjust=False).mean().iloc[-1])
+                vol20_series = df["Close"].pct_change().rolling(20).std() * (252**0.5) * 100.0
+                realized_vol_20d = (
+                    round(float(vol20_series.iloc[-1]), 2)
+                    if not pd.isna(vol20_series.iloc[-1])
+                    else 15.0
+                )
+
+                regime_mode = str(getattr(config, "SWING_REGIME_MODE", "HYBRID_VOL_SMA200")).upper()
+                vol_thresh = float(getattr(config, "SWING_REGIME_VOL_THRESHOLD_PCT", 18.0))
+                high_vol_cap = float(getattr(config, "SWING_REGIME_HIGH_VOL_CAP_PCT", 22.0))
+                weak_mult = float(getattr(config, "SWING_REGIME_WEAK_SIZE_MULT", 0.50))
+                regime_size_mult = 1.0
 
                 if len(df) >= 200:
-                    if latest_close >= ema50 >= sma200:
-                        regime = "BULLISH"
+                    above_sma200_band = latest_close >= (sma200 * 0.98)
+                    if regime_mode == "HYBRID_VOL_SMA200":
+                        if above_sma200_band:
+                            if realized_vol_20d > high_vol_cap:
+                                regime = "NEUTRAL (ELEVATED VOL)"
+                                allow_longs = True
+                                regime_size_mult = weak_mult
+                                reason = (
+                                    f"NIFTY 50 above 200-SMA band (₹{latest_close:,.2f} >= 98% of ₹{sma200:,.2f}) "
+                                    f"but 20d realized vol {realized_vol_20d:.1f}% > {high_vol_cap:.1f}%: scaling size to {weak_mult:.2f}x."
+                                )
+                            elif latest_close >= ema50 >= sma200:
+                                regime = "BULLISH"
+                                allow_longs = True
+                                reason = (
+                                    f"NIFTY 50 in daily Stage-2 bull market (Close ₹{latest_close:,.2f} > "
+                                    f"50 EMA ₹{ema50:,.2f} > 200 SMA ₹{sma200:,.2f}, Vol20={realized_vol_20d:.1f}%)"
+                                )
+                            else:
+                                regime = "NEUTRAL"
+                                allow_longs = True
+                                reason = (
+                                    f"NIFTY 50 holding 200-SMA band (₹{latest_close:,.2f}, 200 SMA ₹{sma200:,.2f}, "
+                                    f"Vol20={realized_vol_20d:.1f}%). Swing longs permitted."
+                                )
+                        elif latest_close >= ema50 and realized_vol_20d <= vol_thresh:
+                            regime = "HYBRID_RECOVERY"
+                            allow_longs = True
+                            regime_size_mult = weak_mult
+                            reason = (
+                                f"NIFTY 50 below 200-SMA band (₹{latest_close:,.2f} < 98% of ₹{sma200:,.2f}) "
+                                f"but above 50-EMA (₹{ema50:,.2f}) with calm vol ({realized_vol_20d:.1f}% <= {vol_thresh:.1f}%): "
+                                f"permitting {weak_mult:.2f}x swing entries."
+                            )
+                        else:
+                            regime = "BEARISH"
+                            allow_longs = False
+                            regime_size_mult = 0.0
+                            reason = (
+                                f"NIFTY 50 in macro downtrend/high-vol (Close ₹{latest_close:,.2f}, "
+                                f"50 EMA ₹{ema50:,.2f}, 200 SMA ₹{sma200:,.2f}, Vol20={realized_vol_20d:.1f}%). Long entries vetoed."
+                            )
+                    elif regime_mode == "REALIZED_VOL":
+                        if realized_vol_20d <= vol_thresh:
+                            regime = "BULLISH" if latest_close >= sma200 else "NEUTRAL (LOW VOL)"
+                            allow_longs = True
+                            reason = f"NIFTY 50 20d realized vol {realized_vol_20d:.1f}% <= {vol_thresh:.1f}%. Swing longs permitted."
+                        else:
+                            regime = "BEARISH (HIGH VOL)"
+                            allow_longs = False
+                            regime_size_mult = 0.0
+                            reason = f"NIFTY 50 20d realized vol {realized_vol_20d:.1f}% > {vol_thresh:.1f}%. Long entries vetoed."
+                    elif regime_mode == "HALF_SIZE_WEAK":
                         allow_longs = True
-                        reason = f"NIFTY 50 in daily Stage-2 bull market (Close ₹{latest_close:,.2f} > 50 EMA ₹{ema50:,.2f} > 200 SMA ₹{sma200:,.2f})"
-                    elif latest_close >= sma200:
-                        regime = "NEUTRAL"
-                        allow_longs = True
-                        reason = f"NIFTY 50 above 200 SMA (₹{sma200:,.2f}) but consolidating near 50 EMA (₹{ema50:,.2f}). Swing longs permitted."
+                        if above_sma200_band:
+                            regime = "BULLISH" if latest_close >= ema50 >= sma200 else "NEUTRAL"
+                            reason = (
+                                f"NIFTY 50 above 200-SMA band (₹{latest_close:,.2f}). Full sizing."
+                            )
+                        else:
+                            regime = "NEUTRAL (WEAK)"
+                            regime_size_mult = weak_mult
+                            reason = f"NIFTY 50 below 200-SMA band (₹{latest_close:,.2f}): scaling size to {weak_mult:.2f}x."
                     else:
-                        regime = "BEARISH"
-                        allow_longs = False
-                        reason = f"NIFTY 50 in macro downtrend (Close ₹{latest_close:,.2f} < 200 SMA ₹{sma200:,.2f}). Long entries vetoed."
+                        if latest_close >= ema50 >= sma200:
+                            regime = "BULLISH"
+                            allow_longs = True
+                            reason = f"NIFTY 50 in daily Stage-2 bull market (Close ₹{latest_close:,.2f} > 50 EMA ₹{ema50:,.2f} > 200 SMA ₹{sma200:,.2f})"
+                        elif latest_close >= sma200:
+                            regime = "NEUTRAL"
+                            allow_longs = True
+                            reason = f"NIFTY 50 above 200 SMA (₹{sma200:,.2f}) but consolidating near 50 EMA (₹{ema50:,.2f}). Swing longs permitted."
+                        else:
+                            regime = "BEARISH"
+                            allow_longs = False
+                            regime_size_mult = 0.0
+                            reason = f"NIFTY 50 in macro downtrend (Close ₹{latest_close:,.2f} < 200 SMA ₹{sma200:,.2f}). Long entries vetoed."
                 else:
                     if latest_close >= ema50:
                         regime = "BULLISH"
@@ -314,6 +391,7 @@ class MarketRegimeDetector:
                     else:
                         regime = "BEARISH"
                         allow_longs = False
+                        regime_size_mult = 0.0
                         reason = f"NIFTY 50 in downtrend (Close ₹{latest_close:,.2f} < 50 EMA ₹{ema50:,.2f})"
 
                 if event_info["is_elevated_vol"]:
@@ -330,6 +408,8 @@ class MarketRegimeDetector:
                     "sma200": round(sma200, 2),
                     "ema50": round(ema50, 2),
                     "ema20": round(ema20, 2),
+                    "realized_vol_20d": realized_vol_20d,
+                    "regime_size_mult": regime_size_mult,
                     "allow_longs": allow_longs,
                     "vix": vix_val,
                     "vix_high": vix_high,

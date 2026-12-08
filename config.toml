@@ -241,14 +241,19 @@ enabled = true
 
 # --- 6.1 Capital Allocation, Slots & Risk Governance ---
 capital_budget = 100000.0          # Dedicated swing capital in INR (systematic allocation)
-max_positions = 2                  # Maximum 2 concurrent swing positions (₹50,000 per slot)
-max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single stock (₹50,000 per position)
-max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of dedicated capital = ₹8,000 max risk)
+max_positions = 2                  # Maximum 2 concurrent swing positions (₹50,000 base per slot)
+max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single stock
+compound_sizing = true             # Compound slot_cap and risk budget with realized portfolio equity (instead of static initial capital)
+max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of portfolio equity = ₹8,000 base max risk)
 max_daily_loss = 3000.0            # Daily loss kill-switch threshold for swing trading in INR (3% of budget)
 max_conglomerate_allocation = 1    # Maximum concurrent swing positions under the same parent conglomerate (e.g. Tata)
 
 # --- 6.2 Timeframe & Strategy Architecture ---
 strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+regime_mode = "HYBRID_VOL_SMA200"  # Macro Gate: "HYBRID_VOL_SMA200", "NIFTY_SMA200", "REALIZED_VOL", "HALF_SIZE_WEAK", "BREADTH_50DMA"
+regime_vol_threshold_pct = 18.0    # Max 20d realized NIFTY volatility (%) for calm sub-200SMA recovery entries
+regime_high_vol_cap_pct = 22.0     # Above 200-SMA, scales sizing to weak_size_mult if 20d realized volatility exceeds this %
+regime_weak_size_mult = 0.50       # Position size multiplier in cautious / hybrid recovery windows
 candle_interval = "1d"             # Daily candles for swing timeframe
 lookback_period = "1y"             # 1-year historical lookback for 50 EMA and 200 SMA calculation
 min_adx = 25.0                     # Minimum Daily ADX(14) hurdle for strong trend filter
