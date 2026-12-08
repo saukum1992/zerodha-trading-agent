@@ -171,7 +171,108 @@ write_files:
         rm -f "$TMP_ENV"
       fi
       cd "$APP_DIR"
+%{if enable_backup_bucket ~}
+      if [[ -n "$${OCI_BACKUP_BUCKET:-}" && -n "$${OCI_BACKUP_NAMESPACE:-}" ]]; then
+        "$APP_DIR/.venv/bin/python" /usr/local/bin/backup-zerodha-state.py --restore-if-missing || true
+      fi
+%{endif ~}
       exec "$APP_DIR/.venv/bin/python" trade.py live
+
+  - path: /usr/local/bin/backup-zerodha-state.py
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env python3
+      """Syncs data/*.json and logs/ with OCI Object Storage via Instance Principal (excludes access_token.txt)."""
+      import os
+      import sys
+      from datetime import datetime
+      from pathlib import Path
+      from zoneinfo import ZoneInfo
+      from oci.auth.signers import InstancePrincipalsSecurityTokenSigner
+      from oci.object_storage import ObjectStorageClient
+
+      APP_DIR = Path("${app_dir}")
+      BUCKET = os.environ.get("OCI_BACKUP_BUCKET", "").strip()
+      NAMESPACE = os.environ.get("OCI_BACKUP_NAMESPACE", "").strip()
+
+      if not BUCKET or not NAMESPACE:
+          print("[Backup] OCI_BACKUP_BUCKET / OCI_BACKUP_NAMESPACE not set; skipping.")
+          sys.exit(0)
+
+      signer = InstancePrincipalsSecurityTokenSigner()
+      client = ObjectStorageClient(config={}, signer=signer)
+      restore_mode = "--restore-if-missing" in sys.argv
+
+      if restore_mode:
+          try:
+              resp = client.list_objects(NAMESPACE, BUCKET, prefix="latest/").data
+              for obj in getattr(resp, "objects", []) or []:
+                  name = obj.name
+                  if not name.startswith("latest/"):
+                      continue
+                  rel = name[len("latest/"):]
+                  rel_path = Path(rel)
+                  if ".." in rel_path.parts or not (rel.startswith("data/") and rel.endswith(".json")):
+                      continue
+                  dest = APP_DIR / rel
+                  if dest.exists():
+                      continue
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  data = client.get_object(NAMESPACE, BUCKET, name).data.content
+                  tmp = dest.with_suffix(dest.suffix + ".tmp")
+                  tmp.write_bytes(data)
+                  os.replace(tmp, dest)
+                  print(f"[Backup] Restored {rel} from Object Storage.")
+          except Exception as exc:
+              print(f"[Backup Warning] Restore skipped: {exc}")
+          sys.exit(0)
+
+      today_str = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+      files_to_sync = []
+      data_dir = APP_DIR / "data"
+      if data_dir.is_dir():
+          files_to_sync.extend(sorted(data_dir.glob("*.json")))
+      logs_dir = APP_DIR / "logs"
+      if logs_dir.is_dir():
+          files_to_sync.extend(sorted(logs_dir.glob("agent_*.log")))
+          files_to_sync.extend(sorted(logs_dir.glob("eod_*.txt")))
+
+      uploaded = 0
+      for path in files_to_sync:
+          rel = path.relative_to(APP_DIR).as_posix()
+          payload = path.read_bytes()
+          for obj_name in (f"latest/{rel}", f"snapshots/{today_str}/{rel}"):
+              client.put_object(NAMESPACE, BUCKET, obj_name, payload)
+          uploaded += 1
+      print(f"[Backup] Synced {uploaded} file(s) to OCI Object Storage bucket '{BUCKET}'.")
+
+  - path: /etc/systemd/system/zerodha-backup.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Daily OCI Object Storage State & Log Backup
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      User=ubuntu
+      WorkingDirectory=${app_dir}
+      EnvironmentFile=-/etc/default/zerodha-agent
+      ExecStart=${app_dir}/.venv/bin/python /usr/local/bin/backup-zerodha-state.py
+
+  - path: /etc/systemd/system/zerodha-backup.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Run daily zerodha-agent Object Storage backup at 16:05 IST
+
+      [Timer]
+      OnCalendar=*-*-* 16:05:00
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 
   - path: /etc/default/zerodha-agent
     permissions: "0644"
@@ -185,6 +286,10 @@ write_files:
 %{if callback_bind_port > 0 ~}
       CALLBACK_BIND_HOST=127.0.0.1
       CALLBACK_BIND_PORT=${callback_bind_port}
+%{endif ~}
+%{if enable_backup_bucket ~}
+      OCI_BACKUP_BUCKET=${backup_bucket_name}
+      OCI_BACKUP_NAMESPACE=${backup_bucket_namespace}
 %{endif ~}
 
   - path: /etc/systemd/system/zerodha-agent.service
@@ -237,6 +342,9 @@ runcmd:
   - su - ubuntu -c "/usr/local/bin/sync-zerodha-repo.sh"
 %{endif ~}
   - systemctl daemon-reload
+%{if enable_backup_bucket && repo_url != "" ~}
+  - systemctl enable --now zerodha-backup.timer
+%{endif ~}
 %{if repo_url != "" && vault_secret_ocid != "" ~}
   - systemctl enable --now zerodha-agent
 %{endif ~}

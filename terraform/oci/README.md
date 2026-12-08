@@ -8,6 +8,8 @@ Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Princip
 - **`boot_volume_size_in_gbs`**: Capped between `50` and `200` GB (Always Free total storage quota).
 - **Networking**: Uses 1 VCN, 1 Internet Gateway, 1 Public Subnet, stateless `UDP 41641` for Tailscale, and an **ephemeral** public IPv4 (all Always Free; does not allocate paid reserved IPs or load balancers).
 - **Secrets (`enable_vault_secrets = true`)**: Creates an Always Free `DEFAULT` OCI Vault, `SOFTWARE` Master Key (unlimited & \$0), a VM-scoped Dynamic Group (`instance.id`), and a least-privilege IAM policy (`read secret-family in tenancy`). Actual `.env` values stay **out** of `terraform.tfvars` and `terraform.tfstate`.
+- **State & Log Backups (`enable_backup_bucket = true`)**: Creates a private Always Free OCI Object Storage bucket (`zerodha-agent-state-backups`, 20 GB free pool) with an auto-expire lifecycle rule (`backup_retention_days = 30` under `snapshots/`). On the VM, `zerodha-backup.timer` syncs `data/*.json` and `logs/` daily at `16:05` IST via Instance Principal (intentionally excluding `access_token.txt` so sessions regenerate cleanly via `/login` on rebuilds), and `run-zerodha-agent.sh` restores missing state JSON files on fresh rebuilds (`--restore-if-missing`).
+- **Monitoring & Notifications (`enable_monitoring_alerts = true`)**: Creates an Always Free OCI Notifications topic (`zerodha-agent-alerts`), optional email subscription (`alert_email`), and `oci_computeagent` alarms (`CpuUtilization[5m].mean() > 90` and `MemoryUtilization[5m].mean() > 92`).
 
 ## Usage
 

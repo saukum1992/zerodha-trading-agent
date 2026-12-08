@@ -39,3 +39,9 @@ repo_branch = "develop"
 # Repeatable zero-paste OAuth callback via Tailscale Serve HTTPS (https://<node>.<tailnet>.ts.net -> 127.0.0.1:8765)
 callback_bind_port     = 8765
 enable_tailscale_serve = true
+
+# Always Free Object Storage backups (20 GB pool) + Monitoring/Notifications ($0)
+enable_backup_bucket     = true
+backup_retention_days    = 30
+enable_monitoring_alerts = true
+alert_email              = "" # Optional email for CPU/Memory alarm notifications (confirm subscription email once)

@@ -1,6 +1,11 @@
 locals {
-  is_flex_shape = length(regexall("Flex", var.instance_shape)) > 0
-  tenancy_ocid  = var.tenancy_ocid != "" ? var.tenancy_ocid : var.compartment_ocid
+  is_flex_shape      = length(regexall("Flex", var.instance_shape)) > 0
+  tenancy_ocid       = var.tenancy_ocid != "" ? var.tenancy_ocid : var.compartment_ocid
+  backup_bucket_name = "${var.name_prefix}-state-backups"
+}
+
+data "oci_objectstorage_namespace" "ns" {
+  compartment_id = var.compartment_ocid
 }
 
 data "oci_identity_availability_domains" "ads" {
@@ -155,6 +160,9 @@ resource "oci_core_instance" "agent" {
       repo_branch                    = var.repo_branch
       callback_bind_port             = var.callback_bind_port
       enable_tailscale_serve         = var.enable_tailscale_serve
+      enable_backup_bucket           = var.enable_backup_bucket
+      backup_bucket_name             = local.backup_bucket_name
+      backup_bucket_namespace        = data.oci_objectstorage_namespace.ns.namespace
     }), "\r\n", "\n"))
   }
 
@@ -210,4 +218,99 @@ resource "oci_identity_policy" "agent_vault" {
   statements = [
     "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to read secret-family in tenancy",
   ]
+}
+
+# 9. Always Free Private Object Storage Bucket + Auto-Expire Lifecycle Policy (20 GB free pool)
+resource "oci_objectstorage_bucket" "backups" {
+  count          = var.enable_backup_bucket ? 1 : 0
+  compartment_id = var.compartment_ocid
+  namespace      = data.oci_objectstorage_namespace.ns.namespace
+  name           = local.backup_bucket_name
+  access_type    = "NoPublicAccess"
+  storage_tier   = "Standard"
+  versioning     = "Disabled"
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_objectstorage_object_lifecycle_policy" "backups_retention" {
+  count     = var.enable_backup_bucket ? 1 : 0
+  bucket    = oci_objectstorage_bucket.backups[0].name
+  namespace = data.oci_objectstorage_namespace.ns.namespace
+
+  rules {
+    name        = "expire-old-snapshots"
+    action      = "DELETE"
+    is_enabled  = true
+    time_amount = var.backup_retention_days
+    time_unit   = "DAYS"
+    target      = "objects"
+
+    object_name_filter {
+      inclusion_prefixes = ["snapshots/"]
+    }
+  }
+}
+
+resource "oci_identity_policy" "agent_backups" {
+  count          = var.enable_vault_secrets && var.enable_backup_bucket ? 1 : 0
+  compartment_id = local.tenancy_ocid
+  name           = "${var.name_prefix}-backup-bucket-policy"
+  description    = "Allow zerodha-agent VM dynamic group to sync state/logs with the Always Free backup bucket."
+  freeform_tags  = var.freeform_tags
+
+  statements = [
+    "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to manage objects in tenancy where target.bucket.name='${local.backup_bucket_name}'",
+  ]
+}
+
+# 10. Always Free OCI Notifications Topic + Optional Email Subscription + Monitoring Alarms
+resource "oci_ons_notification_topic" "alerts" {
+  count          = var.enable_monitoring_alerts ? 1 : 0
+  compartment_id = var.compartment_ocid
+  name           = "${var.name_prefix}-alerts"
+  description    = "Always Free operational alerts (high CPU, high memory) for ${var.name_prefix}."
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_ons_subscription" "email" {
+  count          = var.enable_monitoring_alerts && trimspace(var.alert_email) != "" ? 1 : 0
+  compartment_id = var.compartment_ocid
+  topic_id       = oci_ons_notification_topic.alerts[0].id
+  protocol       = "EMAIL"
+  endpoint       = trimspace(var.alert_email)
+  freeform_tags  = var.freeform_tags
+}
+
+resource "oci_monitoring_alarm" "high_cpu" {
+  count                 = var.enable_monitoring_alerts ? 1 : 0
+  compartment_id        = var.compartment_ocid
+  destinations          = [oci_ons_notification_topic.alerts[0].id]
+  display_name          = "${var.name_prefix}-high-cpu"
+  is_enabled            = true
+  metric_compartment_id = var.compartment_ocid
+  namespace             = "oci_computeagent"
+  query                 = "CpuUtilization[5m]{resourceDisplayName = \"${var.name_prefix}-vm\"}.mean() > 90"
+  severity              = "WARNING"
+  pending_duration      = "PT5M"
+  alarm_summary         = "OCI VM ${var.name_prefix}-vm CPU utilization > 90% for 5m."
+  body                  = "CpuUtilization exceeded 90% (5m mean) on ${var.name_prefix}-vm. Check python / cloud-init load via Tailscale SSH or Telegram /log."
+  message_format        = "ONS_OPTIMIZED"
+  freeform_tags         = var.freeform_tags
+}
+
+resource "oci_monitoring_alarm" "high_memory" {
+  count                 = var.enable_monitoring_alerts ? 1 : 0
+  compartment_id        = var.compartment_ocid
+  destinations          = [oci_ons_notification_topic.alerts[0].id]
+  display_name          = "${var.name_prefix}-high-memory"
+  is_enabled            = true
+  metric_compartment_id = var.compartment_ocid
+  namespace             = "oci_computeagent"
+  query                 = "MemoryUtilization[5m]{resourceDisplayName = \"${var.name_prefix}-vm\"}.mean() > 92"
+  severity              = "CRITICAL"
+  pending_duration      = "PT5M"
+  alarm_summary         = "OCI VM ${var.name_prefix}-vm memory utilization > 92% for 5m."
+  body                  = "MemoryUtilization exceeded 92% (5m mean) on ${var.name_prefix}-vm. Verify swap and zerodha-agent memory usage."
+  message_format        = "ONS_OPTIMIZED"
+  freeform_tags         = var.freeform_tags
 }

@@ -212,3 +212,32 @@ variable "enable_tailscale_serve" {
   default     = true
   description = "Run `tailscale serve --bg <callback_bind_port>` on boot so https://<node>.<tailnet>.ts.net forwards privately to the VM's OAuth callback port."
 }
+
+variable "enable_backup_bucket" {
+  type        = bool
+  default     = true
+  description = "Provision an Always Free private OCI Object Storage bucket + 30-day lifecycle policy for daily state/log backups (20 GB free pool)."
+}
+
+variable "backup_retention_days" {
+  type        = number
+  default     = 30
+  description = "Number of days to retain dated daily snapshots under snapshots/ in Object Storage before auto-deletion."
+
+  validation {
+    condition     = var.backup_retention_days >= 1 && var.backup_retention_days <= 365 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "backup_retention_days must be an integer between 1 and 365."
+  }
+}
+
+variable "enable_monitoring_alerts" {
+  type        = bool
+  default     = true
+  description = "Provision Always Free OCI Notifications topic and Compute Monitoring alarms (CPU > 90%, Memory > 90%)."
+}
+
+variable "alert_email" {
+  type        = string
+  default     = ""
+  description = "Optional email address to subscribe to Always Free OCI Notifications (leave blank to configure subscriptions in Console or use topic only)."
+}

@@ -37,3 +37,18 @@ output "dynamic_group_name" {
   description = "IAM Dynamic Group name granting Instance Principal access to the VM."
   value       = var.enable_vault_secrets ? oci_identity_dynamic_group.agent[0].name : null
 }
+
+output "backup_bucket_name" {
+  description = "Always Free private OCI Object Storage bucket storing daily state/log backups."
+  value       = var.enable_backup_bucket ? oci_objectstorage_bucket.backups[0].name : null
+}
+
+output "backup_bucket_namespace" {
+  description = "OCI Object Storage namespace for the backup bucket."
+  value       = var.enable_backup_bucket ? data.oci_objectstorage_namespace.ns.namespace : null
+}
+
+output "notification_topic_id" {
+  description = "OCID of the Always Free OCI Notifications topic for Monitoring alarms."
+  value       = var.enable_monitoring_alerts ? oci_ons_notification_topic.alerts[0].id : null
+}
