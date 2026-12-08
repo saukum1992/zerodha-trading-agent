@@ -5,19 +5,6 @@ package_upgrade: false
 
 timezone: Asia/Kolkata
 
-bootcmd:
-  # Configure dedicated swapfile early (OCI images ship a tiny /swapfile, so use /swapfile_agent)
-%{if swap_size_gb > 0 ~}
-  - |
-    if [ ! -f /swapfile_agent ]; then
-      fallocate -l ${swap_size_gb}G /swapfile_agent || dd if=/dev/zero of=/swapfile_agent bs=1M count=${swap_size_gb * 1024}
-      chmod 600 /swapfile_agent
-      mkswap /swapfile_agent
-      swapon /swapfile_agent
-      grep -q '^/swapfile_agent ' /etc/fstab || echo '/swapfile_agent none swap sw 0 0' >> /etc/fstab
-    fi
-%{endif ~}
-
 packages:
   - git
   - python3
@@ -217,7 +204,18 @@ write_files:
       WantedBy=multi-user.target
 
 runcmd:
-  # 1. Prepare application directory owned by ubuntu
+  # 1. Configure dedicated swapfile (OCI images ship a tiny /swapfile, so use /swapfile_agent)
+%{if swap_size_gb > 0 ~}
+  - |
+    if [ ! -f /swapfile_agent ]; then
+      fallocate -l ${swap_size_gb}G /swapfile_agent || dd if=/dev/zero of=/swapfile_agent bs=1M count=${swap_size_gb * 1024}
+      chmod 600 /swapfile_agent
+      mkswap /swapfile_agent
+      swapon /swapfile_agent
+      grep -q '^/swapfile_agent ' /etc/fstab || echo '/swapfile_agent none swap sw 0 0' >> /etc/fstab
+    fi
+%{endif ~}
+  # 2. Prepare application directory owned by ubuntu
   - mkdir -p ${app_dir}
   - chown -R ubuntu:ubuntu ${app_dir}
 %{if repo_url != "" ~}
