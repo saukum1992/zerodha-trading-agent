@@ -231,7 +231,9 @@ Once activated, run `python trade.py <command>`.
    - When Telegram is enabled (`telegram_login_enabled = true`), dispatches the clickable login URL to your authorized Telegram chat.
 2. Complete your Zerodha login and 2FA on desktop or mobile.
 3. Your browser will redirect to `http://127.0.0.1/?action=login&status=success&request_token=XXXXX`.
-4. **Same-machine automatic capture**: When logging in on the same laptop/desktop, the local callback listener automatically intercepts `request_token` from the redirect—no copy-paste required—and shows a confirmation page in the browser. (If port 80 is busy or blocked on Windows, you can either paste the URL or set `REDIRECT_URL=http://127.0.0.1:8765` in both your Kite Developer App and `.env`.)
+4. **Automatic OAuth capture (Local or Remote over Tailscale Serve)**:
+   - On your local machine (`REDIRECT_URL=http://127.0.0.1[:port]`), the callback server intercepts `request_token` automatically.
+   - On a cloud VM behind **Tailscale Serve** (`REDIRECT_URL=https://<node>.<tailnet>.ts.net`, `CALLBACK_BIND_HOST=127.0.0.1`, `CALLBACK_BIND_PORT=8765`), both `get_kite_client()` and `TelegramAuthController` (on `/login`, `08:50` IST reminder, or `TokenException`) open the temporary listener so tapping the Telegram link on your phone or laptop captures `request_token` automatically with **zero copy-pasting**.
 5. **Remote / Mobile / Headless fallback**: Paste the redirected URL (or `request_token`) into **either** the terminal prompt **or** Telegram as `/login <redirected_url_or_token>` (whichever arrives first wins). Standalone pasted redirect URLs (`http://...request_token=...`) are also accepted, while unrecognized slash commands or messages (e.g., `/logon ...`) are strictly rejected with an error reply listing supported commands. The agent extracts `request_token`, writes `access_token.txt` atomically, and confirms via Telegram.
 6. **Pre-Market Reminder & Mid-Session Recovery**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, and automatically pauses trading cycles on `TokenException` until you refresh the session via `/login <redirected_url_or_token>` without triggering the 3-strike supervisor halt.
 
@@ -242,7 +244,13 @@ Once activated, run `python trade.py <command>`.
 To host `python trade.py live` 24/7 for free on Oracle Cloud Infrastructure (Mumbai `ap-mumbai-1`):
 - Use the Terraform stack at [terraform/oci](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/terraform/oci/README.md) (`cd terraform/oci`, copy `terraform.tfvars.example` to `terraform.tfvars`, then `terraform init && terraform apply`).
 - Enforces Always Free limits via strict variable validations (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex` up to 2 OCPUs / 12 GB RAM, 50–200 GB boot volume, VCN + ephemeral public IP, `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal policy).
-- Bootstraps `Asia/Kolkata` timezone, 2 GB swapfile, Python venv dependencies, optional Tailscale + OCI Vault Git-token repo clone/venv builder (`sync-zerodha-repo.sh`), RAM-only OCI Vault secret loader (`run-zerodha-agent.sh`), and `zerodha-agent.service` (`systemd`).
+- Bootstraps `Asia/Kolkata` timezone, 2 GB swapfile, Python venv dependencies, optional Tailscale (`tailscale serve --bg 8765`) + OCI Vault Git-token repo clone/venv builder (`sync-zerodha-repo.sh`), RAM-only OCI Vault secret loader (`run-zerodha-agent.sh`), and `zerodha-agent.service` (`systemd`).
+- **Push updated `.env` to OCI Vault**: Whenever you change `.env` locally (e.g., `REDIRECT_URL`), run:
+  ```powershell
+  python terraform/oci/push_env_secret.py --dry-run
+  python terraform/oci/push_env_secret.py --restart-vm
+  ```
+  This reads `vault_secret_ocid` from `terraform/oci/terraform.tfvars`, uploads a new `CURRENT` secret version to `zerodha-agent-env` via OCI CLI without printing secret values, and restarts `zerodha-agent.service` so the VM pulls the latest `.env` automatically (future VM rebuilds also fetch it on boot).
 
 ---
 

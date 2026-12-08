@@ -243,6 +243,7 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 self.assertEqual(tok_path.read_text(encoding="utf-8"), "tok_cmd_321")
                 self.assertEqual(received_clients, [mock_kite])
                 mock_notifier.send_login_success.assert_called_once_with("Cmd User", "CU0001")
+            ctrl.stop_callback_listener()
 
     def test_swing_loop_pauses_on_token_exception_and_resumes_after_telegram_login(self):
         """Verifies SwingTradingEngine pauses on TokenException and resumes after /login."""
@@ -421,3 +422,81 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 result_box: dict[str, object] = {}
                 cb = auth._start_local_callback_server(result_box, stop_ev)
                 self.assertIsNone(cb)
+
+    def test_callback_bind_port_supports_https_redirect_url_and_controller_poll(self):
+        """Verifies CALLBACK_BIND_PORT binds 127.0.0.1 even for https:// REDIRECT_URL and completes via poll_callback."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            free_port = sock.getsockname()[1]
+
+        mock_kite = MagicMock()
+        mock_kite.login_url.return_value = "https://kite.zerodha.com/connect/login?api_key=dummy"
+        mock_kite.generate_session.return_value = {
+            "access_token": "tok_ts_serve_8765",
+            "user_name": "Tailscale User",
+            "user_id": "TS8765",
+        }
+        fake_kite_mod = types.ModuleType("kiteconnect")
+        fake_kite_mod.KiteConnect = MagicMock(return_value=mock_kite)  # type: ignore[attr-defined]
+        fake_exc_mod = types.ModuleType("kiteconnect.exceptions")
+        fake_exc_mod.TokenException = _FakeTokenException  # type: ignore[attr-defined]
+
+        from src.common.alerts.telegram_notifier import TelegramNotifier
+
+        mock_notifier = MagicMock()
+        mock_notifier.is_configured = True
+        mock_notifier.send_login_prompt.return_value = True
+        mock_notifier.parse_login_command.side_effect = TelegramNotifier.parse_login_command
+
+        received_clients: list[object] = []
+        ctrl = TelegramAuthController(
+            mode="LIVE",
+            on_authenticated=lambda c: received_clients.append(c),
+        )
+
+        class _FakeSocket:
+            def __init__(self, raw_request: bytes) -> None:
+                self._r = io.BytesIO(raw_request)
+                self._w = io.BytesIO()
+
+            def makefile(self, mode: str, *_args, **_kwargs):
+                return self._r if "r" in mode else self._w
+
+            def sendall(self, data: bytes) -> None:
+                self._w.write(data)
+
+            def close(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = Path(td) / "access_token.txt"
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"kiteconnect": fake_kite_mod, "kiteconnect.exceptions": fake_exc_mod},
+                ),
+                patch.object(config, "API_KEY", "dummy_key"),
+                patch.object(config, "API_SECRET", "dummy_secret"),
+                patch.object(config, "REDIRECT_URL", "https://zerodha-agent.tailnet.ts.net"),
+                patch.object(config, "CALLBACK_BIND_HOST", "127.0.0.1"),
+                patch.object(config, "CALLBACK_BIND_PORT", free_port),
+                patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch.object(config, "TELEGRAM_LOGIN_ENABLED", True),
+                patch("src.common.auth._cached_kite_client", None),
+            ):
+                self.assertEqual(auth._resolve_callback_bind_target(), ("127.0.0.1", free_port))
+                ctrl.handle_token_exception(mock_notifier, detail="Expired")
+                self.assertTrue(ctrl.awaiting_auth)
+                self.assertIsNotNone(ctrl._cb_pair)
+                srv = ctrl._cb_pair[0]  # type: ignore[index]
+                fake_req = _FakeSocket(
+                    b"GET /?action=login&status=success&request_token=ts_tok_8765 HTTP/1.1\r\n"
+                    b"Host: zerodha-agent.tailnet.ts.net\r\n\r\n"
+                )
+                srv.RequestHandlerClass(fake_req, ("127.0.0.1", 55555), srv)  # type: ignore[attr-defined]
+                self.assertTrue(ctrl.poll_callback(mock_notifier))
+                self.assertFalse(ctrl.awaiting_auth)
+                self.assertIsNone(ctrl._cb_pair)
+                self.assertEqual(tok_path.read_text(encoding="utf-8"), "tok_ts_serve_8765")
+                self.assertEqual(received_clients, [mock_kite])
+                mock_notifier.send_login_success.assert_called_once_with("Tailscale User", "TS8765")

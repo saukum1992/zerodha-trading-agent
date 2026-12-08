@@ -190,22 +190,59 @@ def complete_kite_login(raw_input: str, kite: KiteConnect | None = None) -> Kite
     return client
 
 
-def _start_local_callback_server(
-    result_box: dict[str, Any], stop_event: threading.Event
-) -> tuple[HTTPServer, threading.Thread] | None:
+def _resolve_callback_bind_target() -> tuple[str, int] | None:
     """
-    Starts an ephemeral HTTP server on REDIRECT_URL (when scheme is http and host is
-    loopback) to capture Zerodha's redirected ?request_token=... automatically.
-    Returns (server, thread) or None if REDIRECT_URL is non-local or port bind fails.
+    Determines the (host, port) for the ephemeral OAuth callback HTTP server.
+    Uses CALLBACK_BIND_HOST / CALLBACK_BIND_PORT when explicitly configured (e.g. behind
+    Tailscale Serve HTTPS), otherwise binds local http://127.0.0.1[:port] or localhost.
     """
+    bind_port = int(getattr(config, "CALLBACK_BIND_PORT", 0) or 0)
+    bind_host = str(getattr(config, "CALLBACK_BIND_HOST", "") or "").strip()
+    if bind_port > 0:
+        return (bind_host or "127.0.0.1", bind_port)
+
     redirect_url = str(getattr(config, "REDIRECT_URL", "http://127.0.0.1") or "").strip()
     parsed = urlparse(redirect_url)
     host = parsed.hostname or "127.0.0.1"
     scheme = (parsed.scheme or "http").lower()
     if scheme != "http" or host not in ("127.0.0.1", "localhost"):
         return None
+    return (host, parsed.port or 80)
 
-    port = parsed.port or 80
+
+def _stop_callback_server(
+    callback_pair: tuple[HTTPServer, threading.Thread] | None,
+    stop_event: threading.Event | None = None,
+) -> None:
+    """Cleanly shuts down and closes an ephemeral OAuth callback HTTP server."""
+    if stop_event is not None:
+        stop_event.set()
+    if callback_pair is None:
+        return
+    server, cb_thread = callback_pair
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+    try:
+        server.server_close()
+    except Exception:
+        pass
+    cb_thread.join(timeout=0.5)
+
+
+def _start_local_callback_server(
+    result_box: dict[str, Any], stop_event: threading.Event
+) -> tuple[HTTPServer, threading.Thread] | None:
+    """
+    Starts an ephemeral HTTP server on REDIRECT_URL (or CALLBACK_BIND_HOST/PORT) to
+    capture Zerodha's redirected ?request_token=... automatically.
+    Returns (server, thread) or None if callback binding is not applicable or fails.
+    """
+    target = _resolve_callback_bind_target()
+    if target is None:
+        return None
+    host, port = target
 
     class _ReusableHTTPServer(HTTPServer):
         allow_reuse_address = True
@@ -375,18 +412,10 @@ def _prompt_for_request_token(
             f"Timed out after {timeout_sec}s waiting for Zerodha request_token via browser, terminal, or Telegram."
         )
     finally:
-        ev.set()
-        if owns_callback and callback_pair is not None:
-            server, cb_thread = callback_pair
-            try:
-                server.shutdown()
-            except Exception:
-                pass
-            try:
-                server.server_close()
-            except Exception:
-                pass
-            cb_thread.join(timeout=0.5)
+        if owns_callback:
+            _stop_callback_server(callback_pair, ev)
+        else:
+            ev.set()
 
 
 def get_kite_client(force_refresh: bool = False) -> KiteConnect:
@@ -489,18 +518,7 @@ def get_kite_client(force_refresh: bool = False) -> KiteConnect:
             stop_event=cb_stop,
         )
     finally:
-        cb_stop.set()
-        if callback_pair is not None:
-            server, cb_thread = callback_pair
-            try:
-                server.shutdown()
-            except Exception:
-                pass
-            try:
-                server.server_close()
-            except Exception:
-                pass
-            cb_thread.join(timeout=0.5)
+        _stop_callback_server(callback_pair, cb_stop)
 
     # 3. Generate session and save token atomically only after new token is obtained
     client, user_name, user_id = _complete_kite_login_with_profile(raw_input, kite=kite)
@@ -529,6 +547,62 @@ class TelegramAuthController:
         self.awaiting_auth = False
         self._last_reminder_date: date | None = None
         self._last_prompt_ts: float = 0.0
+        self._cb_pair: tuple[HTTPServer, threading.Thread] | None = None
+        self._cb_box: dict[str, Any] = {}
+        self._cb_stop: threading.Event | None = None
+        self._cb_deadline: float = 0.0
+
+    def _ensure_callback_listener(self) -> None:
+        """Starts or extends the temporary OAuth redirect listener for remote/local auto-capture."""
+        timeout_sec = max(30, int(getattr(config, "TELEGRAM_LOGIN_TIMEOUT_SEC", 300)))
+        if self._cb_pair is not None:
+            self._cb_deadline = time.monotonic() + timeout_sec
+            return
+        self._cb_stop = threading.Event()
+        self._cb_box = {}
+        self._cb_pair = _start_local_callback_server(self._cb_box, self._cb_stop)
+        if self._cb_pair is not None:
+            self._cb_deadline = time.monotonic() + timeout_sec
+
+    def stop_callback_listener(self) -> None:
+        """Stops any active background OAuth redirect listener cleanly."""
+        _stop_callback_server(self._cb_pair, self._cb_stop)
+        self._cb_pair = None
+        self._cb_stop = None
+        self._cb_box = {}
+        self._cb_deadline = 0.0
+
+    def _activate_login_payload(self, payload: str, notifier: TelegramNotifier) -> None:
+        """Completes Kite login from a request_token/URL, refreshes client, and notifies Telegram."""
+        try:
+            new_kite, user_name, user_id = _complete_kite_login_with_profile(payload)
+            self.awaiting_auth = False
+            self._last_reminder_date = datetime.now(IST).date()
+            self.stop_callback_listener()
+            if self.on_authenticated is not None:
+                self.on_authenticated(new_kite)
+            notifier.send_login_success(user_name, user_id)
+        except Exception as err:
+            notifier.send_login_error(redact_secrets(str(err)))
+
+    def poll_callback(self, notifier: TelegramNotifier) -> bool:
+        """
+        Checks whether the background OAuth callback listener captured a request_token
+        (e.g. via Tailscale Serve HTTPS) and completes login automatically.
+        Returns True if authentication completed, False otherwise.
+        """
+        if self._cb_pair is None:
+            return False
+
+        if self._cb_stop is not None and self._cb_stop.is_set() and "token" in self._cb_box:
+            token = str(self._cb_box["token"])
+            print("\n✅ [Auth] Captured request_token automatically from OAuth redirect.")
+            self._activate_login_payload(token, notifier)
+            return not self.awaiting_auth
+
+        if self._cb_deadline > 0 and time.monotonic() >= self._cb_deadline:
+            self.stop_callback_listener()
+        return False
 
     def requires_kite_auth(self) -> bool:
         """Returns True when this engine mode depends on Zerodha Kite sessions."""
@@ -591,6 +665,7 @@ class TelegramAuthController:
             if sent:
                 self._last_reminder_date = today
                 self._last_prompt_ts = time.monotonic()
+                self._ensure_callback_listener()
                 return True
         except Exception as err:
             print(
@@ -620,6 +695,7 @@ class TelegramAuthController:
                     reason=f"Zerodha TokenException ({redact_secrets(detail)}). Trading paused until /login completes.",
                 )
                 self._last_prompt_ts = now_mono
+                self._ensure_callback_listener()
             except Exception as err:
                 print(
                     f"[Auth Warning] Failed to send Telegram re-auth prompt: {redact_secrets(str(err))}"
@@ -651,19 +727,12 @@ class TelegramAuthController:
                 )
                 notifier.send_login_prompt(login_url, reason=reason)
                 self._last_prompt_ts = time.monotonic()
+                self._ensure_callback_listener()
             except Exception as err:
                 notifier.send_login_error(redact_secrets(str(err)))
             return True
 
-        try:
-            new_kite, user_name, user_id = _complete_kite_login_with_profile(payload)
-            self.awaiting_auth = False
-            self._last_reminder_date = datetime.now(IST).date()
-            if self.on_authenticated is not None:
-                self.on_authenticated(new_kite)
-            notifier.send_login_success(user_name, user_id)
-        except Exception as err:
-            notifier.send_login_error(redact_secrets(str(err)))
+        self._activate_login_payload(payload, notifier)
         return True
 
 

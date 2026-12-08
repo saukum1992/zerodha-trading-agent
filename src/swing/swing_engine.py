@@ -1661,6 +1661,7 @@ class SwingTradingEngine:
         try:
             while True:
                 self.auth_controller.check_premarket_reminder(notifier)
+                self.auth_controller.poll_callback(notifier)
 
                 if self.auth_controller.awaiting_auth:
                     print(
@@ -1734,6 +1735,7 @@ class SwingTradingEngine:
                 for _ in range(steps):
                     time.sleep(2)
                     self.auth_controller.check_premarket_reminder(notifier)
+                    self.auth_controller.poll_callback(notifier)
                     cmds = notifier.poll_commands()
                     for cmd in cmds:
                         if self._handle_telegram_command(cmd, notifier):
@@ -1750,3 +1752,5 @@ class SwingTradingEngine:
             )
             send_telegram_alert(f"🚨 [Swing Agent] Loop exited with fatal error: {fatal_err}")
             raise
+        finally:
+            self.auth_controller.stop_callback_listener()

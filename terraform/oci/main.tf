@@ -153,6 +153,8 @@ resource "oci_core_instance" "agent" {
       vault_secret_ocid              = var.vault_secret_ocid
       repo_url                       = var.repo_url
       repo_branch                    = var.repo_branch
+      callback_bind_port             = var.callback_bind_port
+      enable_tailscale_serve         = var.enable_tailscale_serve
     }), "\r\n", "\n"))
   }
 

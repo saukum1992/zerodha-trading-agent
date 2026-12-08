@@ -195,3 +195,20 @@ variable "repo_branch" {
   default     = "develop"
   description = "Git branch to checkout when repo_url is set."
 }
+
+variable "callback_bind_port" {
+  type        = number
+  default     = 8765
+  description = "Local port for Zerodha OAuth callback behind Tailscale Serve HTTPS (0 disables)."
+
+  validation {
+    condition     = var.callback_bind_port >= 0 && var.callback_bind_port <= 65535 && floor(var.callback_bind_port) == var.callback_bind_port
+    error_message = "callback_bind_port must be an integer between 0 and 65535."
+  }
+}
+
+variable "enable_tailscale_serve" {
+  type        = bool
+  default     = true
+  description = "Run `tailscale serve --bg <callback_bind_port>` on boot so https://<node>.<tailnet>.ts.net forwards privately to the VM's OAuth callback port."
+}

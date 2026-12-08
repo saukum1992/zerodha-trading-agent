@@ -243,6 +243,11 @@ load_dotenv(dotenv_path=ENV_PATH)
 API_KEY = os.getenv("ZERODHA_API_KEY", "").strip()
 API_SECRET = os.getenv("ZERODHA_API_SECRET", "").strip()
 REDIRECT_URL = os.getenv("REDIRECT_URL", "http://127.0.0.1").strip()
+CALLBACK_BIND_HOST = os.getenv("CALLBACK_BIND_HOST", "").strip()
+try:
+    CALLBACK_BIND_PORT = int(os.getenv("CALLBACK_BIND_PORT", "0") or 0)
+except ValueError:
+    CALLBACK_BIND_PORT = 0
 
 # Settings from config.toml
 TRADING_MODE = trading_cfg.get("mode", "PAPER").upper()

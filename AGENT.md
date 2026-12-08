@@ -232,7 +232,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
-   * `src.common.auth`: Kite Connect token validation, triple-channel auth (local HTTP redirect callback listener, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder & `TokenException` recovery), atomic token persistence, session cache.
+   * `src.common.auth`: Kite Connect token validation, triple-channel auth (local/Tailscale-Serve HTTP redirect callback listener via `CALLBACK_BIND_HOST`/`CALLBACK_BIND_PORT`, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder, `TokenException` recovery & background callback polling), atomic token persistence, session cache.
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.
@@ -244,7 +244,8 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
    * `src.common.alerts`: Telegram notification alerts, strict remote command parsing (`/status`, `/login`, `/kill`) with redacted error replies for unrecognized messages, and `wait_for_login_token()`.
 
 4. **`terraform/oci` (Infrastructure-as-Code)**:
-   * Single-folder Terraform stack provisioning an OCI Always Free Ubuntu VM (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex`), VCN/subnet/security list (stateless UDP `41641` for Tailscale), Always Free `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal Dynamic Group/IAM Policy, and `cloud-init` (`Asia/Kolkata` timezone, 2 GB swapfile, Tailscale `--accept-dns=false --ssh`, RAM-only Vault `.env` loader, `zerodha-agent.service`).
+   * Single-folder Terraform stack provisioning an OCI Always Free Ubuntu VM (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex`), VCN/subnet/security list (stateless UDP `41641` for Tailscale), Always Free `DEFAULT` OCI Vault + `SOFTWARE` key + Instance Principal Dynamic Group/IAM Policy, and `cloud-init` (`Asia/Kolkata` timezone, 2 GB swapfile, Tailscale `--accept-dns=false --ssh` + `tailscale serve --bg 8765`, RAM-only Vault `.env` loader, `zerodha-agent.service`).
+   * **Vault `.env` Rotation (`terraform/oci/push_env_secret.py`)**: Reads `vault_secret_ocid` from `terraform/oci/terraform.tfvars` (or `OCI_SECRET_OCID` / `--secret-id`), validates `.env` without printing secret values (`--dry-run`), pushes a new `CURRENT` secret version via `oci vault secret update-base64`, and optionally restarts `zerodha-agent.service` on the VM (`--restart-vm`) so `run-zerodha-agent.sh` pulls the updated `.env` on startup.
 
 2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
    * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.

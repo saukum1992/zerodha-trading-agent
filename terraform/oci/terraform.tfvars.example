@@ -33,5 +33,9 @@ git_token_secret_ocid          = "" # OCID of shared Vault secret (e.g. 'github-
 vault_secret_ocid              = "" # Optional OCID of Vault secret holding .env lines (or scp .env manually)
 
 # Optional: auto-clone repo and build .venv on first boot (set for fresh/rebuilt VMs)
-repo_url    = "https://github.com/saukum1992/zerodha-trading-agent.git"
+repo_url    = "https://github.com/<your-user>/zerodha-trading-agent.git"
 repo_branch = "develop"
+
+# Repeatable zero-paste OAuth callback via Tailscale Serve HTTPS (https://<node>.<tailnet>.ts.net -> 127.0.0.1:8765)
+callback_bind_port     = 8765
+enable_tailscale_serve = true

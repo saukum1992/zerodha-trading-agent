@@ -62,6 +62,20 @@ oci vault secret create-base64 \
 
 Copy the returned `ocid1.vaultsecret...` IDs into `tailscale_auth_key_secret_ocid`, `git_token_secret_ocid`, and `vault_secret_ocid` (along with `repo_url`) in `terraform.tfvars`.
 
+### Updating `.env` in OCI Vault (`push_env_secret.py`)
+
+Whenever you edit `.env` locally (for example, changing `REDIRECT_URL`), push a new `CURRENT` secret version to `zerodha-agent-env` using [`push_env_secret.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/terraform/oci/push_env_secret.py):
+
+```powershell
+# 1. Validate `.env`, key names, and target Secret OCID without uploading
+python terraform/oci/push_env_secret.py --dry-run
+
+# 2. Upload `.env` as the new CURRENT OCI Vault version and restart the VM agent
+python terraform/oci/push_env_secret.py --restart-vm
+```
+
+`run-zerodha-agent.sh` fetches the `CURRENT` version from OCI Vault on every service start or VM boot, so `terraform.tfvars` does not need to change when `.env` values are updated.
+
 To pull the repo & build `.venv` manually on an existing VM (after updating `/etc/default/zerodha-agent`):
 
 ```bash
@@ -69,6 +83,24 @@ sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh
 ```
 
 `sync-zerodha-repo.sh` fetches `github-pat-read` via `InstancePrincipalsSecurityTokenSigner`, clones/pulls the repo via ephemeral `GIT_ASKPASS` (zero token written to `.git/config`), creates `/opt/zerodha-trading-agent/.venv`, and installs `requirements.txt` + `oci`.
+
+## Zero-Paste Mobile & Laptop `/login` Over Tailscale Serve (Repeatable)
+
+`cloud-init` automatically sets `CALLBACK_BIND_HOST=127.0.0.1` and `CALLBACK_BIND_PORT=8765` in `/etc/default/zerodha-agent` and runs `tailscale serve --bg 8765` on every new VM.
+
+1. **Once per Tailscale account (Admin Console → DNS):** Enable **MagicDNS** and **HTTPS Certificates**.
+2. **Check your VM's private HTTPS URL:** Run `tailscale serve status` on the VM (`https://zerodha-agent.<your-tailnet>.ts.net`).
+3. **Once in your Kite Developer App & `zerodha-agent-env` Vault secret:** Set `REDIRECT_URL=https://zerodha-agent.<your-tailnet>.ts.net`.
+   - Whenever `/login`, the `08:50` IST reminder, or `TokenException` fires, `TelegramAuthController` spins up `127.0.0.1:8765` automatically so tapping the Telegram login link on your phone or laptop completes login with **zero copy-pasting** (while `/login <url>` remains a fallback).
+   - *(Tip: if rebuilding a VM, remove the old offline `zerodha-agent` machine in Tailscale Admin Console first so the new VM keeps the exact `zerodha-agent.<tailnet>.ts.net` URL.)*
+
+## Deploying Code Updates to the VM (Repeatable)
+
+After pushing changes to GitHub (`develop`), update `/opt/zerodha-trading-agent` and restart the service in one command:
+
+```bash
+ssh ubuntu@zerodha-agent "sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh && sudo systemctl restart zerodha-agent"
+```
 
 ## Post-Provision Setup on the VM (if `repo_url` was left blank)
 

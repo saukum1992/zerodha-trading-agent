@@ -151,6 +151,9 @@ write_files:
 
       TS_AUTHKEY="$("$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$TS_SECRET_OCID")"
       tailscale up --authkey="$TS_AUTHKEY" --accept-dns=false --ssh
+%{if enable_tailscale_serve && callback_bind_port > 0 ~}
+      tailscale serve --bg ${callback_bind_port} || true
+%{endif ~}
 
   - path: /usr/local/bin/run-zerodha-agent.sh
     permissions: "0755"
@@ -179,6 +182,10 @@ write_files:
       OCI_SECRET_OCID=${vault_secret_ocid}
       OCI_REPO_URL=${repo_url}
       OCI_REPO_BRANCH=${repo_branch}
+%{if callback_bind_port > 0 ~}
+      CALLBACK_BIND_HOST=127.0.0.1
+      CALLBACK_BIND_PORT=${callback_bind_port}
+%{endif ~}
 
   - path: /etc/systemd/system/zerodha-agent.service
     permissions: "0644"

@@ -1758,7 +1758,8 @@ class TradingAgent:
 
     def run_cycle(self, ignore_hours: bool = False):
         """Runs a single decision cycle."""
-        # 1. Check incoming Telegram commands
+        # 1. Check incoming Telegram commands & any pending OAuth redirect callback
+        self.auth_controller.poll_callback(self.notifier)
         cmds = self.notifier.poll_commands()
         for cmd in cmds:
             if self._handle_telegram_command(cmd):
@@ -1981,6 +1982,7 @@ class TradingAgent:
         try:
             while True:
                 self.auth_controller.check_premarket_reminder(self.notifier)
+                self.auth_controller.poll_callback(self.notifier)
 
                 if self.auth_controller.awaiting_auth:
                     print("[Auth] Waiting for Telegram /login <url_or_token> to resume cycles...")
@@ -2022,12 +2024,15 @@ class TradingAgent:
                 for _ in range(steps):
                     time.sleep(2)
                     self.auth_controller.check_premarket_reminder(self.notifier)
+                    self.auth_controller.poll_callback(self.notifier)
                     cmds = self.notifier.poll_commands()
                     for cmd in cmds:
                         if self._handle_telegram_command(cmd):
                             return
         except KeyboardInterrupt:
             print("\n[Agent] Stopped by user.")
+        finally:
+            self.auth_controller.stop_callback_listener()
 
 
 # Alias for explicit domain naming
