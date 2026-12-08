@@ -298,3 +298,28 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 self.assertFalse(engine.auth_controller.awaiting_auth)
                 self.assertIs(engine.order_mgr.kite, mock_kite)
                 mock_notifier.send_login_success.assert_called_once_with("Loop User", "LU0009")
+
+    def test_engines_reject_unidentified_telegram_commands_with_error(self):
+        """Verifies SwingTradingEngine and TradingAgent reject /logon typos and send an error reply."""
+        from src.common.alerts.telegram_notifier import TelegramNotifier
+        from src.intraday.agent import TradingAgent
+        from src.swing.swing_engine import SwingTradingEngine
+
+        mock_notifier = MagicMock()
+        mock_notifier.parse_login_command.side_effect = TelegramNotifier.parse_login_command
+
+        swing_engine = SwingTradingEngine(mode="TEST", kite_client=MagicMock())
+        self.assertFalse(
+            swing_engine._handle_telegram_command(
+                "/logon http://127.0.0.1/?request_token=typo123", mock_notifier
+            )
+        )
+        mock_notifier.send_unrecognized_command_error.assert_called_once_with(
+            "/logon http://127.0.0.1/?request_token=typo123"
+        )
+
+        intraday_agent = TradingAgent(mode="TEST", strategy_name="Consensus")
+        intraday_agent.notifier = mock_notifier
+        mock_notifier.reset_mock()
+        self.assertFalse(intraday_agent._handle_telegram_command("random unknown text"))
+        mock_notifier.send_unrecognized_command_error.assert_called_once_with("random unknown text")

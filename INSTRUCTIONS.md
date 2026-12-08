@@ -228,7 +228,7 @@ Once activated, run `python trade.py <command>`.
 1. On your first morning run (or via `python trade.py login`), the agent opens your default browser to the Zerodha Kite Connect login page **and**, when Telegram is enabled (`telegram_login_enabled = true`), dispatches the clickable login URL to your authorized Telegram chat.
 2. Complete your Zerodha login and 2FA on desktop or mobile.
 3. Your browser will redirect to `http://127.0.0.1/?action=login&status=success&request_token=XXXXX`.
-4. Paste the redirected URL (or `request_token`) into **either** the terminal prompt **or** Telegram as `/login <redirected_url_or_token>` (whichever arrives first wins; headless runs automatically wait on Telegram). The agent extracts `request_token`, writes `access_token.txt` atomically, and confirms via Telegram.
+4. Paste the redirected URL (or `request_token`) into **either** the terminal prompt **or** Telegram as `/login <redirected_url_or_token>` (whichever arrives first wins; headless runs automatically wait on Telegram). Standalone pasted redirect URLs (`http://...request_token=...`) are also accepted, while unrecognized slash commands or messages (e.g., `/logon ...`) are strictly rejected with an error reply listing supported commands. The agent extracts `request_token`, writes `access_token.txt` atomically, and confirms via Telegram.
 5. **Pre-Market Reminder & Mid-Session Recovery**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, and automatically pauses trading cycles on `TokenException` until you refresh the session via `/login <redirected_url_or_token>` without triggering the 3-strike supervisor halt.
 
 ---

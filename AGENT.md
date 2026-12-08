@@ -241,7 +241,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
    * `src.common.pre_trade`: Institutional `PreTradeValidator` and `OrderIntent` separating signals from execution.
    * `src.common.order_manager`: Universal Kite order gateway (tick snapping, order polling, SL-limit, independent slot cap).
    * `src.common.news`: Google News RSS sentiment analyzer and direct NSE disclosures API.
-   * `src.common.alerts`: Telegram notification alerts and remote control handler.
+   * `src.common.alerts`: Telegram notification alerts, strict remote command parsing (`/status`, `/login`, `/kill`) with redacted error replies for unrecognized messages, and `wait_for_login_token()`.
 
 2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
    * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.

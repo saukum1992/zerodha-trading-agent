@@ -110,7 +110,7 @@ class TestTelegramNotifier(unittest.TestCase):
             self.assertEqual(mock_get.call_count, 2)
 
     def test_parse_login_command_variants(self):
-        """Verifies /login, /reauth, redirect URLs, and bare token parsing."""
+        """Verifies strict /login, /reauth, standalone redirect URL, and rejection of typos like /logon."""
         self.assertEqual(TelegramNotifier.parse_login_command("/login"), (True, ""))
         self.assertEqual(
             TelegramNotifier.parse_login_command(
@@ -130,6 +130,15 @@ class TestTelegramNotifier(unittest.TestCase):
             TelegramNotifier.parse_login_command("http://127.0.0.1/?request_token=direct99"),
             (True, "http://127.0.0.1/?request_token=direct99"),
         )
+        # Strict rejections: typo slash commands or prose containing request_token=
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("/logon http://127.0.0.1/?request_token=typo99"),
+            (False, ""),
+        )
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("oops request_token=typo99"),
+            (False, ""),
+        )
         self.assertEqual(TelegramNotifier.parse_login_command("abctoken12", False), (False, ""))
         self.assertEqual(
             TelegramNotifier.parse_login_command("abctoken12", True), (True, "abctoken12")
@@ -137,8 +146,8 @@ class TestTelegramNotifier(unittest.TestCase):
         self.assertEqual(TelegramNotifier.parse_login_command("/status"), (False, ""))
         self.assertEqual(TelegramNotifier.parse_login_command("/kill"), (False, ""))
 
-    def test_wait_for_login_token_accepts_reply_and_respects_stop_event(self):
-        """Verifies wait_for_login_token returns valid /login payload and exits on stop_event."""
+    def test_wait_for_login_token_accepts_reply_and_errors_on_unidentified(self):
+        """Verifies wait_for_login_token replies with error on /logon or /status and exits on stop_event."""
         notifier = TelegramNotifier.__new__(TelegramNotifier)
         notifier.enabled = True
         notifier.bot_token = "mock_token"
@@ -147,14 +156,28 @@ class TestTelegramNotifier(unittest.TestCase):
         notifier.last_update_id = 0
         notifier.start_timestamp = time.time()
 
-        with patch.object(
-            notifier,
-            "poll_commands",
-            side_effect=[[], ["/status"], ["/login http://127.0.0.1/?request_token=tg_tok_1"]],
+        with (
+            patch.object(
+                notifier,
+                "poll_commands",
+                side_effect=[
+                    [],
+                    ["/logon http://127.0.0.1/?request_token=secret_leak_check"],
+                    ["/login"],
+                    ["/login http://127.0.0.1/?request_token=tg_tok_1"],
+                ],
+            ),
+            patch.object(notifier, "send_message", return_value=True) as mock_send,
+            patch("time.sleep", return_value=None),
         ):
-            with patch("time.sleep", return_value=None):
-                tok = notifier.wait_for_login_token(timeout_sec=10, poll_interval_sec=0.01)
-                self.assertEqual(tok, "http://127.0.0.1/?request_token=tg_tok_1")
+            tok = notifier.wait_for_login_token(timeout_sec=10, poll_interval_sec=0.01)
+            self.assertEqual(tok, "http://127.0.0.1/?request_token=tg_tok_1")
+            # 1st error for /logon (with token redacted), 2nd error for bare /login
+            self.assertEqual(mock_send.call_count, 2)
+            first_err = mock_send.call_args_list[0].args[0]
+            self.assertIn("UNRECOGNIZED COMMAND", first_err)
+            self.assertNotIn("secret_leak_check", first_err)
+            self.assertIn("request_token=[REDACTED]", first_err)
 
         stop_ev = threading.Event()
         stop_ev.set()

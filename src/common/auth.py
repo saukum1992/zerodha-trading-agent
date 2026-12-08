@@ -19,8 +19,10 @@ import time
 import webbrowser
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlparse
 
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
@@ -80,7 +82,7 @@ def extract_request_token(raw_input: str) -> str:
 
     # Clean any accidental URL query artifacts
     clean = clean.split("&")[0].split("?")[0].strip()
-    if not clean:
+    if not clean or not re.fullmatch(r"[a-zA-Z0-9_-]+", clean):
         raise ValueError("Could not extract a valid request_token from input.")
     return clean
 
@@ -188,12 +190,104 @@ def complete_kite_login(raw_input: str, kite: KiteConnect | None = None) -> Kite
     return client
 
 
+def _start_local_callback_server(
+    result_box: dict[str, Any], stop_event: threading.Event
+) -> tuple[HTTPServer, threading.Thread] | None:
+    """
+    Starts an ephemeral HTTP server on REDIRECT_URL (when scheme is http and host is
+    loopback) to capture Zerodha's redirected ?request_token=... automatically.
+    Returns (server, thread) or None if REDIRECT_URL is non-local or port bind fails.
+    """
+    redirect_url = str(getattr(config, "REDIRECT_URL", "http://127.0.0.1") or "").strip()
+    parsed = urlparse(redirect_url)
+    host = parsed.hostname or "127.0.0.1"
+    scheme = (parsed.scheme or "http").lower()
+    if scheme != "http" or host not in ("127.0.0.1", "localhost"):
+        return None
+
+    port = parsed.port or 80
+
+    class _ReusableHTTPServer(HTTPServer):
+        allow_reuse_address = True
+
+    class _CallbackHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            req_parsed = urlparse(self.path)
+            if req_parsed.path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
+
+            qs = parse_qs(req_parsed.query)
+            token_vals = qs.get("request_token", [])
+            if token_vals and token_vals[0].strip():
+                result_box["token"] = token_vals[0].strip()
+                result_box["source"] = "browser_callback"
+                body = (
+                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    "<h2>&#9989; Zerodha Login Successful</h2>"
+                    "<p>Request token captured by Trading Agent. You may close this browser tab.</p>"
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                stop_event.set()
+                return
+
+            status_vals = qs.get("status", [])
+            if status_vals and status_vals[0].lower() != "success":
+                body = (
+                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    "<h2>&#10060; Zerodha Login Did Not Succeed</h2>"
+                    "<p>Please retry logging in from your browser.</p>"
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(400)
+            else:
+                body = (
+                    "<!doctype html><html><body style='font-family:sans-serif;padding:2rem;'>"
+                    "<h2>Waiting for Zerodha OAuth redirect...</h2>"
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    try:
+        server = _ReusableHTTPServer((host, port), _CallbackHandler)
+    except OSError as bind_err:
+        print(
+            f"ℹ️ [Auth] Local redirect listener unavailable on {host}:{port} ({bind_err}). "
+            "Falling back to manual URL paste / Telegram /login."
+        )
+        return None
+
+    thread = threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.05},
+        daemon=True,
+    )
+    thread.start()
+    print(f"🌐 [Auth] Listening for Zerodha browser redirect on http://{host}:{port}/ ...")
+    return server, thread
+
+
 def _prompt_for_request_token(
     login_url: str, reason: str = "Zerodha authentication required"
 ) -> tuple[str, bool]:
     """
-    Prompts for a Zerodha request_token via terminal stdin and, when configured,
-    simultaneously via Telegram (/login <url_or_token>).
+    Prompts for a Zerodha request_token concurrently via:
+      1. Local HTTP callback server on REDIRECT_URL (auto-captures same-machine redirects)
+      2. Terminal stdin paste
+      3. Telegram /login <url_or_token> (when configured and enabled)
 
     Returns:
         (raw_input, telegram_active)
@@ -203,63 +297,87 @@ def _prompt_for_request_token(
         getattr(config, "TELEGRAM_LOGIN_ENABLED", True) and notifier.is_configured
     )
 
-    if not telegram_active:
-        raw_input = input("👉 Paste the entire redirected URL (or request_token): ").strip()
-        return raw_input, False
-
-    notifier.flush_updates()
-    sent = notifier.send_login_prompt(login_url, reason=reason)
-    if sent:
-        print(
-            "📲 [Auth] Login link sent to Telegram! Paste the redirect URL here OR reply on Telegram with /login <url_or_token>."
-        )
-
     stop_event = threading.Event()
     result_box: dict[str, Any] = {}
+    callback_pair = _start_local_callback_server(result_box, stop_event)
 
-    def _read_stdin() -> None:
-        try:
-            val = input("👉 Paste the entire redirected URL (or request_token): ").strip()
-            if val:
-                result_box["token"] = val
-                result_box["source"] = "terminal"
-        except (EOFError, OSError):
-            result_box["stdin_eof"] = True
-            return
-        except KeyboardInterrupt:
-            result_box["interrupted"] = True
-        stop_event.set()
+    try:
+        if not telegram_active and callback_pair is None:
+            raw_input = input("👉 Paste the entire redirected URL (or request_token): ").strip()
+            return raw_input, False
 
-    stdin_thread = threading.Thread(target=_read_stdin, daemon=True)
-    stdin_thread.start()
+        if telegram_active:
+            notifier.flush_updates()
+            sent = notifier.send_login_prompt(login_url, reason=reason)
+            if sent:
+                print(
+                    "📲 [Auth] Login link sent to Telegram! Complete login in browser or reply on Telegram with /login <url_or_token>."
+                )
 
-    # Fast-path for immediate stdin returns (including mocked builtins.input in tests)
-    if stop_event.wait(timeout=0.05):
-        stdin_thread.join(timeout=0.2)
+        def _read_stdin() -> None:
+            try:
+                val = input("👉 Paste the entire redirected URL (or request_token): ").strip()
+                if val and not stop_event.is_set():
+                    result_box.setdefault("token", val)
+                    result_box.setdefault("source", "terminal")
+            except (EOFError, OSError):
+                result_box["stdin_eof"] = True
+                return
+            except KeyboardInterrupt:
+                result_box["interrupted"] = True
+            stop_event.set()
+
+        stdin_thread = threading.Thread(target=_read_stdin, daemon=True)
+        stdin_thread.start()
+
+        timeout_sec = int(getattr(config, "TELEGRAM_LOGIN_TIMEOUT_SEC", 300))
+
+        # Fast-path for immediate stdin returns (including mocked builtins.input in tests)
+        if stop_event.wait(timeout=0.05):
+            stdin_thread.join(timeout=0.2)
+            if result_box.get("interrupted"):
+                raise KeyboardInterrupt
+            if "token" in result_box:
+                if result_box.get("source") == "browser_callback":
+                    print("\n✅ [Auth] Captured request_token automatically from browser redirect.")
+                return str(result_box["token"]), telegram_active
+
+        if telegram_active:
+            tg_token = notifier.wait_for_login_token(
+                timeout_sec=timeout_sec,
+                poll_interval_sec=2.0,
+                stop_event=stop_event,
+            )
+            if tg_token and not stop_event.is_set():
+                stop_event.set()
+                print("\n📲 [Auth] Received Zerodha request_token from Telegram.")
+                return tg_token, telegram_active
+        else:
+            stop_event.wait(timeout=timeout_sec)
+
         if result_box.get("interrupted"):
             raise KeyboardInterrupt
         if "token" in result_box:
+            if result_box.get("source") == "browser_callback":
+                print("\n✅ [Auth] Captured request_token automatically from browser redirect.")
             return str(result_box["token"]), telegram_active
 
-    timeout_sec = int(getattr(config, "TELEGRAM_LOGIN_TIMEOUT_SEC", 300))
-    tg_token = notifier.wait_for_login_token(
-        timeout_sec=timeout_sec,
-        poll_interval_sec=2.0,
-        stop_event=stop_event,
-    )
-    if tg_token:
+        raise TimeoutError(
+            f"Timed out after {timeout_sec}s waiting for Zerodha request_token via browser, terminal, or Telegram."
+        )
+    finally:
         stop_event.set()
-        print("\n📲 [Auth] Received Zerodha request_token from Telegram.")
-        return tg_token, telegram_active
-
-    if result_box.get("interrupted"):
-        raise KeyboardInterrupt
-    if "token" in result_box:
-        return str(result_box["token"]), telegram_active
-
-    raise TimeoutError(
-        f"Timed out after {timeout_sec}s waiting for Zerodha request_token via terminal or Telegram."
-    )
+        if callback_pair is not None:
+            server, cb_thread = callback_pair
+            try:
+                server.shutdown()
+            except Exception:
+                pass
+            try:
+                server.server_close()
+            except Exception:
+                pass
+            cb_thread.join(timeout=0.5)
 
 
 def get_kite_client(force_refresh: bool = False) -> KiteConnect:

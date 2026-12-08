@@ -280,8 +280,11 @@ class TelegramNotifier:
     @staticmethod
     def parse_login_command(text: str, allow_bare_token: bool = False) -> tuple[bool, str]:
         """
-        Parses an incoming Telegram message to check if it is a Zerodha login command
-        or redirected OAuth token payload.
+        Strictly parses an incoming Telegram message to check if it is a Zerodha login
+        command (/login, /reauth) or a standalone redirected OAuth URL.
+
+        Unrecognized slash commands (e.g. /logon ...) always return (False, ""), even if
+        they contain a URL or request_token= parameter.
 
         Returns:
             (is_login_cmd, payload) where payload is empty if user sent bare '/login'.
@@ -300,18 +303,46 @@ class TelegramNotifier:
             payload = parts[1].strip() if len(parts) > 1 else ""
             return True, payload
 
-        if "request_token=" in clean:
-            return True, clean
+        # Reject any other slash commands strictly (e.g. /logon <url>)
+        if clean.startswith("/"):
+            return False, ""
+
+        # Accept standalone pasted redirect URLs (no surrounding prose/typos)
+        if not any(ch.isspace() for ch in clean) and "request_token=" in clean:
+            if clean.startswith(("http://", "https://", "request_token=")):
+                return True, clean
 
         if (
             allow_bare_token
-            and not clean.startswith("/")
+            and not any(ch.isspace() for ch in clean)
             and len(clean) >= 8
             and clean.replace("_", "").replace("-", "").isalnum()
         ):
             return True, clean
 
         return False, ""
+
+    def send_unrecognized_command_error(self, raw_command: str) -> bool:
+        """
+        Replies to Telegram when an unidentified command or message is received.
+        Redacts any query token values before echoing the received text.
+        """
+        cleaned = re.sub(
+            r"(?i)(request_token|access_token|api_key|api_secret|token|secret)=([^\s&\"']+)",
+            r"\1=[REDACTED]",
+            (raw_command or "").strip(),
+        )
+        preview = cleaned[:80] + ("..." if len(cleaned) > 80 else "")
+        safe_preview = html.escape(preview)
+        msg = (
+            f"⚠️ <b>[UNRECOGNIZED COMMAND]</b>\n"
+            f"• <b>Received</b>: <code>{safe_preview}</code>\n\n"
+            f"<b>Supported Commands:</b>\n"
+            f"• <code>/status</code> (or <code>/portfolio</code>) — Portfolio &amp; budget status\n"
+            f"• <code>/login &lt;redirect_url_or_token&gt;</code> — Refresh Zerodha Kite session\n"
+            f"• <code>/kill</code> (or <code>/stop</code>) — Stop continuous loop"
+        )
+        return self.send_message(msg)
 
     def send_login_prompt(
         self, login_url: str, reason: str = "Zerodha authentication required"
@@ -363,8 +394,9 @@ class TelegramNotifier:
         stop_event: threading.Event | None = None,
     ) -> str | None:
         """
-        Polls Telegram for an incoming /login <url_or_token> or redirected URL containing
-        request_token= until timeout or stop_event is signaled.
+        Polls Telegram for an incoming /login <url_or_token> or standalone redirected URL
+        containing request_token= until timeout or stop_event is signaled.
+        Replies with an error message if an unrecognized message/command is received.
         """
         if not self.is_configured:
             return None
@@ -381,6 +413,10 @@ class TelegramNotifier:
                 is_login, payload = self.parse_login_command(cmd, allow_bare_token=True)
                 if is_login and payload:
                     return payload
+                if is_login and not payload:
+                    self.send_login_error("Missing redirected URL or request_token after /login.")
+                else:
+                    self.send_unrecognized_command_error(cmd)
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:

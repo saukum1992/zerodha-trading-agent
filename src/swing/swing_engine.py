@@ -1574,6 +1574,28 @@ class SwingTradingEngine:
 
         send_telegram_alert("\n".join(lines))
 
+    def _handle_telegram_command(self, cmd: str, notifier: Any) -> bool:
+        """
+        Handles a single incoming Telegram command.
+        Returns True if the loop should stop (/kill, /stop), False otherwise.
+        Replies with an error notice on unrecognized commands/messages.
+        """
+        if self.auth_controller.handle_telegram_command(cmd, notifier):
+            return False
+
+        clean_cmd = cmd.strip().lower()
+        if clean_cmd in ("/kill", "kill", "/stop", "stop"):
+            log_event(f"SHUTDOWN | reason=telegram_command:{cmd}", mode=self.mode)
+            print(f"\n[Swing Agent] Received Telegram command '{cmd}'. Gracefully stopping loop.")
+            send_telegram_alert("🛑 [Swing Agent] Continuous loop stopped via Telegram command.")
+            return True
+        if clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+            self.send_status_reply()
+            return False
+
+        notifier.send_unrecognized_command_error(cmd)
+        return False
+
     def run_continuous_loop(
         self,
         poll_interval_seconds: int = 60,
@@ -1714,20 +1736,8 @@ class SwingTradingEngine:
                     self.auth_controller.check_premarket_reminder(notifier)
                     cmds = notifier.poll_commands()
                     for cmd in cmds:
-                        if self.auth_controller.handle_telegram_command(cmd, notifier):
-                            continue
-                        clean_cmd = cmd.strip().lower()
-                        if clean_cmd in ("/kill", "kill", "/stop", "stop"):
-                            log_event(f"SHUTDOWN | reason=telegram_command:{cmd}", mode=self.mode)
-                            print(
-                                f"\n[Swing Agent] Received Telegram command '{cmd}'. Gracefully stopping loop."
-                            )
-                            send_telegram_alert(
-                                "🛑 [Swing Agent] Continuous loop stopped via Telegram command."
-                            )
+                        if self._handle_telegram_command(cmd, notifier):
                             return
-                        elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
-                            self.send_status_reply()
 
         except KeyboardInterrupt:
             log_event("SHUTDOWN | reason=KeyboardInterrupt", mode=self.mode)

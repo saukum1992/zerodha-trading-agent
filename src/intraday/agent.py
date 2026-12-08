@@ -1729,26 +1729,40 @@ class TradingAgent:
 
         self.notifier.send_message("\n".join(lines))
 
+    def _handle_telegram_command(self, cmd: str) -> bool:
+        """
+        Handles a single incoming Telegram command.
+        Returns True if an emergency kill/square-off was triggered, False otherwise.
+        Replies with an error notice on unrecognized commands/messages.
+        """
+        if self.auth_controller.handle_telegram_command(cmd, self.notifier):
+            return False
+
+        clean_cmd = cmd.strip().lower()
+        if clean_cmd in (
+            "/kill",
+            "kill",
+            "/squareoff",
+            "squareoff",
+            "/stop",
+            "stop",
+        ):
+            self.emergency_kill_and_square_off(reason=f"Telegram Command ('{cmd}')")
+            return True
+        if clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
+            self.send_status_reply()
+            return False
+
+        self.notifier.send_unrecognized_command_error(cmd)
+        return False
+
     def run_cycle(self, ignore_hours: bool = False):
         """Runs a single decision cycle."""
         # 1. Check incoming Telegram commands
         cmds = self.notifier.poll_commands()
         for cmd in cmds:
-            if self.auth_controller.handle_telegram_command(cmd, self.notifier):
-                continue
-            clean_cmd = cmd.strip().lower()
-            if clean_cmd in (
-                "/kill",
-                "kill",
-                "/squareoff",
-                "squareoff",
-                "/stop",
-                "stop",
-            ):
-                self.emergency_kill_and_square_off(reason=f"Telegram Command ('{cmd}')")
+            if self._handle_telegram_command(cmd):
                 return
-            elif clean_cmd in ("/status", "status", "/portfolio", "portfolio"):
-                self.send_status_reply()
 
         # If kill-switch is active, ensure all open positions are flattened first, then halt
         if self.order_manager.risk_manager.kill_switch_triggered:
@@ -2010,28 +2024,8 @@ class TradingAgent:
                     self.auth_controller.check_premarket_reminder(self.notifier)
                     cmds = self.notifier.poll_commands()
                     for cmd in cmds:
-                        if self.auth_controller.handle_telegram_command(cmd, self.notifier):
-                            continue
-                        clean_cmd = cmd.strip().lower()
-                        if clean_cmd in (
-                            "/kill",
-                            "kill",
-                            "/squareoff",
-                            "squareoff",
-                            "/stop",
-                            "stop",
-                        ):
-                            self.emergency_kill_and_square_off(
-                                reason=f"Telegram Remote Command ('{cmd}')"
-                            )
+                        if self._handle_telegram_command(cmd):
                             return
-                        elif clean_cmd in (
-                            "/status",
-                            "status",
-                            "/portfolio",
-                            "portfolio",
-                        ):
-                            self.send_status_reply()
         except KeyboardInterrupt:
             print("\n[Agent] Stopped by user.")
 
