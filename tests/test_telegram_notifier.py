@@ -5,6 +5,7 @@ Unit tests for TelegramNotifier command polling & stale message replay protectio
 3. flush_updates advances last_update_id to avoid re-reading past messages.
 """
 
+import threading
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -107,6 +108,80 @@ class TestTelegramNotifier(unittest.TestCase):
             self.assertEqual(notifier.last_update_id, 99)
             # Should have called getUpdates with offset=-1 and then offset=100
             self.assertEqual(mock_get.call_count, 2)
+
+    def test_parse_login_command_variants(self):
+        """Verifies /login, /reauth, redirect URLs, and bare token parsing."""
+        self.assertEqual(TelegramNotifier.parse_login_command("/login"), (True, ""))
+        self.assertEqual(
+            TelegramNotifier.parse_login_command(
+                "/login http://127.0.0.1/?action=login&status=success&request_token=tokABC123"
+            ),
+            (True, "http://127.0.0.1/?action=login&status=success&request_token=tokABC123"),
+        )
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("/login@ZeroTradeBot reqXYZ99"),
+            (True, "reqXYZ99"),
+        )
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("/reauth tok456"),
+            (True, "tok456"),
+        )
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("http://127.0.0.1/?request_token=direct99"),
+            (True, "http://127.0.0.1/?request_token=direct99"),
+        )
+        self.assertEqual(TelegramNotifier.parse_login_command("abctoken12", False), (False, ""))
+        self.assertEqual(
+            TelegramNotifier.parse_login_command("abctoken12", True), (True, "abctoken12")
+        )
+        self.assertEqual(TelegramNotifier.parse_login_command("/status"), (False, ""))
+        self.assertEqual(TelegramNotifier.parse_login_command("/kill"), (False, ""))
+
+    def test_wait_for_login_token_accepts_reply_and_respects_stop_event(self):
+        """Verifies wait_for_login_token returns valid /login payload and exits on stop_event."""
+        notifier = TelegramNotifier.__new__(TelegramNotifier)
+        notifier.enabled = True
+        notifier.bot_token = "mock_token"
+        notifier.chat_id = "12345678"
+        notifier.is_configured = True
+        notifier.last_update_id = 0
+        notifier.start_timestamp = time.time()
+
+        with patch.object(
+            notifier,
+            "poll_commands",
+            side_effect=[[], ["/status"], ["/login http://127.0.0.1/?request_token=tg_tok_1"]],
+        ):
+            with patch("time.sleep", return_value=None):
+                tok = notifier.wait_for_login_token(timeout_sec=10, poll_interval_sec=0.01)
+                self.assertEqual(tok, "http://127.0.0.1/?request_token=tg_tok_1")
+
+        stop_ev = threading.Event()
+        stop_ev.set()
+        with patch.object(notifier, "poll_commands") as mock_poll:
+            tok_stopped = notifier.wait_for_login_token(timeout_sec=10, stop_event=stop_ev)
+            self.assertIsNone(tok_stopped)
+            mock_poll.assert_not_called()
+
+    def test_send_login_prompt_and_success_format(self):
+        """Verifies login prompt and confirmation dispatch formatted HTML."""
+        notifier = TelegramNotifier.__new__(TelegramNotifier)
+        notifier.enabled = True
+        notifier.bot_token = "mock_token"
+        notifier.chat_id = "12345678"
+        notifier.is_configured = True
+
+        with patch.object(notifier, "send_message", return_value=True) as mock_send:
+            ok1 = notifier.send_login_prompt(
+                "https://kite.zerodha.com/connect/login?api_key=k&v=3",
+                reason="Pre-market <check>",
+            )
+            ok2 = notifier.send_login_success("Jane Doe", "JD0001")
+            self.assertTrue(ok1)
+            self.assertTrue(ok2)
+            self.assertIn("Pre-market &lt;check&gt;", mock_send.call_args_list[0].args[0])
+            self.assertIn("/login", mock_send.call_args_list[0].args[0])
+            self.assertIn("Jane Doe (JD0001)", mock_send.call_args_list[1].args[0])
 
 
 if __name__ == "__main__":

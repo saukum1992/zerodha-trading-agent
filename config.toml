@@ -224,9 +224,13 @@ time_of_day_target_decay = true
 # ==============================================================================
 [alerts]
 # Sends real-time trade fills, trailing stop adjustments, target hits, and kill-switch triggers.
-# Also enables bidirectional remote commands (/status, /kill) via Telegram bot.
+# Also enables bidirectional remote commands (/status, /login, /kill) via Telegram bot.
 # Configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env file.
 telegram_enabled = true
+telegram_login_enabled = true         # Sends Zerodha OAuth link to Telegram & accepts /login <url_or_token>
+telegram_login_timeout_sec = 300      # Max seconds to wait during interactive startup auth prompt
+premarket_auth_reminder = true        # Sends once-per-day morning reminder if access_token is expired
+premarket_auth_reminder_time = "08:50" # IST HH:MM after which morning login reminder fires before 09:15 open
 
 
 # ==============================================================================

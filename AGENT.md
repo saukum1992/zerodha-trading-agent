@@ -69,7 +69,7 @@ The agent operates across distinct daily market phases based on Indian Standard 
 
 | Time Window (IST) | Market Phase | Agent Behavior |
 | :--- | :--- | :--- |
-| **08:45 – 09:15** | Pre-Market / Warmup | Verifies `access_token.txt` with Kite Connect, refreshes live margins, loads instruments cache. |
+| **08:45 – 09:15** | Pre-Market / Warmup | Verifies `access_token.txt` with Kite Connect, sends once-per-day Telegram login reminder (from `08:50` IST) if expired, refreshes live margins, loads instruments cache. |
 | **09:15 – 09:45** | Opening Auction Buffer | Pauses new entries to avoid opening gap noise, wide bid-ask spreads, and opening whipsaws. |
 | **09:45 – 11:30** | Morning Momentum Session | Actively scans watchlist every 60s, evaluates consensus, ADX, and RVol, executes top-ranked trades. |
 | **11:30 – 13:15** | Midday Lunch Blackout | Freezes all new BUY orders during low-volume midday consolidation. Continuously monitors active trailing stops and targets. |
@@ -149,7 +149,7 @@ $$\text{Conviction Score} = S_{\text{Consensus}} + S_{\text{Alpha}} + S_{\text{V
    * **Explicit Exception Triaging & Recovery**: Definite broker rejections (`InputException`, `OrderException`, `PermissionException`) return `rejected`. Network disruptions/timeouts wait ~1.0s and re-poll `self.kite.orders()` by tag to recover fills that reached exchange. If unverified, the order status returns `unknown`, locking the symbol via `pending_reconcile` until `reconcile_with_broker()` confirms actual net exchange position state.
    * **Side-Aware Partial-Fill Execution**: For unfilled orders after cancellation, BUY partials auto-flatten immediately; SELL partials return `status="partial"` with filled and remaining quantities, retaining the position in state, recording partial PnL and statutory charges, and re-arming the exchange SL order without creating accidental short positions.
 10. **Supervised Autonomous Continuous Loop**:
-    * **Exception Triaging & Counter**: `run_continuous_loop()` wraps each `run_cycle()` invocation in an active supervisor `try/except`. Every failure increments `consecutive_errors` and broadcasts a Telegram notification.
+    * **Exception Triaging & Counter**: `run_continuous_loop()` wraps each `run_cycle()` invocation in an active supervisor `try/except`. `TokenException` errors pause cycles into `awaiting_auth` and dispatch a Telegram `/login` prompt for remote session recovery without incrementing `consecutive_errors`. All other failures increment `consecutive_errors` and broadcast a Telegram notification.
     * **Automated Kill Escalation**: If 3 consecutive cycle exceptions occur, the supervisor invokes `emergency_kill_and_square_off(reason="Supervisor: 3 consecutive loop exceptions")`, cancelling open orders, flattening positions, and terminating execution.
     * **Self-Healing Reset**: A clean cycle immediately resets the error counter to zero. `KeyboardInterrupt` remains preserved for graceful human operator shutdowns.
 
@@ -232,7 +232,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
-   * `src.common.auth`: Kite Connect token validation, automated login, session cache.
+   * `src.common.auth`: Kite Connect token validation, dual terminal + Telegram `/login` authentication, `TelegramAuthController` (pre-market reminder & `TokenException` recovery), atomic token persistence, session cache.
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.

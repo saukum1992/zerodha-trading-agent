@@ -10,7 +10,7 @@ import pytz
 
 from src.common import config
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
-from src.common.auth import get_kite_client
+from src.common.auth import TelegramAuthController, get_kite_client, is_token_exception
 from src.common.data_loader import get_historical_candles
 from src.common.events import (
     EXCHANGE_HOLIDAYS_NSE_BSE,
@@ -72,6 +72,10 @@ class TradingAgent:
         self.use_news_filter = use_news_filter
         self.order_manager = OrderManager(mode=self.mode)
         self.notifier = TelegramNotifier()
+        self.auth_controller = TelegramAuthController(
+            mode=self.mode,
+            on_authenticated=lambda new_kite: setattr(self.order_manager, "kite", new_kite),
+        )
         self.stock_sectors = config.load_watchlist_sectors()
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.min_conviction_score = config.MIN_CONVICTION_SCORE
@@ -1720,6 +1724,7 @@ class TradingAgent:
 
         lines.append("\n<b>Remote Commands:</b>")
         lines.append("• <code>/kill</code> - Emergency square-off & halt trading")
+        lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
         lines.append("• <code>/status</code> - Refresh current portfolio & budget")
 
         self.notifier.send_message("\n".join(lines))
@@ -1729,6 +1734,8 @@ class TradingAgent:
         # 1. Check incoming Telegram commands
         cmds = self.notifier.poll_commands()
         for cmd in cmds:
+            if self.auth_controller.handle_telegram_command(cmd, self.notifier):
+                continue
             clean_cmd = cmd.strip().lower()
             if clean_cmd in (
                 "/kill",
@@ -1950,32 +1957,47 @@ class TradingAgent:
         print(
             f"Mode: {self.mode} | Poll Interval: {poll_interval_seconds}s | Strategy: {self.strategy.name}"
         )
-        print("Telegram Remote Controls Active: Send /kill to exit or /status to check.")
+        print(
+            "Telegram Remote Controls Active: Send /status to check, /login to refresh session, /kill to exit."
+        )
         print("Press Ctrl+C to stop.\n")
 
         consecutive_errors = 0
         cycles_run = 0
         try:
             while True:
-                try:
-                    self.run_cycle(ignore_hours=ignore_hours)
-                    consecutive_errors = 0
-                except Exception as e:
-                    consecutive_errors += 1
-                    err_msg = (
-                        f"⚠️ [Supervisor Alert] Exception in agent cycle ({consecutive_errors}/3):\n"
-                        f"{e}"
-                    )
-                    print(f"\n🚨 [LOOP SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
-                    send_telegram_alert(err_msg)
-                    if consecutive_errors >= 3:
-                        print(
-                            "🔥 [LOOP SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Initiating emergency kill-switch..."
-                        )
-                        self.emergency_kill_and_square_off(
-                            reason="Supervisor: 3 consecutive loop exceptions"
-                        )
-                        return
+                self.auth_controller.check_premarket_reminder(self.notifier)
+
+                if self.auth_controller.awaiting_auth:
+                    print("[Auth] Waiting for Telegram /login <url_or_token> to resume cycles...")
+                else:
+                    try:
+                        self.run_cycle(ignore_hours=ignore_hours)
+                        consecutive_errors = 0
+                    except Exception as e:
+                        if is_token_exception(e):
+                            print(f"\n🔐 [AUTH] Zerodha token expired/rejected: {e}")
+                            self.auth_controller.handle_token_exception(
+                                self.notifier, detail=str(e)
+                            )
+                        else:
+                            consecutive_errors += 1
+                            err_msg = (
+                                f"⚠️ [Supervisor Alert] Exception in agent cycle ({consecutive_errors}/3):\n"
+                                f"{e}"
+                            )
+                            print(
+                                f"\n🚨 [LOOP SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}"
+                            )
+                            send_telegram_alert(err_msg)
+                            if consecutive_errors >= 3:
+                                print(
+                                    "🔥 [LOOP SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Initiating emergency kill-switch..."
+                                )
+                                self.emergency_kill_and_square_off(
+                                    reason="Supervisor: 3 consecutive loop exceptions"
+                                )
+                                return
 
                 cycles_run += 1
                 if max_cycles is not None and cycles_run >= max_cycles:
@@ -1985,8 +2007,11 @@ class TradingAgent:
                 steps = max(1, poll_interval_seconds // 2)
                 for _ in range(steps):
                     time.sleep(2)
+                    self.auth_controller.check_premarket_reminder(self.notifier)
                     cmds = self.notifier.poll_commands()
                     for cmd in cmds:
+                        if self.auth_controller.handle_telegram_command(cmd, self.notifier):
+                            continue
                         clean_cmd = cmd.strip().lower()
                         if clean_cmd in (
                             "/kill",

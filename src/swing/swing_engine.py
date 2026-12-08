@@ -22,6 +22,7 @@ from src.common.agent_logger import (
     log_event,
 )
 from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
+from src.common.auth import TelegramAuthController, is_token_exception
 from src.common.data_loader import get_historical_candles
 from src.common.events import is_market_open
 from src.common.indicators import (
@@ -73,6 +74,10 @@ class SwingTradingEngine:
 
         self.watchlist = watchlist or config.load_watchlist_from_file()
         self.order_mgr = order_manager or OrderManager(mode=self.mode, kite_client=kite_client)
+        self.auth_controller = TelegramAuthController(
+            mode=self.mode,
+            on_authenticated=lambda new_kite: setattr(self.order_mgr, "kite", new_kite),
+        )
 
         self.trail_ema_period = int(config.SWING_TRAIL_EMA_PERIOD)
         self.trail_requires_profit_pct = float(
@@ -1562,6 +1567,11 @@ class SwingTradingEngine:
                 sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
                 lines.append(f"  • <b>{sym}</b>: {qty} qty @ ₹{ep:,.2f} (SL: ₹{sl:,.2f})")
 
+        lines.append("\n<b>Remote Commands:</b>")
+        lines.append("• <code>/status</code> - Refresh swing portfolio &amp; budget")
+        lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
+        lines.append("• <code>/kill</code> - Stop continuous swing loop")
+
         send_telegram_alert("\n".join(lines))
 
     def run_continuous_loop(
@@ -1575,7 +1585,8 @@ class SwingTradingEngine:
           - Continually evaluates active swing positions (Stop-Loss, Target 1, Target 2, 50-EMA trail)
           - Periodically scans for Stage 2 breakout momentum setups when capital is free
           - Supervises exceptions with automatic Telegram alerts & graceful recovery
-          - Listens for remote Telegram commands (/status, /portfolio, /kill, /stop)
+          - Listens for remote Telegram commands (/status, /portfolio, /login, /kill, /stop)
+          - Sends once-per-day pre-market login reminder and pauses/resumes on TokenException
           - Automatically pauses outside market hours and resumes at 9:15 AM IST
         """
         install_crash_and_signal_handlers(mode=self.mode)
@@ -1614,7 +1625,9 @@ class SwingTradingEngine:
         print(
             f"   Capital Budget: ₹{self.portfolio_mgr.capital_budget:,.2f} | Max Concurrent Slots: {self.portfolio_mgr.max_positions}"
         )
-        print("   Telegram Remote Controls Active: Send /status for holdings, /kill to exit.")
+        print(
+            "   Telegram Remote Controls Active: Send /status for holdings, /login to refresh session, /kill to exit."
+        )
         print("   Press Ctrl+C to stop.")
         print("=" * 80 + "\n")
 
@@ -1625,34 +1638,54 @@ class SwingTradingEngine:
 
         try:
             while True:
-                try:
-                    self.run_cycle(ignore_hours=ignore_hours)
-                    last_scan_hhmm = datetime.now(IST).strftime("%H:%M")
-                    consecutive_errors = 0
-                except Exception as e:
-                    consecutive_errors += 1
-                    err_msg = (
-                        f"⚠️ [Swing Supervisor Alert] Exception in swing cycle ({consecutive_errors}/3):\n"
-                        f"{e}"
+                self.auth_controller.check_premarket_reminder(notifier)
+
+                if self.auth_controller.awaiting_auth:
+                    print(
+                        "[Auth] Waiting for Telegram /login <url_or_token> to resume swing cycles..."
                     )
-                    log_event(
-                        f"DATA_ERROR | symbol=CYCLE detail={e}", level=logging.ERROR, mode=self.mode
-                    )
-                    print(f"\n🚨 [SWING SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}")
-                    send_telegram_alert(err_msg)
-                    if consecutive_errors >= 3:
-                        log_event(
-                            "SHUTDOWN | reason=consecutive_errors_fatal",
-                            level=logging.CRITICAL,
-                            mode=self.mode,
-                        )
-                        send_telegram_alert(
-                            "🛑 [Swing Agent] Loop halted after 3 consecutive cycle exceptions."
-                        )
-                        print(
-                            "🔥 [SWING SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Halting swing loop."
-                        )
-                        return
+                else:
+                    try:
+                        self.run_cycle(ignore_hours=ignore_hours)
+                        last_scan_hhmm = datetime.now(IST).strftime("%H:%M")
+                        consecutive_errors = 0
+                    except Exception as e:
+                        if is_token_exception(e):
+                            log_event(
+                                f"AUTH_REQUIRED | reason=TokenException detail={e}",
+                                level=logging.WARNING,
+                                mode=self.mode,
+                            )
+                            print(f"\n🔐 [SWING AUTH] Zerodha token expired/rejected: {e}")
+                            self.auth_controller.handle_token_exception(notifier, detail=str(e))
+                        else:
+                            consecutive_errors += 1
+                            err_msg = (
+                                f"⚠️ [Swing Supervisor Alert] Exception in swing cycle ({consecutive_errors}/3):\n"
+                                f"{e}"
+                            )
+                            log_event(
+                                f"DATA_ERROR | symbol=CYCLE detail={e}",
+                                level=logging.ERROR,
+                                mode=self.mode,
+                            )
+                            print(
+                                f"\n🚨 [SWING SUPERVISOR] Cycle exception ({consecutive_errors}/3): {e}"
+                            )
+                            send_telegram_alert(err_msg)
+                            if consecutive_errors >= 3:
+                                log_event(
+                                    "SHUTDOWN | reason=consecutive_errors_fatal",
+                                    level=logging.CRITICAL,
+                                    mode=self.mode,
+                                )
+                                send_telegram_alert(
+                                    "🛑 [Swing Agent] Loop halted after 3 consecutive cycle exceptions."
+                                )
+                                print(
+                                    "🔥 [SWING SUPERVISOR FATAL] 3 consecutive cycle exceptions encountered! Halting swing loop."
+                                )
+                                return
 
                 # Heartbeat every 5 minutes during market hours
                 now_ts = time.time()
@@ -1678,8 +1711,11 @@ class SwingTradingEngine:
                 steps = max(1, poll_interval_seconds // 2)
                 for _ in range(steps):
                     time.sleep(2)
+                    self.auth_controller.check_premarket_reminder(notifier)
                     cmds = notifier.poll_commands()
                     for cmd in cmds:
+                        if self.auth_controller.handle_telegram_command(cmd, notifier):
+                            continue
                         clean_cmd = cmd.strip().lower()
                         if clean_cmd in ("/kill", "kill", "/stop", "stop"):
                             log_event(f"SHUTDOWN | reason=telegram_command:{cmd}", mode=self.mode)

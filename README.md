@@ -48,7 +48,7 @@ zerodha-trading-agent/
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
 └── src/
     ├── common/                 # 🌐 Shared foundation modules imported by Intraday & Swing
-    │   ├── auth.py             # Zerodha Kite Connect login & automated token caching
+    │   ├── auth.py             # Zerodha Kite Connect login, Telegram /login & token caching
     │   ├── config.py           # Master TOML config, watchlist loader, sector mapping
     │   ├── data_loader.py      # Universal candle loader (Zerodha Kite & yfinance), token cache
     │   ├── indicators.py       # Technical indicators (ADX, ATR, VWAP, RVol, RS, statutory fees)
@@ -99,6 +99,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 ### 🌐 Shared Utilities & Verification
 | Command | Action |
 |---|---|
+| `python trade.py login` | Authenticates or refreshes the daily Zerodha Kite session (terminal or Telegram `/login`) |
 | `python trade.py account` | Fetches Demat holdings, collateral, and live available Zerodha equity margin |
 | `python trade.py news` | Scrapes latest financial news and sentiment polarity for your watchlist |
 | `python trade.py disclosures` | Scans live NSE regulatory disclosures, company filings, and flags critical governance/insolvency issues |

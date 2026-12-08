@@ -6,14 +6,19 @@ and re-authentication only on TokenException.
 import sys
 import tempfile
 import types
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytz
 import requests
 
 from src.common import auth, config
+from src.common.auth import TelegramAuthController
 from src.common.auth import get_kite_client as _real_get_kite_client
 from tests._isolation import IsolatedTestCase
+
+IST = pytz.timezone("Asia/Kolkata")
 
 
 class _FakeTokenException(Exception):
@@ -46,9 +51,23 @@ class TestAuthTokenHandling(IsolatedTestCase):
             ):
                 try:
                     client = auth.get_kite_client()
-                    return client, tok_path.read_text(encoding="utf-8"), mock_sleep, mock_browser, mock_input, None
+                    return (
+                        client,
+                        tok_path.read_text(encoding="utf-8"),
+                        mock_sleep,
+                        mock_browser,
+                        mock_input,
+                        None,
+                    )
                 except Exception as exc:
-                    return None, tok_path.read_text(encoding="utf-8"), mock_sleep, mock_browser, mock_input, exc
+                    return (
+                        None,
+                        tok_path.read_text(encoding="utf-8"),
+                        mock_sleep,
+                        mock_browser,
+                        mock_input,
+                        exc,
+                    )
 
     def test_valid_token_reuses_without_reauth(self):
         mock_kite = MagicMock()
@@ -102,3 +121,180 @@ class TestAuthTokenHandling(IsolatedTestCase):
         mock_browser.assert_not_called()
         mock_input.assert_not_called()
         mock_kite.generate_session.assert_not_called()
+
+    def test_headless_telegram_login_when_stdin_eof(self):
+        """Verifies get_kite_client falls back cleanly to Telegram /login when stdin hits EOFError."""
+        mock_kite = MagicMock()
+        mock_kite.login_url.return_value = "https://kite.zerodha.com/connect/login?api_key=dummy"
+        mock_kite.generate_session.return_value = {
+            "access_token": "tok_tg_789",
+            "user_name": "Remote Trader",
+            "user_id": "RT9999",
+        }
+        fake_kite_mod = types.ModuleType("kiteconnect")
+        fake_kite_mod.KiteConnect = MagicMock(return_value=mock_kite)  # type: ignore[attr-defined]
+        fake_exc_mod = types.ModuleType("kiteconnect.exceptions")
+        fake_exc_mod.TokenException = _FakeTokenException  # type: ignore[attr-defined]
+
+        mock_notifier = MagicMock()
+        mock_notifier.is_configured = True
+        mock_notifier.send_login_prompt.return_value = True
+        mock_notifier.wait_for_login_token.return_value = (
+            "http://127.0.0.1/?action=login&status=success&request_token=tg_req_789"
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = Path(td) / "access_token.txt"
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"kiteconnect": fake_kite_mod, "kiteconnect.exceptions": fake_exc_mod},
+                ),
+                patch.object(config, "API_KEY", "dummy_key"),
+                patch.object(config, "API_SECRET", "dummy_secret"),
+                patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch.object(config, "TELEGRAM_LOGIN_ENABLED", True),
+                patch("src.common.auth.get_kite_client", _real_get_kite_client),
+                patch("src.common.auth._cached_kite_client", None),
+                patch("src.common.auth.get_telegram_notifier", return_value=mock_notifier),
+                patch("src.common.auth.webbrowser.open"),
+                patch("builtins.input", side_effect=EOFError),
+            ):
+                client = auth.get_kite_client()
+                self.assertIs(client, mock_kite)
+                self.assertEqual(tok_path.read_text(encoding="utf-8"), "tok_tg_789")
+                mock_kite.generate_session.assert_called_once_with(
+                    "tg_req_789", api_secret="dummy_secret"
+                )
+                mock_notifier.send_login_prompt.assert_called_once()
+                mock_notifier.send_login_success.assert_called_once_with("Remote Trader", "RT9999")
+
+    def test_telegram_auth_controller_premarket_reminder_and_login_command(self):
+        """Verifies once-per-day pre-market reminder and /login command token refresh."""
+        mock_kite = MagicMock()
+        mock_kite.login_url.return_value = "https://kite.zerodha.com/connect/login?api_key=dummy"
+        mock_kite.generate_session.return_value = {
+            "access_token": "tok_cmd_321",
+            "user_name": "Cmd User",
+            "user_id": "CU0001",
+        }
+        fake_kite_mod = types.ModuleType("kiteconnect")
+        fake_kite_mod.KiteConnect = MagicMock(return_value=mock_kite)  # type: ignore[attr-defined]
+        fake_exc_mod = types.ModuleType("kiteconnect.exceptions")
+        fake_exc_mod.TokenException = _FakeTokenException  # type: ignore[attr-defined]
+
+        mock_notifier = MagicMock()
+        mock_notifier.is_configured = True
+        mock_notifier.send_login_prompt.return_value = True
+        from src.common.alerts.telegram_notifier import TelegramNotifier
+
+        mock_notifier.parse_login_command.side_effect = TelegramNotifier.parse_login_command
+
+        received_clients: list[object] = []
+        ctrl = TelegramAuthController(
+            mode="LIVE",
+            on_authenticated=lambda c: received_clients.append(c),
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = Path(td) / "access_token.txt"
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"kiteconnect": fake_kite_mod, "kiteconnect.exceptions": fake_exc_mod},
+                ),
+                patch.object(config, "API_KEY", "dummy_key"),
+                patch.object(config, "API_SECRET", "dummy_secret"),
+                patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch.object(config, "TELEGRAM_LOGIN_ENABLED", True),
+                patch.object(config, "PREMARKET_AUTH_REMINDER", True),
+                patch.object(config, "PREMARKET_AUTH_REMINDER_TIME", "08:50"),
+                patch("src.common.auth._cached_kite_client", None),
+            ):
+                # Monday 08:55 IST -> should send pre-market reminder once
+                mon_premarket = IST.localize(datetime(2026, 12, 7, 8, 55))
+                self.assertTrue(ctrl.check_premarket_reminder(mock_notifier, now_ist=mon_premarket))
+                # Second call same morning -> suppressed
+                self.assertFalse(
+                    ctrl.check_premarket_reminder(mock_notifier, now_ist=mon_premarket)
+                )
+                mock_notifier.send_login_prompt.assert_called_once()
+
+                # TokenException pauses loop into awaiting_auth
+                ctrl.handle_token_exception(mock_notifier, detail="Invalid token")
+                self.assertTrue(ctrl.awaiting_auth)
+
+                # Non-login command returns False
+                self.assertFalse(ctrl.handle_telegram_command("/status", mock_notifier))
+
+                # Bare /login sends link without error
+                self.assertTrue(ctrl.handle_telegram_command("/login", mock_notifier))
+
+                # /login <url> activates new session and clears awaiting_auth
+                handled = ctrl.handle_telegram_command(
+                    "/login http://127.0.0.1/?action=login&status=success&request_token=cmd_req_321",
+                    mock_notifier,
+                )
+                self.assertTrue(handled)
+                self.assertFalse(ctrl.awaiting_auth)
+                self.assertEqual(tok_path.read_text(encoding="utf-8"), "tok_cmd_321")
+                self.assertEqual(received_clients, [mock_kite])
+                mock_notifier.send_login_success.assert_called_once_with("Cmd User", "CU0001")
+
+    def test_swing_loop_pauses_on_token_exception_and_resumes_after_telegram_login(self):
+        """Verifies SwingTradingEngine pauses on TokenException and resumes after /login."""
+        from src.swing.swing_engine import SwingTradingEngine
+
+        mock_kite = MagicMock()
+        mock_kite.login_url.return_value = "https://kite.zerodha.com/connect/login?api_key=dummy"
+        mock_kite.generate_session.return_value = {
+            "access_token": "tok_resumed_999",
+            "user_name": "Loop User",
+            "user_id": "LU0009",
+        }
+        fake_kite_mod = types.ModuleType("kiteconnect")
+        fake_kite_mod.KiteConnect = MagicMock(return_value=mock_kite)  # type: ignore[attr-defined]
+        fake_exc_mod = types.ModuleType("kiteconnect.exceptions")
+        fake_exc_mod.TokenException = _FakeTokenException  # type: ignore[attr-defined]
+
+        mock_notifier = MagicMock()
+        mock_notifier.is_configured = True
+        mock_notifier.send_login_prompt.return_value = True
+        from src.common.alerts.telegram_notifier import TelegramNotifier
+
+        mock_notifier.parse_login_command.side_effect = TelegramNotifier.parse_login_command
+        # Cycle 1 fails with TokenException -> Cycle 2 skipped while awaiting_auth -> sleep poll delivers /login -> Cycle 3 succeeds!
+        mock_notifier.poll_commands.side_effect = [
+            [],
+            ["/login http://127.0.0.1/?request_token=resume_tok_999"],
+            [],
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            tok_path = Path(td) / "access_token.txt"
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"kiteconnect": fake_kite_mod, "kiteconnect.exceptions": fake_exc_mod},
+                ),
+                patch.object(config, "API_KEY", "dummy_key"),
+                patch.object(config, "API_SECRET", "dummy_secret"),
+                patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch.object(config, "TELEGRAM_LOGIN_ENABLED", True),
+                patch("src.swing.swing_engine.get_telegram_notifier", return_value=mock_notifier),
+                patch("src.swing.swing_engine.send_telegram_alert"),
+                patch("src.swing.swing_engine.install_crash_and_signal_handlers"),
+                patch("src.swing.swing_engine.log_event"),
+                patch("src.swing.swing_engine.time.sleep", return_value=None),
+            ):
+                engine = SwingTradingEngine(mode="TEST", kite_client=mock_kite)
+                engine.run_cycle = MagicMock(
+                    side_effect=[_FakeTokenException("Token expired"), {"status": "ok"}]
+                )
+                engine.run_continuous_loop(poll_interval_seconds=2, ignore_hours=True, max_cycles=3)
+
+                # Cycle 1 raised TokenException, Cycle 2 skipped (awaiting_auth until sleep poll), Cycle 3 succeeded
+                self.assertEqual(engine.run_cycle.call_count, 2)
+                self.assertFalse(engine.auth_controller.awaiting_auth)
+                self.assertIs(engine.order_mgr.kite, mock_kite)
+                mock_notifier.send_login_success.assert_called_once_with("Loop User", "LU0009")

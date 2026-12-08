@@ -54,7 +54,10 @@ python trade.py intraday report
 python trade.py intraday backtest
 
 # 🌐 SHARED UTILITY & ANALYSIS COMMANDS
-# 11. Check Zerodha Account Cash, Margins & Demat Stock Holdings
+# 11. Authenticate or Refresh Daily Zerodha Session (Terminal or Telegram /login)
+python trade.py login
+
+# 12. Check Zerodha Account Cash, Margins & Demat Stock Holdings
 python trade.py account
 
 # 11. Check Indian Market News & Watchlist Sentiment
@@ -145,6 +148,13 @@ use_midday_blackout = true
 midday_blackout_start = "11:30"
 midday_blackout_end = "13:15"
 
+[alerts]
+telegram_enabled = true
+telegram_login_enabled = true
+telegram_login_timeout_sec = 300
+premarket_auth_reminder = true
+premarket_auth_reminder_time = "08:50"
+
 [watchlist]
 source_file = "stocks.md"
 
@@ -213,12 +223,13 @@ Once activated, run `python trade.py <command>`.
 
 ---
 
-## 🔐 Automated Login & Daily Session Flow
+## 🔐 Automated Login & Daily Session Flow (Terminal + Telegram `/login`)
 
-1. On your first morning run, `python trade.py scan` or `live` automatically opens your default web browser to the Zerodha Kite Connect login page.
-2. Complete your login and 2FA.
+1. On your first morning run (or via `python trade.py login`), the agent opens your default browser to the Zerodha Kite Connect login page **and**, when Telegram is enabled (`telegram_login_enabled = true`), dispatches the clickable login URL to your authorized Telegram chat.
+2. Complete your Zerodha login and 2FA on desktop or mobile.
 3. Your browser will redirect to `http://127.0.0.1/?action=login&status=success&request_token=XXXXX`.
-4. Copy the redirected URL and paste it into the terminal. The agent will regex-extract `request_token`, generate `access_token.txt`, and cache the session for the entire trading day.
+4. Paste the redirected URL (or `request_token`) into **either** the terminal prompt **or** Telegram as `/login <redirected_url_or_token>` (whichever arrives first wins; headless runs automatically wait on Telegram). The agent extracts `request_token`, writes `access_token.txt` atomically, and confirms via Telegram.
+5. **Pre-Market Reminder & Mid-Session Recovery**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, and automatically pauses trading cycles on `TokenException` until you refresh the session via `/login <redirected_url_or_token>` without triggering the 3-strike supervisor halt.
 
 ---
 

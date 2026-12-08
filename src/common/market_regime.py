@@ -163,7 +163,7 @@ class MarketRegimeDetector:
         self._kite = None
 
     def _get_kite(self):
-        if self._kite is None and self.mode == "LIVE":
+        if self.mode == "LIVE":
             try:
                 self._kite = get_kite_client()
             except Exception:

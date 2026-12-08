@@ -37,6 +37,7 @@ Usage:
   python trade.py intraday backtest  Run intraday walk-forward backtest (e.g. python trade.py intraday backtest M&M)
 
   # 🌐 SHARED UTILITY & ANALYSIS COMMANDS
+  python trade.py login           Authenticate/refresh Zerodha Kite session (via terminal or Telegram /login)
   python trade.py account         View Zerodha account cash, margins & Demat holdings
   python trade.py news            View Indian market news & watchlist sentiment
   python trade.py disclosures     Scan live NSE regulatory filings & flag governance issues
@@ -89,6 +90,7 @@ All settings are configured in: config.toml
   python trade.py intraday backtest   Run intraday walk-forward portfolio backtest
 
 🌐 SHARED UTILITY & ANALYSIS COMMANDS:
+  python trade.py login            Authenticate/refresh Zerodha session (terminal or Telegram /login)
   python trade.py account          Check Zerodha cash, margins & Demat stock holdings
   python trade.py news             View live macroeconomic market news & sentiment
   python trade.py disclosures      Scan live NSE regulatory filings & flag governance issues
@@ -187,6 +189,13 @@ def cmd_news():
     display_market_news()
     stocks = config.load_watchlist_from_file()
     display_watchlist_news(stocks)
+
+
+def cmd_login():
+    """Authenticates or refreshes the daily Zerodha Kite session (supports Telegram /login)."""
+    from src.common.auth import get_kite_client
+
+    get_kite_client(force_refresh=True)
 
 
 def cmd_alert():
@@ -632,6 +641,8 @@ def main():
     elif command in ("disclosures", "filings", "nse"):
         symbol = sys.argv[2] if len(sys.argv) > 2 else None
         cmd_disclosures(symbol)
+    elif command in ("login", "auth", "reauth"):
+        cmd_login()
     elif command in ("alert", "alerts", "telegram"):
         cmd_alert()
     elif command in ("backtest", "bt"):

@@ -172,10 +172,16 @@ sequenceDiagram
             Agent->>Telegram: 🎯 Send "Position Closed" Alert with Net PnL
         end
         alt Cycle Exception Occurs
-            Supervisor->>Supervisor: consecutive_errors += 1
-            Supervisor->>Telegram: ⚠️ Broadcast Cycle Exception Alert
-            alt 3 Consecutive Errors
-                Supervisor->>Agent: emergency_kill_and_square_off()
+            alt TokenException (Expired / Rejected Session)
+                Supervisor->>Telegram: 🔐 Pause Cycles & Send /login Prompt
+                User->>Telegram: /login <redirected_url_or_request_token>
+                Telegram->>Agent: Complete Session & Resume Loop
+            else Other Cycle Exception
+                Supervisor->>Supervisor: consecutive_errors += 1
+                Supervisor->>Telegram: ⚠️ Broadcast Cycle Exception Alert
+                alt 3 Consecutive Errors
+                    Supervisor->>Agent: emergency_kill_and_square_off()
+                end
             end
         else Clean Cycle
             Supervisor->>Supervisor: consecutive_errors = 0
@@ -308,7 +314,7 @@ flowchart TD
 ```mermaid
 graph TD
     subgraph CommonCore ["src.common (Shared Foundation Layer)"]
-        Auth["auth.py (Kite OAuth & Token Cache)"]
+        Auth["auth.py (Kite OAuth, Telegram /login & Token Cache)"]
         Config["config.py (config.toml Parser & stocks.md)"]
         DataLoader["data_loader.py (Exchange Candle Loader)"]
         Indicators["indicators.py (ADX, ATR, VWAP, RVol, Fees)"]

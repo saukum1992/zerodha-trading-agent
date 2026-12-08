@@ -111,6 +111,7 @@ def _atomic_write_csv(df: pd.DataFrame, target_path: Path) -> None:
             tmp_path.unlink(missing_ok=True)
         raise
 
+
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
     "TATAMOTOR": "TMPV",
@@ -140,8 +141,7 @@ _kite_client = None
 
 def _get_kite():
     global _kite_client
-    if _kite_client is None:
-        _kite_client = get_kite_client()
+    _kite_client = get_kite_client()
     return _kite_client
 
 

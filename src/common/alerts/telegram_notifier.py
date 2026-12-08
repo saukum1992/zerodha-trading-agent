@@ -1,6 +1,7 @@
 import html
 import os
 import re
+import threading
 import time
 from datetime import datetime
 
@@ -275,6 +276,123 @@ class TelegramNotifier:
             pass
 
         return commands
+
+    @staticmethod
+    def parse_login_command(text: str, allow_bare_token: bool = False) -> tuple[bool, str]:
+        """
+        Parses an incoming Telegram message to check if it is a Zerodha login command
+        or redirected OAuth token payload.
+
+        Returns:
+            (is_login_cmd, payload) where payload is empty if user sent bare '/login'.
+        """
+        clean = (text or "").strip()
+        if not clean:
+            return False, ""
+
+        parts = clean.split(maxsplit=1)
+        head = parts[0].lower()
+        # Strip optional Telegram group bot suffix e.g. /login@MyBot
+        if "@" in head and head.startswith("/"):
+            head = head.split("@", 1)[0]
+
+        if head in ("/login", "/reauth", "login", "reauth"):
+            payload = parts[1].strip() if len(parts) > 1 else ""
+            return True, payload
+
+        if "request_token=" in clean:
+            return True, clean
+
+        if (
+            allow_bare_token
+            and not clean.startswith("/")
+            and len(clean) >= 8
+            and clean.replace("_", "").replace("-", "").isalnum()
+        ):
+            return True, clean
+
+        return False, ""
+
+    def send_login_prompt(
+        self, login_url: str, reason: str = "Zerodha authentication required"
+    ) -> bool:
+        """Sends the Zerodha Kite OAuth login URL and reply instructions to Telegram."""
+        safe_reason = html.escape(str(reason))
+        safe_url = html.escape(str(login_url), quote=True)
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        msg = (
+            f"🔐 <b>[ZERODHA LOGIN REQUIRED]</b>\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n"
+            f"• <b>Reason</b>: {safe_reason}\n"
+            f'• <b>Login Link</b>: <a href="{safe_url}">Tap here to open Zerodha Kite login</a>\n'
+            f"• <b>URL</b>: <code>{safe_url}</code>\n\n"
+            f"After completing 2FA, copy the redirected URL (<code>127.0.0.1/?...&amp;request_token=...</code>) and reply:\n"
+            f"<code>/login &lt;paste_redirect_url_or_token&gt;</code>\n"
+            f"<i>(Or paste the redirected URL directly.)</i>"
+        )
+        return self.send_message(msg)
+
+    def send_login_success(self, user_name: str, user_id: str) -> bool:
+        """Sends confirmation to Telegram once a new Kite access token is activated."""
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        safe_name = html.escape(str(user_name or "User"))
+        safe_id = html.escape(str(user_id or ""))
+        account_label = f"{safe_name} ({safe_id})" if safe_id else safe_name
+        msg = (
+            f"✅ <b>[ZERODHA SESSION ACTIVE]</b>\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n"
+            f"• <b>Account</b>: <code>{account_label}</code>\n"
+            f"• <b>Status</b>: Access token generated and saved for today."
+        )
+        return self.send_message(msg)
+
+    def send_login_error(self, error_msg: str) -> bool:
+        """Sends an error notice to Telegram if a /login token exchange fails."""
+        safe_err = html.escape(str(error_msg))
+        msg = (
+            f"❌ <b>[ZERODHA LOGIN FAILED]</b>\n"
+            f"• <b>Detail</b>: <code>{safe_err}</code>\n"
+            f"Please retry with a fresh login link using <code>/login</code>."
+        )
+        return self.send_message(msg)
+
+    def wait_for_login_token(
+        self,
+        timeout_sec: int = 300,
+        poll_interval_sec: float = 2.0,
+        stop_event: threading.Event | None = None,
+    ) -> str | None:
+        """
+        Polls Telegram for an incoming /login <url_or_token> or redirected URL containing
+        request_token= until timeout or stop_event is signaled.
+        """
+        if not self.is_configured:
+            return None
+
+        deadline = time.monotonic() + max(1, int(timeout_sec))
+        while time.monotonic() < deadline:
+            if stop_event is not None and stop_event.is_set():
+                return None
+
+            for cmd in self.poll_commands():
+                clean_cmd = cmd.strip().lower()
+                if clean_cmd in ("/cancel", "/abort", "cancel"):
+                    return None
+                is_login, payload = self.parse_login_command(cmd, allow_bare_token=True)
+                if is_login and payload:
+                    return payload
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            sleep_for = min(poll_interval_sec, remaining)
+            if stop_event is not None:
+                if stop_event.wait(sleep_for):
+                    return None
+            else:
+                time.sleep(sleep_for)
+
+        return None
 
 
 _global_notifier: TelegramNotifier | None = None
