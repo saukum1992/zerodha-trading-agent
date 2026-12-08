@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (gitignored) and fill in your OCI values.
+# All defaults strictly stay within OCI Always Free $0 limits.
+
+compartment_ocid = "ocid1.tenancy.oc1..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+region           = "ap-mumbai-1"
+
+# Defaulting to Always Free AMD Micro (1/8 OCPU, 1 GB RAM + 2 GB swapfile via cloud-init).
+# Always Free up to 2 instances ($0/month) and reliably available in ap-mumbai-1.
+# Optional upgrade (same $0 Always Free tier, but often out of capacity in Mumbai):
+#   instance_shape    = "VM.Standard.A1.Flex"
+#   arm_ocpus         = 1   # or 2 (max 2 OCPUs / 12 GB RAM Always Free)
+#   arm_memory_in_gbs = 6   # or 12
+instance_shape    = "VM.Standard.E2.1.Micro"
+arm_ocpus         = 2
+arm_memory_in_gbs = 12
+
+boot_volume_size_in_gbs = 50
+ubuntu_version          = "24.04"
+
+# Paste the contents of your public key (e.g., Get-Content ~/.ssh/id_ed25519.pub)
+ssh_public_key = "ssh-ed25519 AAAA... your-email@example.com"
+
+# Restrict SSH to your current public IP ("x.x.x.x/32"), then clear [] once Tailscale is up.
+ssh_allowed_cidrs = ["<YOUR_PUBLIC_IP>/32"]
+
+install_tailscale = true
+# Optional: paste a one-off Tailscale auth key (Settings -> Keys) to auto-join on first boot.
+# Leave empty if you prefer running `sudo tailscale up --accept-dns=false --ssh` manually after SSH.
+tailscale_auth_key = ""
+swap_size_gb       = 2

@@ -237,6 +237,15 @@ Once activated, run `python trade.py <command>`.
 
 ---
 
+## ☁️ $0 Always Free Cloud Hosting (`terraform/oci`)
+
+To host `python trade.py live` 24/7 for free on Oracle Cloud Infrastructure (Mumbai `ap-mumbai-1`):
+- Use the Terraform stack at [terraform/oci](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/terraform/oci/README.md) (`cd terraform/oci`, copy `terraform.tfvars.example` to `terraform.tfvars`, then `terraform init && terraform apply`).
+- Enforces Always Free limits via strict variable validations (`VM.Standard.A1.Flex` up to 2 OCPUs / 12 GB RAM or `VM.Standard.E2.1.Micro`, 50–200 GB boot volume, VCN + ephemeral public IP).
+- Bootstraps `Asia/Kolkata` timezone, swapfile, Python venv dependencies, optional Tailscale, and `zerodha-agent.service` (`systemd`).
+
+---
+
 ## 🔬 Live 1-Share Broker GTT Diagnostic Script (`scripts/verify_gtt_live.py`)
 
 To verify Zerodha Kite Connect live GTT behavior on same-day (T+0) delivery purchases without risking capital:

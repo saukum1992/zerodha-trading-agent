@@ -46,6 +46,8 @@ zerodha-trading-agent/
 │   ├── orders_paper.json       # Audit trail of paper simulated orders
 │   ├── orders_live.json        # Audit trail of live exchange orders
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
+├── terraform/
+│   └── oci/                    # Terraform stack for $0 Always Free OCI VM (Mumbai + Tailscale + systemd)
 └── src/
     ├── common/                 # 🌐 Shared foundation modules imported by Intraday & Swing
     │   ├── auth.py             # Zerodha Kite login (local HTTP callback, Telegram /login & token cache)

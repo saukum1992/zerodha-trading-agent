@@ -1,0 +1,156 @@
+variable "compartment_ocid" {
+  type        = string
+  description = "OCI Compartment OCID (usually your root tenancy OCID for Always Free setups)."
+
+  validation {
+    condition     = startswith(var.compartment_ocid, "ocid1.")
+    error_message = "compartment_ocid must be a valid OCI OCID starting with 'ocid1.'."
+  }
+}
+
+variable "region" {
+  type        = string
+  default     = "ap-mumbai-1"
+  description = "OCI Home Region (must match your Always Free Home Region, e.g. ap-mumbai-1)."
+}
+
+variable "availability_domain_index" {
+  type        = number
+  default     = 0
+  description = "Zero-based index into your region's Availability Domains (0, 1, 2). Rotate if A1.Flex hits capacity."
+
+  validation {
+    condition     = var.availability_domain_index >= 0 && floor(var.availability_domain_index) == var.availability_domain_index
+    error_message = "availability_domain_index must be a non-negative integer."
+  }
+}
+
+variable "name_prefix" {
+  type        = string
+  default     = "zerodha-agent"
+  description = "Name prefix applied to VCN, subnet, security list, and compute instance."
+}
+
+variable "instance_shape" {
+  type        = string
+  default     = "VM.Standard.E2.1.Micro"
+  description = "Strictly Always Free OCI compute shape: 'VM.Standard.E2.1.Micro' (AMD 1 GB, reliable Mumbai capacity) or 'VM.Standard.A1.Flex' (ARM, up to 2 OCPUs / 12 GB)."
+
+  validation {
+    condition     = contains(["VM.Standard.A1.Flex", "VM.Standard.E2.1.Micro"], var.instance_shape)
+    error_message = "Only Always Free shapes are permitted: 'VM.Standard.A1.Flex' or 'VM.Standard.E2.1.Micro'."
+  }
+}
+
+variable "arm_ocpus" {
+  type        = number
+  default     = 2
+  description = "OCPUs for VM.Standard.A1.Flex (capped at 2 to stay within current Always Free limits)."
+
+  validation {
+    condition     = var.arm_ocpus >= 1 && var.arm_ocpus <= 2 && floor(var.arm_ocpus) == var.arm_ocpus
+    error_message = "arm_ocpus must be 1 or 2 to guarantee $0 Always Free eligibility."
+  }
+}
+
+variable "arm_memory_in_gbs" {
+  type        = number
+  default     = 12
+  description = "RAM (GB) for VM.Standard.A1.Flex (capped at 12 GB to stay within current Always Free limits)."
+
+  validation {
+    condition     = var.arm_memory_in_gbs >= 1 && var.arm_memory_in_gbs <= 12 && floor(var.arm_memory_in_gbs) == var.arm_memory_in_gbs
+    error_message = "arm_memory_in_gbs must be an integer between 1 and 12 to guarantee $0 Always Free eligibility."
+  }
+}
+
+variable "boot_volume_size_in_gbs" {
+  type        = number
+  default     = 50
+  description = "Boot volume size in GB (OCI minimum is 50 GB; Always Free allows up to 200 GB total across boot/block volumes)."
+
+  validation {
+    condition     = var.boot_volume_size_in_gbs >= 50 && var.boot_volume_size_in_gbs <= 200 && floor(var.boot_volume_size_in_gbs) == var.boot_volume_size_in_gbs
+    error_message = "boot_volume_size_in_gbs must be between 50 and 200 GB to stay within Always Free storage limits."
+  }
+}
+
+variable "ubuntu_version" {
+  type        = string
+  default     = "24.04"
+  description = "Canonical Ubuntu LTS version for the boot image ('22.04' or '24.04')."
+
+  validation {
+    condition     = contains(["22.04", "24.04"], var.ubuntu_version)
+    error_message = "ubuntu_version must be '22.04' or '24.04'."
+  }
+}
+
+variable "ssh_public_key" {
+  type        = string
+  description = "OpenSSH public key string (e.g. contents of ~/.ssh/id_ed25519.pub) for the 'ubuntu' user."
+
+  validation {
+    condition     = length(trimspace(var.ssh_public_key)) > 20
+    error_message = "ssh_public_key must be a valid non-empty OpenSSH public key."
+  }
+}
+
+variable "ssh_allowed_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "CIDR blocks allowed inbound SSH (TCP/22). Leave empty if using Tailscale SSH exclusively, or set [\"YOUR_IP/32\"]."
+
+  validation {
+    condition     = alltrue([for c in var.ssh_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every entry in ssh_allowed_cidrs must be a valid CIDR block (e.g. \"103.93.196.36/32\"), or use [] for none."
+  }
+}
+
+variable "vcn_cidr" {
+  type        = string
+  default     = "10.0.0.0/16"
+  description = "CIDR block for the Always Free VCN."
+}
+
+variable "subnet_cidr" {
+  type        = string
+  default     = "10.0.1.0/24"
+  description = "CIDR block for the public subnet inside the VCN."
+}
+
+variable "install_tailscale" {
+  type        = bool
+  default     = true
+  description = "Install Tailscale via cloud-init and open stateless UDP/41641 for direct WireGuard connections."
+}
+
+variable "tailscale_auth_key" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Optional Tailscale pre-auth key (tskey-auth-...) to auto-join your tailnet on boot with --accept-dns=false --ssh."
+}
+
+variable "swap_size_gb" {
+  type        = number
+  default     = 2
+  description = "Swapfile size in GB created on first boot (especially helpful on 1 GB VM.Standard.E2.1.Micro)."
+
+  validation {
+    condition     = var.swap_size_gb >= 0 && var.swap_size_gb <= 8 && floor(var.swap_size_gb) == var.swap_size_gb
+    error_message = "swap_size_gb must be an integer between 0 and 8."
+  }
+}
+
+variable "app_dir" {
+  type        = string
+  default     = "/opt/zerodha-trading-agent"
+  description = "Directory on the VM where the trading agent repository will live."
+}
+
+variable "freeform_tags" {
+  type        = map(string)
+  default     = { "project" = "zerodha-trading-agent", "tier" = "always-free" }
+  description = "Optional freeform tags applied to all OCI resources."
+}

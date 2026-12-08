@@ -1,0 +1,63 @@
+#cloud-config
+# Cloud-init bootstrap for Zerodha Trading Agent on OCI Always Free Ubuntu
+package_update: true
+package_upgrade: false
+
+timezone: Asia/Kolkata
+
+bootcmd:
+  # Configure swapfile early (before apt/packages) to guard against OOM on 1 GB VM.Standard.E2.1.Micro
+%{if swap_size_gb > 0 ~}
+  - |
+    if [ ! -f /swapfile ]; then
+      fallocate -l ${swap_size_gb}G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=${swap_size_gb * 1024}
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+%{endif ~}
+
+packages:
+  - git
+  - python3
+  - python3-venv
+  - python3-pip
+  - curl
+  - tmux
+
+write_files:
+  - path: /etc/systemd/system/zerodha-agent.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Zerodha Trading Agent Continuous Loop
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=ubuntu
+      WorkingDirectory=${app_dir}
+      Environment=PYTHONUNBUFFERED=1
+      ExecStart=${app_dir}/.venv/bin/python trade.py live
+      Restart=always
+      RestartSec=15
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  # 1. Prepare application directory owned by ubuntu
+  - mkdir -p ${app_dir}
+  - chown -R ubuntu:ubuntu ${app_dir}
+%{if install_tailscale ~}
+  # 2. Install Tailscale & allow direct WireGuard UDP 41641 + tailscale0 on OCI Ubuntu iptables
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - iptables -C INPUT -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i tailscale0 -j ACCEPT
+  - iptables -C INPUT -p udp --dport 41641 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 41641 -j ACCEPT
+%{if tailscale_auth_key != "" ~}
+  - tailscale up --authkey='${tailscale_auth_key}' --accept-dns=false --ssh
+%{endif ~}
+%{endif ~}
+  - systemctl daemon-reload
