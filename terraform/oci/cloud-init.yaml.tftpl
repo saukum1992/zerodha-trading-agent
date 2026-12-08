@@ -222,19 +222,19 @@ runcmd:
       grep -q '^/swapfile_agent ' /etc/fstab || echo '/swapfile_agent none swap sw 0 0' >> /etc/fstab
     fi
 %{endif ~}
-  # 2. Prepare application directory owned by ubuntu
-  - mkdir -p ${app_dir}
-  - chown -R ubuntu:ubuntu ${app_dir}
-%{if repo_url != "" ~}
-  # 2. Clone repo using OCI Vault Git token (if set) and create .venv
-  - su - ubuntu -c "/usr/local/bin/sync-zerodha-repo.sh"
-%{endif ~}
+  # 2. Install Tailscale, open OCI Ubuntu iptables, and join ASAP so SSH/logs are reachable during pip installs
 %{if install_tailscale ~}
-  # 3. Install Tailscale, open OCI Ubuntu iptables, and join via OCI Vault auth key (if set)
   - curl -fsSL https://tailscale.com/install.sh | sh
   - iptables -C INPUT -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i tailscale0 -j ACCEPT
   - iptables -C INPUT -p udp --dport 41641 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 41641 -j ACCEPT
   - /usr/local/bin/join-tailscale.sh
+%{endif ~}
+  # 3. Prepare application directory owned by ubuntu
+  - mkdir -p ${app_dir}
+  - chown -R ubuntu:ubuntu ${app_dir}
+%{if repo_url != "" ~}
+  # 4. Clone repo using OCI Vault Git token (if set) and build .venv
+  - su - ubuntu -c "/usr/local/bin/sync-zerodha-repo.sh"
 %{endif ~}
   - systemctl daemon-reload
 %{if repo_url != "" && vault_secret_ocid != "" ~}
