@@ -3,12 +3,11 @@ Unit tests for src/common/auth.py token verification, retry on network errors,
 and re-authentication only on TokenException.
 """
 
-import http.client
+import io
 import socket
 import sys
 import tempfile
 import threading
-import time
 import types
 from datetime import datetime
 from pathlib import Path
@@ -348,25 +347,39 @@ class TestAuthTokenHandling(IsolatedTestCase):
 
         mock_notifier = MagicMock()
         mock_notifier.is_configured = False
+        captured_responses: list[bytes] = []
+
+        class _FakeSocket:
+            def __init__(self, raw_request: bytes) -> None:
+                self._r = io.BytesIO(raw_request)
+                self._w = io.BytesIO()
+
+            def makefile(self, mode: str, *_args, **_kwargs):
+                return self._r if "r" in mode else self._w
+
+            def sendall(self, data: bytes) -> None:
+                self._w.write(data)
+
+            def close(self) -> None:
+                captured_responses.append(self._w.getvalue())
+
+        orig_start = auth._start_local_callback_server
+        started_servers: list[object] = []
+
+        def _capture_start(result_box, stop_event):
+            pair = orig_start(result_box, stop_event)
+            if pair is not None:
+                started_servers.append(pair[0])
+            return pair
 
         def _fake_browser_open(_url: str) -> bool:
-            def _send_redirect() -> None:
-                for _ in range(20):
-                    try:
-                        conn = http.client.HTTPConnection("127.0.0.1", free_port, timeout=2)
-                        conn.request(
-                            "GET",
-                            "/?action=login&type=login&status=success&request_token=cb_tok_555",
-                        )
-                        resp = conn.getresponse()
-                        body = resp.read().decode("utf-8")
-                        conn.close()
-                        if resp.status == 200 and "Zerodha Login Successful" in body:
-                            return
-                    except OSError:
-                        time.sleep(0.05)
-
-            threading.Thread(target=_send_redirect, daemon=True).start()
+            srv = started_servers[0]
+            fake_req = _FakeSocket(
+                b"GET /?action=login&type=login&status=success&request_token=cb_tok_555 HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n\r\n"
+            )
+            srv.RequestHandlerClass(fake_req, ("127.0.0.1", 54321), srv)  # type: ignore[attr-defined]
+            fake_req.close()
             return True
 
         with tempfile.TemporaryDirectory() as td:
@@ -380,8 +393,10 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 patch.object(config, "API_SECRET", "dummy_secret"),
                 patch.object(config, "REDIRECT_URL", f"http://127.0.0.1:{free_port}"),
                 patch.object(config, "TOKEN_FILE_PATH", tok_path),
+                patch.object(config, "TELEGRAM_LOGIN_TIMEOUT_SEC", 5),
                 patch("src.common.auth.get_kite_client", _real_get_kite_client),
                 patch("src.common.auth._cached_kite_client", None),
+                patch("src.common.auth._start_local_callback_server", side_effect=_capture_start),
                 patch("src.common.auth.get_telegram_notifier", return_value=mock_notifier),
                 patch("src.common.auth.webbrowser.open", side_effect=_fake_browser_open),
                 patch("builtins.input", side_effect=EOFError),
@@ -392,6 +407,8 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 mock_kite.generate_session.assert_called_once_with(
                     "cb_tok_555", api_secret="dummy_secret"
                 )
+                self.assertTrue(captured_responses)
+                self.assertIn(b"Zerodha Login Successful", captured_responses[0])
 
     def test_local_http_callback_falls_back_gracefully_when_port_in_use(self):
         """Verifies port bind conflict falls back to terminal/Telegram without raising."""
