@@ -247,7 +247,7 @@ def check_ad_capacity(
 
     shape_config = None
     if "flex" in shape.lower():
-        shape_config = core_models.CreateCapacityReportInstanceShapeConfigDetails(
+        shape_config = core_models.CapacityReportInstanceShapeConfig(
             ocpus=float(ocpus),
             memory_in_gbs=float(memory_gb),
         )

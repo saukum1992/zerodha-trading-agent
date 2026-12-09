@@ -33,7 +33,7 @@ def _load_monitor_module() -> ModuleType:
 def _install_fake_oci(monkey_status_by_ad: dict[str, str], ads: list[str] | None = None):
     """Build lightweight mock `oci` package modules so tests run without oci SDK."""
     fake_core_models = SimpleNamespace(
-        CreateCapacityReportInstanceShapeConfigDetails=lambda **kw: SimpleNamespace(**kw),
+        CapacityReportInstanceShapeConfig=lambda **kw: SimpleNamespace(**kw),
         CreateCapacityReportShapeAvailabilityDetails=lambda **kw: SimpleNamespace(**kw),
         CreateComputeCapacityReportDetails=lambda **kw: SimpleNamespace(**kw),
     )
