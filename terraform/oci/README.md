@@ -11,19 +11,28 @@ Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Princip
 - **State & Log Backups (`enable_backup_bucket = true`)**: Creates a private Always Free OCI Object Storage bucket (`zerodha-agent-state-backups`, 20 GB free pool) with an auto-expire lifecycle rule (`backup_retention_days = 30` under `snapshots/`). On the VM, `zerodha-backup.timer` syncs `data/*.json` and `logs/` daily at `16:05` IST via Instance Principal (intentionally excluding `access_token.txt` so sessions regenerate cleanly via `/login` on rebuilds), and `run-zerodha-agent.sh` restores missing state JSON files on fresh rebuilds (`--restore-if-missing`).
 - **Monitoring & Notifications (`enable_monitoring_alerts = true`)**: Creates an Always Free OCI Notifications topic (`zerodha-agent-alerts`), optional email subscription (`alert_email`), and `oci_computeagent` alarms (`CpuUtilization[5m].mean() > 90` and `MemoryUtilization[5m].mean() > 92`).
 - **Budget Cost Guardrail (`enable_budget_alert = true`)**: Creates a free monthly OCI Budget (`monthly_budget_amount = 1`) scoping `compartment_ocid`, with `50%` actual and `100%` forecast spend alert rules sent to `alert_email` when set.
+- **Flex Capacity Monitor (`enable_capacity_monitor = true`)**: Authorizes the VM's Instance Principal Dynamic Group to query OCI Compute Capacity Reports (`compute-capacity-reports`) and runs [`monitor_oci_flex_capacity.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/monitor_oci_flex_capacity.py) via `zerodha-capacity-monitor.timer` (every `5` minutes by default, 0 MB idle RAM) to alert on Telegram when `VM.Standard.A1.Flex` (`2` OCPUs / `12` GB RAM) becomes `AVAILABLE` (anti-spam deduplicated in `data/oci_capacity_monitor_state.json`, never calling Telegram `getUpdates`).
+- **Remote Encrypted State (`backend "oci"` in `versions.tf`)**: Uses Terraform `>= 1.12` native OCI Object Storage backend with locking (`If-None-Match: *`) into a dedicated private, versioned bucket (`zerodha-agent-tfstate` via [`setup_oci_tfstate_backend.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/setup_oci_tfstate_backend.py)), keeping `terraform.tfstate` isolated from the VM's Instance Principal permissions (`zerodha-agent-state-backups`).
 
 ## Usage
 
 1. Configure OCI CLI authentication (`~/.oci/config`).
-2. Copy `terraform.tfvars.example` to `terraform.tfvars` and fill in your tenancy OCID, SSH public key, and optional Tailscale auth key:
+2. Copy `terraform.tfvars.example` to `terraform.tfvars` and fill in your tenancy OCID and SSH public key.
+3. Bootstrap the private versioned OCI remote-state bucket (`zerodha-agent-tfstate`) and initialize/migrate state (`backend.hcl` is gitignored):
 
 ```powershell
+# Preview target bucket, namespace, and backend.hcl path
+python scripts/setup_oci_tfstate_backend.py --dry-run
+
+# Create private versioned bucket, write terraform/oci/backend.hcl, and migrate state
+python scripts/setup_oci_tfstate_backend.py --cleanup-local-state
+
 cd terraform\oci
-Copy-Item terraform.tfvars.example terraform.tfvars
-terraform init
 terraform plan
 terraform apply
 ```
+
+*(Or manually copy `backend.hcl.example` to `backend.hcl` and run `terraform init -backend-config=backend.hcl`.)*
 
 ## Storing Shared Tailscale Key, Git Token & `.env` in OCI Vault
 
@@ -114,6 +123,24 @@ After pushing changes to GitHub (`develop`), update `/opt/zerodha-trading-agent`
 
 ```bash
 ssh ubuntu@zerodha-agent "sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh && sudo systemctl restart zerodha-agent"
+```
+
+### Enabling the Flex Capacity Monitor on an Existing VM
+
+Because `oci_core_instance.agent` preserves `metadata["user_data"]` across updates (`lifecycle { ignore_changes }`), apply the new IAM policy and install the timer on the live VM without rebuilding it:
+
+```powershell
+# 1. Apply the new OCI IAM policy (`zerodha-agent-capacity-monitor-policy`, zero VM downtime)
+cd terraform\oci
+terraform apply
+```
+
+```bash
+# 2. Pull the monitor script and install/start zerodha-capacity-monitor.timer on the VM
+ssh ubuntu@zerodha-agent "sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh && sudo bash /opt/zerodha-trading-agent/scripts/install_capacity_monitor_vm.sh"
+
+# 3. Optional: verify Telegram alert delivery and inspect timer logs
+ssh ubuntu@zerodha-agent "sudo systemctl start zerodha-capacity-monitor.service && sudo journalctl -u zerodha-capacity-monitor.service -n 20 --no-pager"
 ```
 
 ## Post-Provision Setup on the VM (if `repo_url` was left blank)

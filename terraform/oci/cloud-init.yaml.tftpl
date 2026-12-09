@@ -184,6 +184,26 @@ write_files:
 %{endif ~}
       exec "$APP_DIR/.venv/bin/python" trade.py live
 
+  - path: /usr/local/bin/check-oci-flex-capacity.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      APP_DIR="${app_dir}"
+      if [[ -n "$${OCI_SECRET_OCID:-}" ]]; then
+        TMP_ENV="/run/zerodha-capacity-monitor/agent.env"
+        "$APP_DIR/.venv/bin/python" /usr/local/bin/fetch-oci-vault-env.py "$OCI_SECRET_OCID" "$TMP_ENV"
+        set -a
+        # shellcheck disable=SC1090
+        source "$TMP_ENV"
+        set +a
+        rm -f "$TMP_ENV"
+      fi
+      cd "$APP_DIR"
+      exec "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/monitor_oci_flex_capacity.py" \
+        --auth instance_principal \
+        --state-file "$APP_DIR/data/oci_capacity_monitor_state.json"
+
   - path: /usr/local/bin/backup-zerodha-state.py
     permissions: "0755"
     content: |
@@ -280,6 +300,41 @@ write_files:
       [Install]
       WantedBy=timers.target
 
+%{if enable_capacity_monitor ~}
+  - path: /etc/systemd/system/zerodha-capacity-monitor.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Check OCI Always Free Flex Capacity and Alert on Telegram
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      User=ubuntu
+      WorkingDirectory=${app_dir}
+      RuntimeDirectory=zerodha-capacity-monitor
+      RuntimeDirectoryMode=0700
+      Environment=PYTHONUNBUFFERED=1
+      EnvironmentFile=-/etc/default/zerodha-agent
+      ExecStart=/usr/local/bin/check-oci-flex-capacity.sh
+
+  - path: /etc/systemd/system/zerodha-capacity-monitor.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Poll OCI Flex capacity every ${capacity_monitor_interval_minutes} minutes
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=${capacity_monitor_interval_minutes}min
+      AccuracySec=30s
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+%{endif ~}
+
   - path: /etc/default/zerodha-agent
     permissions: "0644"
     content: |
@@ -296,6 +351,11 @@ write_files:
 %{if enable_backup_bucket ~}
       OCI_BACKUP_BUCKET=${backup_bucket_name}
       OCI_BACKUP_NAMESPACE=${backup_bucket_namespace}
+%{endif ~}
+%{if enable_capacity_monitor ~}
+      OCI_CAPACITY_SHAPE=${capacity_monitor_shape}
+      OCI_CAPACITY_OCPUS=${capacity_monitor_ocpus}
+      OCI_CAPACITY_MEMORY_GB=${capacity_monitor_memory_in_gbs}
 %{endif ~}
 
   - path: /etc/systemd/system/zerodha-agent.service
@@ -353,4 +413,7 @@ runcmd:
 %{endif ~}
 %{if repo_url != "" && vault_secret_ocid != "" ~}
   - systemctl enable --now zerodha-agent
+%{endif ~}
+%{if enable_capacity_monitor && repo_url != "" && vault_secret_ocid != "" ~}
+  - systemctl enable --now zerodha-capacity-monitor.timer
 %{endif ~}

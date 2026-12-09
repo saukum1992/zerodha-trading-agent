@@ -1,0 +1,12 @@
+# Copy to backend.hcl (gitignored) or generate automatically via:
+#   python scripts/setup_oci_tfstate_backend.py
+#
+# Uses Terraform >= 1.12 native `oci` Object Storage backend with built-in locking.
+# Credentials default to your local `~/.oci/config` (`auth = "ApiKey"`).
+
+bucket              = "zerodha-agent-tfstate"
+namespace           = "<your-object-storage-namespace>"
+key                 = "zerodha-agent/terraform.tfstate"
+region              = "ap-mumbai-1"
+auth                = "ApiKey"
+config_file_profile = "DEFAULT"

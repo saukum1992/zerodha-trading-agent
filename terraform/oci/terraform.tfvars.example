@@ -47,3 +47,10 @@ enable_monitoring_alerts = true
 enable_budget_alert      = true
 monthly_budget_amount    = 1  # Monthly cost guardrail in billing currency ($1 / ₹1)
 alert_email              = "" # Optional email for CPU/Memory & Budget spend alerts (confirm ONS subscription email once)
+
+# Always Free ARM Flex capacity monitor (polls via Instance Principal and alerts on Telegram when AVAILABLE)
+enable_capacity_monitor           = true
+capacity_monitor_shape            = "VM.Standard.A1.Flex"
+capacity_monitor_ocpus            = 2
+capacity_monitor_memory_in_gbs    = 12
+capacity_monitor_interval_minutes = 5

@@ -46,7 +46,7 @@ zerodha-trading-agent/
 │   ├── orders_paper.json       # Audit trail of paper simulated orders
 │   ├── orders_live.json        # Audit trail of live exchange orders
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
-├── scripts/                    # Operational utilities (live GTT verify, quant audit, OCI Vault secret push scripts)
+├── scripts/                    # Operational utilities (live GTT verify, quant audit, OCI Vault/TF state & Flex capacity monitor)
 ├── terraform/
 │   └── oci/                    # Terraform stack for $0 Always Free OCI VM (Mumbai + Tailscale + systemd)
 └── src/

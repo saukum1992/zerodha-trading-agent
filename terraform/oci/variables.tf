@@ -258,3 +258,48 @@ variable "monthly_budget_amount" {
     error_message = "monthly_budget_amount must be at least 1."
   }
 }
+
+variable "enable_capacity_monitor" {
+  type        = bool
+  default     = true
+  description = "Authorize the VM Instance Principal to query OCI compute capacity reports and run the Flex capacity Telegram monitor timer."
+}
+
+variable "capacity_monitor_shape" {
+  type        = string
+  default     = "VM.Standard.A1.Flex"
+  description = "Target OCI compute shape monitored for Always Free host capacity."
+}
+
+variable "capacity_monitor_ocpus" {
+  type        = number
+  default     = 2
+  description = "Target OCPU count checked by the OCI Flex capacity monitor."
+
+  validation {
+    condition     = var.capacity_monitor_ocpus >= 1
+    error_message = "capacity_monitor_ocpus must be at least 1."
+  }
+}
+
+variable "capacity_monitor_memory_in_gbs" {
+  type        = number
+  default     = 12
+  description = "Target RAM (GB) checked by the OCI Flex capacity monitor."
+
+  validation {
+    condition     = var.capacity_monitor_memory_in_gbs >= 1
+    error_message = "capacity_monitor_memory_in_gbs must be at least 1."
+  }
+}
+
+variable "capacity_monitor_interval_minutes" {
+  type        = number
+  default     = 5
+  description = "Polling interval in minutes for zerodha-capacity-monitor.timer."
+
+  validation {
+    condition     = var.capacity_monitor_interval_minutes >= 1 && var.capacity_monitor_interval_minutes <= 60 && floor(var.capacity_monitor_interval_minutes) == var.capacity_monitor_interval_minutes
+    error_message = "capacity_monitor_interval_minutes must be an integer between 1 and 60."
+  }
+}

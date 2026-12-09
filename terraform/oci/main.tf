@@ -150,19 +150,24 @@ resource "oci_core_instance" "agent" {
   metadata = {
     ssh_authorized_keys = trimspace(var.ssh_public_key)
     user_data = base64encode(replace(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      app_dir                        = var.app_dir
-      install_tailscale              = var.install_tailscale
-      tailscale_auth_key_secret_ocid = var.tailscale_auth_key_secret_ocid
-      swap_size_gb                   = var.swap_size_gb
-      git_token_secret_ocid          = var.git_token_secret_ocid
-      vault_secret_ocid              = var.vault_secret_ocid
-      repo_url                       = var.repo_url
-      repo_branch                    = var.repo_branch
-      callback_bind_port             = var.callback_bind_port
-      enable_tailscale_serve         = var.enable_tailscale_serve
-      enable_backup_bucket           = var.enable_backup_bucket
-      backup_bucket_name             = local.backup_bucket_name
-      backup_bucket_namespace        = data.oci_objectstorage_namespace.ns.namespace
+      app_dir                           = var.app_dir
+      install_tailscale                 = var.install_tailscale
+      tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid
+      swap_size_gb                      = var.swap_size_gb
+      git_token_secret_ocid             = var.git_token_secret_ocid
+      vault_secret_ocid                 = var.vault_secret_ocid
+      repo_url                          = var.repo_url
+      repo_branch                       = var.repo_branch
+      callback_bind_port                = var.callback_bind_port
+      enable_tailscale_serve            = var.enable_tailscale_serve
+      enable_backup_bucket              = var.enable_backup_bucket
+      backup_bucket_name                = local.backup_bucket_name
+      backup_bucket_namespace           = data.oci_objectstorage_namespace.ns.namespace
+      enable_capacity_monitor           = var.enable_capacity_monitor
+      capacity_monitor_shape            = var.capacity_monitor_shape
+      capacity_monitor_ocpus            = var.capacity_monitor_ocpus
+      capacity_monitor_memory_in_gbs    = var.capacity_monitor_memory_in_gbs
+      capacity_monitor_interval_minutes = var.capacity_monitor_interval_minutes
     }), "\r\n", "\n"))
   }
 
@@ -217,6 +222,20 @@ resource "oci_identity_policy" "agent_vault" {
 
   statements = [
     "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to read secret-family in tenancy",
+  ]
+}
+
+resource "oci_identity_policy" "agent_capacity_monitor" {
+  count          = var.enable_vault_secrets && var.enable_capacity_monitor ? 1 : 0
+  compartment_id = local.tenancy_ocid
+  name           = "${var.name_prefix}-capacity-monitor-policy"
+  description    = "Allow zerodha-agent VM dynamic group to query OCI Compute Capacity Reports and Availability Domains."
+  freeform_tags  = var.freeform_tags
+
+  statements = [
+    "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to manage compute-capacity-reports in tenancy",
+    "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to inspect instance-family in tenancy",
+    "Allow dynamic-group ${oci_identity_dynamic_group.agent[0].name} to inspect compartments in tenancy",
   ]
 }
 
