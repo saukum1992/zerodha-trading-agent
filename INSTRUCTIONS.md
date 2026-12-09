@@ -238,8 +238,9 @@ Once activated, run `python trade.py <command>`.
 6. **Pre-Market Reminder, Mid-Session Recovery & Remote Commands**: In `trade.py live` continuous mode, the agent sends a once-per-day Telegram reminder between `08:50` and `09:15` IST if today's token is missing/expired, pauses trading cycles on `TokenException` until `/login` completes without triggering the 3-strike supervisor halt, and responds to Telegram remote controls:
    - `/status` — Local strategy status, budget, and persistent halt state.
    - `/portfolio` — **Live Zerodha account feed** (Demat holdings, equity margins, cash, and open positions) **irrespective of PAPER or LIVE mode**.
+   - `/capacity` (or `/capacity <ocpus> <gb>` / `/flex`) — Queries live OCI Flex VM host capacity (`VM.Standard.A1.Flex` by default) right now via Instance Principal.
    - `/log` (or `/log 0` / `/log <n>`) — Sends the last `n` lines of the secret-redacted running log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to the last **10** lines, capped at 50).
-   - `/kill` (or `/stop` / `/halt`) — Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`) so even `systemd` restarts stay halted while keeping `/portfolio`, `/log`, `/status`, `/login`, `/resume`, and `/help` responsive. (In Intraday mode, also squares off open MIS positions and cancels pending MIS orders.)
+   - `/kill` (or `/stop` / `/halt`) — Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`) so even `systemd` restarts stay halted while keeping `/portfolio`, `/capacity`, `/log`, `/status`, `/login`, `/resume`, and `/help` responsive. (In Intraday mode, also squares off open MIS positions and cancels pending MIS orders.)
    - `/resume` — Clears the persistent `/kill` halt lock and resumes trading cycles.
    - `/help` — Shows the full Telegram command reference (`SUPPORTED_COMMANDS_HTML`); `/login` prompts also show automatic Tailscale Serve HTTPS / localhost zero-paste instructions alongside the manual fallback.
 

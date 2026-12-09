@@ -13,6 +13,7 @@ from src.common.agent_logger import log_event
 from src.common.alerts.remote_commands import (
     activate_trading_halt,
     clear_trading_halt,
+    handle_capacity_command,
     handle_help_command,
     handle_log_command,
     is_trading_halted,
@@ -1761,6 +1762,9 @@ class TradingAgent:
         if handle_log_command(cmd, self.notifier):
             return False
 
+        if handle_capacity_command(cmd, self.notifier):
+            return False
+
         parts = cmd.strip().split()
         if not parts:
             return False
@@ -1782,7 +1786,7 @@ class TradingAgent:
             self.notifier.send_message(
                 "🔒 <b>[PERSISTENT HALT ACTIVE]</b>\n"
                 "• Halt persists across restarts. Send <code>/resume</code> to resume trading.\n"
-                "• <code>/portfolio</code>, <code>/log</code>, and <code>/status</code> remain active."
+                "• <code>/portfolio</code>, <code>/capacity</code>, <code>/log</code>, and <code>/status</code> remain active."
             )
             return True
 

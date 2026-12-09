@@ -326,6 +326,7 @@ class TelegramNotifier:
         "<b>Supported Commands:</b>\n"
         "• <code>/status</code> — Strategy status, budget &amp; halt state\n"
         "• <code>/portfolio</code> — Live Zerodha holdings, margins &amp; positions\n"
+        "• <code>/capacity [ocpus gb]</code> — Live OCI Flex VM host capacity check\n"
         "• <code>/log [n]</code> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
         "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite login\n"
         "• <code>/kill</code> (or <code>/stop</code>) — Halt all trading activities persistently\n"

@@ -6,15 +6,19 @@ IntradayTradingAgent:
   - Persistent /kill & /resume halt lockfiles (`data/trading_halt_<mode>.json`)
   - Live Zerodha account /portfolio feed (holdings, margins, positions)
   - Running /log [n] reader (`logs/agent_YYYY-MM-DD.log`, default 10 lines)
+  - Live OCI Flex host /capacity [ocpus gb] query via OCI Compute Capacity Reports
 """
 
 from __future__ import annotations
 
 import html
+import importlib.util
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytz
@@ -344,4 +348,149 @@ def handle_log_command(cmd: str, notifier: Any, log_dir: Path | None = None) -> 
     if not is_log:
         return False
     notifier.send_message(build_log_tail_message(count=count, log_dir=log_dir))
+    return True
+
+
+def parse_capacity_command(text: str) -> tuple[bool, str | None, float | None, float | None]:
+    """
+    Parses `/capacity`, `/flex`, `/capacity <ocpus> <memory_gb>`, or
+    `/capacity <shape> <ocpus> <memory_gb>` (with optional `@BotName` suffix).
+
+    Returns:
+        `(is_capacity_cmd, shape_override, ocpus_override, memory_gb_override)`
+    """
+    clean = (text or "").strip()
+    if not clean:
+        return False, None, None, None
+
+    parts = clean.split()
+    head = parts[0].lower()
+    if "@" in head and head.startswith("/"):
+        head = head.split("@", 1)[0]
+
+    if head not in ("/capacity", "capacity", "/flex", "flex"):
+        return False, None, None, None
+
+    if len(parts) == 1:
+        return True, None, None, None
+
+    if len(parts) == 3:
+        try:
+            ocpus = float(parts[1])
+            mem_gb = float(parts[2])
+        except ValueError:
+            return False, None, None, None
+        if ocpus <= 0 or mem_gb <= 0:
+            return False, None, None, None
+        return True, None, ocpus, mem_gb
+
+    if len(parts) == 4:
+        shape = parts[1].strip()
+        try:
+            ocpus = float(parts[2])
+            mem_gb = float(parts[3])
+        except ValueError:
+            return False, None, None, None
+        if not shape or ocpus <= 0 or mem_gb <= 0:
+            return False, None, None, None
+        return True, shape, ocpus, mem_gb
+
+    return False, None, None, None
+
+
+def _load_capacity_monitor_module() -> ModuleType:
+    """Load `scripts/monitor_oci_flex_capacity.py` without requiring `scripts` on sys.path."""
+    mod_name = "monitor_oci_flex_capacity"
+    existing = sys.modules.get(mod_name)
+    if existing is not None:
+        return existing
+    script_path = Path(__file__).resolve().parents[3] / "scripts" / "monitor_oci_flex_capacity.py"
+    spec = importlib.util.spec_from_file_location(mod_name, script_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load OCI capacity monitor module at {script_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_live_capacity_message(
+    *,
+    shape: str | None = None,
+    ocpus: float | None = None,
+    memory_gb: float | None = None,
+) -> str:
+    """Query live OCI Compute Capacity Reports and render an HTML Telegram reply."""
+    monitor_mod = _load_capacity_monitor_module()
+    resolved_shape = (
+        shape or os.environ.get("OCI_CAPACITY_SHAPE", "VM.Standard.A1.Flex")
+    ).strip() or "VM.Standard.A1.Flex"
+    resolved_ocpus = (
+        ocpus if ocpus is not None else float(os.environ.get("OCI_CAPACITY_OCPUS", "2"))
+    )
+    resolved_mem = (
+        memory_gb
+        if memory_gb is not None
+        else float(os.environ.get("OCI_CAPACITY_MEMORY_GB", "12"))
+    )
+    env_ads = os.environ.get("OCI_CAPACITY_AD", "").strip()
+    ads = [env_ads] if env_ads else None
+
+    summary = monitor_mod.run_capacity_check(
+        auth_mode="auto",
+        availability_domains=ads,
+        shape=resolved_shape,
+        ocpus=resolved_ocpus,
+        memory_gb=resolved_mem,
+        dry_run=True,
+    )
+
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+    region = html.escape(summary.region or "OCI Home Region")
+    lines = [
+        "☁️ <b>[OCI LIVE CAPACITY CHECK]</b>",
+        f"• <b>Time</b>: <code>{now_str}</code>",
+        f"• <b>Region</b>: <code>{region}</code>",
+        f"• <b>Shape</b>: <code>{html.escape(resolved_shape)}</code>",
+    ]
+    if "flex" in resolved_shape.lower():
+        lines.append(
+            f"• <b>Config</b>: <code>{resolved_ocpus:g} OCPUs / {resolved_mem:g} GB RAM</code>"
+        )
+
+    any_available = False
+    for r in summary.results:
+        safe_ad = html.escape(r.availability_domain)
+        if r.error:
+            safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
+            lines.append(f"• ⚠️ <b>{safe_ad}</b>: <code>ERROR</code> ({safe_err})")
+        elif r.is_available:
+            any_available = True
+            count_note = f" (count={r.available_count})" if r.available_count is not None else ""
+            lines.append(
+                f"• 🟢 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>{count_note}"
+            )
+        else:
+            lines.append(
+                f"• 🔴 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>"
+            )
+
+    if any_available:
+        lines.append(
+            "\n🚀 Run <code>terraform apply</code> now before the Always Free pool fills up."
+        )
+    return "\n".join(lines)
+
+
+def handle_capacity_command(cmd: str, notifier: Any) -> bool:
+    """Handles `/capacity` and `/flex` commands; returns True if handled."""
+    is_cap, shape, ocpus, memory_gb = parse_capacity_command(cmd)
+    if not is_cap:
+        return False
+    try:
+        msg = build_live_capacity_message(shape=shape, ocpus=ocpus, memory_gb=memory_gb)
+    except Exception as err:
+        safe_err = html.escape(agent_logger.redact_secrets(str(err)))
+        msg = f"⚠️ <b>[OCI CAPACITY CHECK FAILED]</b>\n<code>{safe_err}</code>"
+    notifier.send_message(msg)
     return True

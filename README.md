@@ -114,6 +114,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 |---|---|
 | `/status` | Strategy status, segregated budget, open strategy positions, and halt state |
 | `/portfolio` | Live Zerodha account feed (Demat holdings, equity margins, cash, and net positions) irrespective of `PAPER` or `LIVE` mode |
+| `/capacity [ocpus gb]` | Queries live OCI Flex VM host capacity (`VM.Standard.A1.Flex`, alias `/flex`) right now via Instance Principal |
 | `/log [n]` | Last `n` lines of the secret-redacted running agent log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to last **10** lines, max 50) |
 | `/login [url_or_token]` | Sends clickable Kite login link (auto-captured via Tailscale Serve / localhost) or completes session from pasted URL/token |
 | `/kill` | Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`, survives `systemd`/VM restarts; squares off MIS in Intraday) while keeping query/login commands active |

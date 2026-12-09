@@ -239,8 +239,79 @@ class TestRemoteCommands(IsolatedTestCase):
 
         self.assertEqual(len(sent), 2)
         help_msg, login_msg = sent
-        for cmd in ("/status", "/portfolio", "/log", "/login", "/kill", "/resume", "/help"):
+        for cmd in (
+            "/status",
+            "/portfolio",
+            "/capacity",
+            "/log",
+            "/login",
+            "/kill",
+            "/resume",
+            "/help",
+        ):
             self.assertIn(cmd, help_msg)
         self.assertIn("Tailscale VPN is On", login_msg)
         self.assertIn("https://zerodha-agent.tail3a57d0.ts.net", login_msg)
         self.assertIn("/login &lt;paste_redirect_url_or_token&gt;", login_msg)
+
+    def test_capacity_command_queries_live_oci_and_formats_reply(self) -> None:
+        from types import SimpleNamespace
+
+        from src.intraday.agent import TradingAgent
+        from src.swing.swing_engine import SwingTradingEngine
+
+        mock_monitor = MagicMock()
+        mock_monitor.run_capacity_check.return_value = SimpleNamespace(
+            region="ap-mumbai-1",
+            results=[
+                SimpleNamespace(
+                    availability_domain="GnqI:AP-MUMBAI-1-AD-1",
+                    availability_status="AVAILABLE",
+                    available_count=2,
+                    is_available=True,
+                    error=None,
+                )
+            ],
+        )
+
+        mock_notifier = MagicMock()
+        mock_notifier.parse_login_command.side_effect = TelegramNotifier.parse_login_command
+
+        with patch(
+            "src.common.alerts.remote_commands._load_capacity_monitor_module",
+            return_value=mock_monitor,
+        ):
+            engine = SwingTradingEngine(mode="TEST", kite_client=MagicMock())
+            self.assertFalse(engine._handle_telegram_command("/capacity", mock_notifier))
+            msg_default = mock_notifier.send_message.call_args.args[0]
+            self.assertIn("OCI LIVE CAPACITY CHECK", msg_default)
+            self.assertIn("AVAILABLE", msg_default)
+            self.assertIn("terraform apply", msg_default)
+            mock_monitor.run_capacity_check.assert_called_with(
+                auth_mode="auto",
+                availability_domains=None,
+                shape="VM.Standard.A1.Flex",
+                ocpus=2.0,
+                memory_gb=12.0,
+                dry_run=True,
+            )
+
+            mock_notifier.reset_mock()
+            agent = TradingAgent(mode="TEST", strategy_name="Consensus")
+            agent.notifier = mock_notifier
+            self.assertFalse(agent._handle_telegram_command("/flex 4 24"))
+            mock_monitor.run_capacity_check.assert_called_with(
+                auth_mode="auto",
+                availability_domains=None,
+                shape="VM.Standard.A1.Flex",
+                ocpus=4.0,
+                memory_gb=24.0,
+                dry_run=True,
+            )
+
+            # Invalid syntax delegates to unrecognized command error
+            mock_notifier.reset_mock()
+            self.assertFalse(engine._handle_telegram_command("/capacity invalid", mock_notifier))
+            mock_notifier.send_unrecognized_command_error.assert_called_once_with(
+                "/capacity invalid"
+            )
