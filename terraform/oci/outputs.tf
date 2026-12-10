@@ -1,46 +1,46 @@
 output "instance_id" {
   description = "OCID of the provisioned Always Free compute instance."
-  value       = oci_core_instance.agent.id
+  value       = module.compute.instance_id
 }
 
 output "public_ip" {
   description = "Ephemeral Always Free public IPv4 address of the compute instance."
-  value       = oci_core_instance.agent.public_ip
+  value       = module.compute.public_ip
 }
 
 output "availability_domain" {
   description = "Availability Domain where the instance was placed."
-  value       = oci_core_instance.agent.availability_domain
+  value       = module.compute.availability_domain
 }
 
 output "instance_shape" {
   description = "Active Always Free instance shape."
-  value       = oci_core_instance.agent.shape
+  value       = module.compute.instance_shape
 }
 
 output "ssh_command" {
   description = "SSH command (requires your IP in ssh_allowed_cidrs or Tailscale SSH)."
-  value       = "ssh ubuntu@${oci_core_instance.agent.public_ip}"
+  value       = "ssh ubuntu@${module.compute.public_ip}"
 }
 
 output "vault_id" {
   description = "OCID of the Always Free OCI Vault (for storing .env secrets)."
-  value       = var.enable_vault_secrets ? oci_kms_vault.agent[0].id : null
+  value       = module.security.vault_id
 }
 
 output "vault_key_id" {
   description = "OCID of the SOFTWARE-protected Master Encryption Key in OCI Vault."
-  value       = var.enable_vault_secrets ? oci_kms_key.agent[0].id : null
+  value       = module.security.vault_key_id
 }
 
 output "dynamic_group_name" {
   description = "IAM Dynamic Group name granting Instance Principal access to the VM."
-  value       = var.enable_vault_secrets ? oci_identity_dynamic_group.agent[0].name : null
+  value       = module.security.dynamic_group_name
 }
 
 output "backup_bucket_name" {
   description = "Always Free private OCI Object Storage bucket storing daily state/log backups."
-  value       = var.enable_backup_bucket ? oci_objectstorage_bucket.backups[0].name : null
+  value       = module.backup.backup_bucket_name
 }
 
 output "backup_bucket_namespace" {
@@ -50,10 +50,10 @@ output "backup_bucket_namespace" {
 
 output "notification_topic_id" {
   description = "OCID of the Always Free OCI Notifications topic for Monitoring alarms."
-  value       = var.enable_monitoring_alerts ? oci_ons_notification_topic.alerts[0].id : null
+  value       = module.monitoring.notification_topic_id
 }
 
 output "budget_id" {
   description = "OCID of the OCI Monthly Budget Always Free cost guardrail."
-  value       = var.enable_budget_alert ? oci_budget_budget.cost_guard[0].id : null
+  value       = module.monitoring.budget_id
 }

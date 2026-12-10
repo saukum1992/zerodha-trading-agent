@@ -2,6 +2,14 @@
 
 Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Principal IAM stack on Oracle Cloud Infrastructure (defaulting to Mumbai `ap-mumbai-1`) pre-bootstrapped for `zerodha-trading-agent` (`Asia/Kolkata` timezone, 2 GB swapfile, Python venv tooling, optional Tailscale, optional auto-clone, and `zerodha-agent.service` systemd unit).
 
+## Modular Layout (`modules/`)
+- `modules/network`: Always Free VCN, Internet Gateway, public route table, security list (`UDP 41641` for Tailscale), and public subnet.
+- `modules/security`: Always Free `DEFAULT` OCI Vault, `SOFTWARE` Master Key, VM Instance Principal Dynamic Group, and least-privilege Vault + Capacity Monitor IAM policies.
+- `modules/compute`: Always Free Ubuntu VM (`VM.Standard.E2.1.Micro` or `VM.Standard.A1.Flex`) and `cloud-init.yaml.tftpl` bootstrap.
+- `modules/backup`: Private Always Free Object Storage backup bucket (`zerodha-agent-state-backups`, 20 GB free pool), 30-day lifecycle policy, and VM backup IAM policy.
+- `modules/monitoring`: Always Free OCI Notifications topic, optional email subscription, high CPU/memory alarms, and `$1`/`₹1` Monthly Budget cost guardrail.
+Run `terraform init -backend-config=backend.hcl` once after pulling to register the local modules.
+
 ## Always Free Guardrails Enforced
 - **`instance_shape`**: Strictly restricted via `validation` to `VM.Standard.E2.1.Micro` (AMD 1 GB + 2 GB swapfile, default for reliable Mumbai capacity) or `VM.Standard.A1.Flex` (ARM).
 - **`arm_ocpus` / `arm_memory_in_gbs`**: Capped at `2` OCPUs and `12` GB RAM (safe current Always Free limit).
