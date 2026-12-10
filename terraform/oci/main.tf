@@ -167,6 +167,8 @@ resource "oci_core_instance" "agent" {
       capacity_monitor_shape            = var.capacity_monitor_shape
       capacity_monitor_ocpus            = var.capacity_monitor_ocpus
       capacity_monitor_memory_in_gbs    = var.capacity_monitor_memory_in_gbs
+      capacity_monitor_sizes            = var.capacity_monitor_sizes
+      capacity_monitor_include_micro    = var.capacity_monitor_include_micro
       capacity_monitor_interval_minutes = var.capacity_monitor_interval_minutes
     }), "\r\n", "\n"))
   }

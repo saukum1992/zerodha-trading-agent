@@ -184,7 +184,7 @@ write_files:
 %{endif ~}
       exec "$APP_DIR/.venv/bin/python" trade.py live
 
-  - path: /usr/local/bin/check-oci-flex-capacity.sh
+  - path: /usr/local/bin/check-oci-capacity.sh
     permissions: "0755"
     content: |
       #!/usr/bin/env bash
@@ -200,7 +200,7 @@ write_files:
         rm -f "$TMP_ENV"
       fi
       cd "$APP_DIR"
-      exec "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/monitor_oci_flex_capacity.py" \
+      exec "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/monitor_oci_capacity.py" \
         --auth instance_principal \
         --state-file "$APP_DIR/data/oci_capacity_monitor_state.json"
 
@@ -305,7 +305,7 @@ write_files:
     permissions: "0644"
     content: |
       [Unit]
-      Description=Check OCI Always Free Flex Capacity and Alert on Telegram
+      Description=Check OCI Always Free Capacity and Alert on Telegram
       After=network-online.target
       Wants=network-online.target
 
@@ -317,13 +317,13 @@ write_files:
       RuntimeDirectoryMode=0700
       Environment=PYTHONUNBUFFERED=1
       EnvironmentFile=-/etc/default/zerodha-agent
-      ExecStart=/usr/local/bin/check-oci-flex-capacity.sh
+      ExecStart=/usr/local/bin/check-oci-capacity.sh
 
   - path: /etc/systemd/system/zerodha-capacity-monitor.timer
     permissions: "0644"
     content: |
       [Unit]
-      Description=Poll OCI Flex capacity every ${capacity_monitor_interval_minutes} minutes
+      Description=Poll OCI capacity every ${capacity_monitor_interval_minutes} minutes
 
       [Timer]
       OnBootSec=2min
@@ -354,6 +354,8 @@ write_files:
 %{endif ~}
 %{if enable_capacity_monitor ~}
       OCI_CAPACITY_SHAPE=${capacity_monitor_shape}
+      OCI_CAPACITY_SIZES=${capacity_monitor_sizes}
+      OCI_CAPACITY_INCLUDE_MICRO=${capacity_monitor_include_micro}
       OCI_CAPACITY_OCPUS=${capacity_monitor_ocpus}
       OCI_CAPACITY_MEMORY_GB=${capacity_monitor_memory_in_gbs}
 %{endif ~}

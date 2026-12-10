@@ -1,5 +1,5 @@
 """
-Unit tests for `scripts/monitor_oci_flex_capacity.py`.
+Unit tests for `scripts/monitor_oci_capacity.py`.
 """
 
 from __future__ import annotations
@@ -17,15 +17,15 @@ from zoneinfo import ZoneInfo
 
 from tests._isolation import IsolatedTestCase
 
-_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "monitor_oci_flex_capacity.py"
+_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "monitor_oci_capacity.py"
 _IST = ZoneInfo("Asia/Kolkata")
 
 
 def _load_monitor_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("monitor_oci_flex_capacity", _SCRIPT_PATH)
+    spec = importlib.util.spec_from_file_location("monitor_oci_capacity", _SCRIPT_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["monitor_oci_flex_capacity"] = module
+    sys.modules["monitor_oci_capacity"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -45,16 +45,34 @@ def _install_fake_oci(monkey_status_by_ad: dict[str, str], ads: list[str] | None
         def create_compute_capacity_report(self, create_compute_capacity_report_details):
             self.calls.append(create_compute_capacity_report_details)
             ad = create_compute_capacity_report_details.availability_domain
-            status = monkey_status_by_ad[ad]
-            if status == "RAISE":
+            spec = monkey_status_by_ad[ad]
+            if spec == "RAISE":
                 raise RuntimeError("ServiceError: NotAuthorizedOrNotFound")
-            return SimpleNamespace(
-                data=SimpleNamespace(
-                    shape_availabilities=[
-                        SimpleNamespace(availability_status=status, available_count=None)
-                    ]
+            entries = []
+            for req in create_compute_capacity_report_details.shape_availabilities:
+                sc = getattr(req, "instance_shape_config", None)
+                req_shape = getattr(req, "instance_shape", "VM.Standard.A1.Flex")
+                if isinstance(spec, dict):
+                    if (
+                        sc is not None
+                        and (req_shape, float(sc.ocpus), float(sc.memory_in_gbs)) in spec
+                    ):
+                        status = spec[(req_shape, float(sc.ocpus), float(sc.memory_in_gbs))]
+                    elif sc is not None and (float(sc.ocpus), float(sc.memory_in_gbs)) in spec:
+                        status = spec[(float(sc.ocpus), float(sc.memory_in_gbs))]
+                    else:
+                        status = spec[req_shape]
+                else:
+                    status = spec
+                entries.append(
+                    SimpleNamespace(
+                        instance_shape=req_shape,
+                        availability_status=status,
+                        available_count=None,
+                        instance_shape_config=sc,
+                    )
                 )
-            )
+            return SimpleNamespace(data=SimpleNamespace(shape_availabilities=entries))
 
     class _FakeIdentityClient:
         def __init__(self, config=None, signer=None):
@@ -297,6 +315,129 @@ class TestMonitorOciFlexCapacity(IsolatedTestCase):
 
             self.assertEqual(rc, 1)
             post_mock.assert_not_called()
+
+    def test_multi_size_batched_check_alerts_once_when_smaller_vm_available(self) -> None:
+        mod = _load_monitor_module()
+        ad = "GnqI:AP-MUMBAI-1-AD-1"
+        statuses = {
+            ad: {
+                (2.0, 12.0): "OUT_OF_HOST_CAPACITY",
+                (2.0, 8.0): "OUT_OF_HOST_CAPACITY",
+                (1.0, 6.0): "OUT_OF_HOST_CAPACITY",
+                (1.0, 4.0): "OUT_OF_HOST_CAPACITY",
+                "VM.Standard.E2.1.Micro": "OUT_OF_HOST_CAPACITY",
+            }
+        }
+        fake_modules = _install_fake_oci(statuses)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / "capacity_state.json"
+            t0 = datetime(2026, 12, 10, 22, 50, 0, tzinfo=_IST)
+            tg_resp = MagicMock(status_code=200)
+
+            with (
+                patch.dict(sys.modules, fake_modules),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "123:token", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch.object(
+                    mod,
+                    "fetch_imds_metadata",
+                    return_value={
+                        "compartmentId": "ocid1.compartment.oc1..test",
+                        "availabilityDomain": ad,
+                        "region": "ap-mumbai-1",
+                    },
+                ),
+                patch("requests.post", return_value=tg_resp) as post_mock,
+            ):
+                # 1. All 4 Flex sizes + E2.1.Micro unavailable -> 0 alerts
+                with patch.object(mod, "_now_ist", return_value=t0):
+                    s1 = mod.run_capacity_check(
+                        auth_mode="instance_principal", state_file=state_file
+                    )
+                self.assertEqual(len(s1.results), 5)
+                self.assertEqual(s1.notifications_sent, [])
+
+                # 2. Smaller sizes (1c/6GB and 1c/4GB) become AVAILABLE -> ONE grouped alert
+                statuses[ad][(1.0, 6.0)] = "AVAILABLE"
+                statuses[ad][(1.0, 4.0)] = "AVAILABLE"
+                with patch.object(mod, "_now_ist", return_value=t0 + timedelta(minutes=5)):
+                    s2 = mod.run_capacity_check(
+                        auth_mode="instance_principal", state_file=state_file
+                    )
+                self.assertEqual(
+                    s2.notifications_sent, [{"ad": ad, "action": "AVAILABLE_NEW", "status": "SENT"}]
+                )
+                self.assertEqual(post_mock.call_count, 1)
+                msg = post_mock.call_args.kwargs["json"]["text"]
+                self.assertIn("Best Available", msg)
+                self.assertIn("1 OCPUs / 6 GB RAM", msg)
+                self.assertIn("2c / 12 GB", msg)
+                self.assertIn("1c / 6 GB", msg)
+                self.assertIn("E2.1.Micro", msg)
+
+                # 3. 15 mins later with no change -> deduplicated (still 1 call)
+                with patch.object(mod, "_now_ist", return_value=t0 + timedelta(minutes=20)):
+                    s3 = mod.run_capacity_check(
+                        auth_mode="instance_principal", state_file=state_file
+                    )
+                self.assertEqual(s3.notifications_sent, [])
+                self.assertEqual(post_mock.call_count, 1)
+
+    def test_micro_only_available_triggers_micro_alert(self) -> None:
+        mod = _load_monitor_module()
+        ad = "GnqI:AP-MUMBAI-1-AD-1"
+        statuses = {
+            ad: {
+                (2.0, 12.0): "OUT_OF_HOST_CAPACITY",
+                (2.0, 8.0): "OUT_OF_HOST_CAPACITY",
+                (1.0, 6.0): "OUT_OF_HOST_CAPACITY",
+                (1.0, 4.0): "OUT_OF_HOST_CAPACITY",
+                "VM.Standard.E2.1.Micro": "AVAILABLE",
+            }
+        }
+        fake_modules = _install_fake_oci(statuses)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / "capacity_state.json"
+            t0 = datetime(2026, 12, 10, 23, 5, 0, tzinfo=_IST)
+            tg_resp = MagicMock(status_code=200)
+
+            with (
+                patch.dict(sys.modules, fake_modules),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "123:token", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch.object(
+                    mod,
+                    "fetch_imds_metadata",
+                    return_value={
+                        "compartmentId": "ocid1.compartment.oc1..test",
+                        "availabilityDomain": ad,
+                        "region": "ap-mumbai-1",
+                    },
+                ),
+                patch("requests.post", return_value=tg_resp) as post_mock,
+                patch.object(mod, "_now_ist", return_value=t0),
+            ):
+                summary = mod.run_capacity_check(
+                    auth_mode="instance_principal", state_file=state_file
+                )
+
+            self.assertEqual(
+                summary.notifications_sent,
+                [{"ad": ad, "action": "AVAILABLE_NEW", "status": "SENT"}],
+            )
+            post_mock.assert_called_once()
+            msg = post_mock.call_args.kwargs["json"]["text"]
+            self.assertIn("OCI MICRO CAPACITY AVAILABLE", msg)
+            self.assertIn("VM.Standard.E2.1.Micro", msg)
+            self.assertIn("E2.1.Micro 1c / 1 GB", msg)
 
     def test_html_fallback_to_plain_text(self) -> None:
         mod = _load_monitor_module()

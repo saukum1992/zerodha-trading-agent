@@ -51,6 +51,8 @@ alert_email              = "" # Optional email for CPU/Memory & Budget spend ale
 # Always Free ARM Flex capacity monitor (polls via Instance Principal and alerts on Telegram when AVAILABLE)
 enable_capacity_monitor           = true
 capacity_monitor_shape            = "VM.Standard.A1.Flex"
+capacity_monitor_sizes            = "2x12,2x8,1x6,1x4"
+capacity_monitor_include_micro    = true
 capacity_monitor_ocpus            = 2
 capacity_monitor_memory_in_gbs    = 12
 capacity_monitor_interval_minutes = 5

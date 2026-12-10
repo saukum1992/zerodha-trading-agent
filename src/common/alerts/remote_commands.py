@@ -399,12 +399,12 @@ def parse_capacity_command(text: str) -> tuple[bool, str | None, float | None, f
 
 
 def _load_capacity_monitor_module() -> ModuleType:
-    """Load `scripts/monitor_oci_flex_capacity.py` without requiring `scripts` on sys.path."""
-    mod_name = "monitor_oci_flex_capacity"
+    """Load `scripts/monitor_oci_capacity.py` without requiring `scripts` on sys.path."""
+    mod_name = "monitor_oci_capacity"
     existing = sys.modules.get(mod_name)
     if existing is not None:
         return existing
-    script_path = Path(__file__).resolve().parents[3] / "scripts" / "monitor_oci_flex_capacity.py"
+    script_path = Path(__file__).resolve().parents[3] / "scripts" / "monitor_oci_capacity.py"
     spec = importlib.util.spec_from_file_location(mod_name, script_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Could not load OCI capacity monitor module at {script_path}")
@@ -425,14 +425,6 @@ def build_live_capacity_message(
     resolved_shape = (
         shape or os.environ.get("OCI_CAPACITY_SHAPE", "VM.Standard.A1.Flex")
     ).strip() or "VM.Standard.A1.Flex"
-    resolved_ocpus = (
-        ocpus if ocpus is not None else float(os.environ.get("OCI_CAPACITY_OCPUS", "2"))
-    )
-    resolved_mem = (
-        memory_gb
-        if memory_gb is not None
-        else float(os.environ.get("OCI_CAPACITY_MEMORY_GB", "12"))
-    )
     env_ads = os.environ.get("OCI_CAPACITY_AD", "").strip()
     ads = [env_ads] if env_ads else None
 
@@ -440,40 +432,85 @@ def build_live_capacity_message(
         auth_mode="auto",
         availability_domains=ads,
         shape=resolved_shape,
-        ocpus=resolved_ocpus,
-        memory_gb=resolved_mem,
+        ocpus=ocpus,
+        memory_gb=memory_gb,
         dry_run=True,
     )
 
     now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
     region = html.escape(summary.region or "OCI Home Region")
+    distinct_shapes = list(
+        dict.fromkeys(getattr(r, "shape", resolved_shape) for r in summary.results)
+    ) or [resolved_shape]
+    multi_shape = len(distinct_shapes) > 1
+    shape_title = "Shapes" if multi_shape else "Shape"
     lines = [
         "☁️ <b>[OCI LIVE CAPACITY CHECK]</b>",
         f"• <b>Time</b>: <code>{now_str}</code>",
         f"• <b>Region</b>: <code>{region}</code>",
-        f"• <b>Shape</b>: <code>{html.escape(resolved_shape)}</code>",
+        f"• <b>{shape_title}</b>: <code>{html.escape(', '.join(distinct_shapes))}</code>",
     ]
-    if "flex" in resolved_shape.lower():
-        lines.append(
-            f"• <b>Config</b>: <code>{resolved_ocpus:g} OCPUs / {resolved_mem:g} GB RAM</code>"
-        )
+    if ocpus is not None and memory_gb is not None and "flex" in resolved_shape.lower():
+        lines.append(f"• <b>Config</b>: <code>{ocpus:g} OCPUs / {memory_gb:g} GB RAM</code>")
+
+    results_by_ad: dict[str, list[Any]] = {}
+    for r in summary.results:
+        results_by_ad.setdefault(r.availability_domain, []).append(r)
 
     any_available = False
-    for r in summary.results:
-        safe_ad = html.escape(r.availability_domain)
-        if r.error:
-            safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
-            lines.append(f"• ⚠️ <b>{safe_ad}</b>: <code>ERROR</code> ({safe_err})")
-        elif r.is_available:
-            any_available = True
-            count_note = f" (count={r.available_count})" if r.available_count is not None else ""
-            lines.append(
-                f"• 🟢 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>{count_note}"
-            )
-        else:
-            lines.append(
-                f"• 🔴 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>"
-            )
+    for ad, ad_results in results_by_ad.items():
+        safe_ad = html.escape(ad)
+        if len(ad_results) == 1:
+            r = ad_results[0]
+            if r.error:
+                safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
+                lines.append(f"• ⚠️ <b>{safe_ad}</b>: <code>ERROR</code> ({safe_err})")
+            elif r.is_available:
+                any_available = True
+                count_note = (
+                    f" (count={r.available_count})" if r.available_count is not None else ""
+                )
+                lines.append(
+                    f"• 🟢 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>{count_note}"
+                )
+            else:
+                lines.append(
+                    f"• 🔴 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>"
+                )
+            continue
+
+        lines.append(f"• <b>AD</b>: <code>{safe_ad}</code>")
+        for r in ad_results:
+            r_shape = str(getattr(r, "shape", resolved_shape))
+            if multi_shape:
+                short_shape = (
+                    "A1.Flex"
+                    if r_shape == "VM.Standard.A1.Flex"
+                    else ("E2.1.Micro" if r_shape == "VM.Standard.E2.1.Micro" else r_shape)
+                )
+                size_label = f"{short_shape} {r.ocpus:g}c / {r.memory_gb:g} GB"
+            elif "flex" in r_shape.lower():
+                size_label = f"{r.ocpus:g}c / {r.memory_gb:g} GB"
+            else:
+                size_label = r_shape
+
+            if r.error:
+                safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
+                lines.append(
+                    f"  ⚠️ <code>{html.escape(size_label)}</code>: <code>ERROR</code> ({safe_err})"
+                )
+            elif r.is_available:
+                any_available = True
+                count_note = (
+                    f" (count={r.available_count})" if r.available_count is not None else ""
+                )
+                lines.append(
+                    f"  🟢 <code>{html.escape(size_label)}</code>: <code>{html.escape(r.availability_status)}</code>{count_note}"
+                )
+            else:
+                lines.append(
+                    f"  🔴 <code>{html.escape(size_label)}</code>: <code>{html.escape(r.availability_status)}</code>"
+                )
 
     if any_available:
         lines.append(

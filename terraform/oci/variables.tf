@@ -293,6 +293,18 @@ variable "capacity_monitor_memory_in_gbs" {
   }
 }
 
+variable "capacity_monitor_sizes" {
+  type        = string
+  default     = "2x12,2x8,1x6,1x4"
+  description = "Comma-separated Flex sizes (<ocpus>x<memory_gb>) checked in a single batched OCI report per AD."
+}
+
+variable "capacity_monitor_include_micro" {
+  type        = bool
+  default     = true
+  description = "Also probe Always Free VM.Standard.E2.1.Micro alongside Flex sizes in the batched capacity report."
+}
+
 variable "capacity_monitor_interval_minutes" {
   type        = number
   default     = 5

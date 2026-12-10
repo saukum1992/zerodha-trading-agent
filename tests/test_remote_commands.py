@@ -266,11 +266,34 @@ class TestRemoteCommands(IsolatedTestCase):
             results=[
                 SimpleNamespace(
                     availability_domain="GnqI:AP-MUMBAI-1-AD-1",
+                    shape="VM.Standard.A1.Flex",
+                    ocpus=2.0,
+                    memory_gb=12.0,
+                    availability_status="OUT_OF_HOST_CAPACITY",
+                    available_count=None,
+                    is_available=False,
+                    error=None,
+                ),
+                SimpleNamespace(
+                    availability_domain="GnqI:AP-MUMBAI-1-AD-1",
+                    shape="VM.Standard.A1.Flex",
+                    ocpus=1.0,
+                    memory_gb=6.0,
                     availability_status="AVAILABLE",
                     available_count=2,
                     is_available=True,
                     error=None,
-                )
+                ),
+                SimpleNamespace(
+                    availability_domain="GnqI:AP-MUMBAI-1-AD-1",
+                    shape="VM.Standard.E2.1.Micro",
+                    ocpus=1.0,
+                    memory_gb=1.0,
+                    availability_status="AVAILABLE",
+                    available_count=None,
+                    is_available=True,
+                    error=None,
+                ),
             ],
         )
 
@@ -285,14 +308,17 @@ class TestRemoteCommands(IsolatedTestCase):
             self.assertFalse(engine._handle_telegram_command("/capacity", mock_notifier))
             msg_default = mock_notifier.send_message.call_args.args[0]
             self.assertIn("OCI LIVE CAPACITY CHECK", msg_default)
+            self.assertIn("2c / 12 GB", msg_default)
+            self.assertIn("1c / 6 GB", msg_default)
+            self.assertIn("E2.1.Micro", msg_default)
             self.assertIn("AVAILABLE", msg_default)
             self.assertIn("terraform apply", msg_default)
             mock_monitor.run_capacity_check.assert_called_with(
                 auth_mode="auto",
                 availability_domains=None,
                 shape="VM.Standard.A1.Flex",
-                ocpus=2.0,
-                memory_gb=12.0,
+                ocpus=None,
+                memory_gb=None,
                 dry_run=True,
             )
 
