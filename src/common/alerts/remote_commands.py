@@ -294,6 +294,89 @@ def build_live_portfolio_message(
     return msg
 
 
+def format_open_positions_with_pnl(
+    positions: dict[str, dict[str, Any]],
+    order_manager: Any = None,
+    sl_keys: tuple[str, ...] = ("current_stop_loss", "initial_stop_loss", "stop_loss"),
+) -> tuple[list[str], float, float, bool]:
+    """
+    Formats open strategy position lines with live CMP and unrealized P&L for Telegram /status.
+    Returns (formatted_lines, total_unrealized_pnl, total_cost, has_live_pnl).
+    """
+    if not positions:
+        return [], 0.0, 0.0, False
+
+    from src.common.data_loader import SYMBOL_ALIASES
+
+    tsym_map = {
+        sym: SYMBOL_ALIASES.get(sym.upper().strip(), sym.upper().strip()) for sym in positions
+    }
+    quotes: dict[str, Any] = {}
+    if order_manager is not None:
+        if getattr(order_manager, "kite", None) is None:
+            active_kite = get_active_kite_client()
+            if active_kite is not None:
+                order_manager.kite = active_kite
+        if hasattr(order_manager, "get_quotes"):
+            try:
+                raw_quotes = order_manager.get_quotes(list(dict.fromkeys(tsym_map.values())))
+                if isinstance(raw_quotes, dict):
+                    quotes = raw_quotes
+            except Exception:
+                quotes = {}
+
+    lines: list[str] = []
+    total_pnl = 0.0
+    total_cost = 0.0
+    has_live_pnl = False
+
+    for sym, pos in positions.items():
+        qty = int(pos.get("quantity", 0) or 0)
+        ep = float(pos.get("entry_price", 0.0) or 0.0)
+        sl = 0.0
+        for key in sl_keys:
+            val = pos.get(key)
+            if val is not None and float(val or 0.0) > 0.0:
+                sl = float(val)
+                break
+
+        tsym = tsym_map.get(sym, sym.upper().strip())
+        q_info = (
+            quotes.get(f"NSE:{tsym}")
+            or quotes.get(tsym)
+            or quotes.get(f"NSE:{sym}")
+            or quotes.get(sym)
+            or {}
+        )
+        raw_ltp = q_info.get("last_price") if isinstance(q_info, dict) else None
+        ltp = (
+            float(raw_ltp)
+            if isinstance(raw_ltp, (int, float)) and not isinstance(raw_ltp, bool) and raw_ltp > 0
+            else 0.0
+        )
+
+        safe_sym = html.escape(str(sym))
+        if ltp > 0.0 and ep > 0.0:
+            pnl = (ltp - ep) * qty
+            pnl_pct = ((ltp - ep) / ep) * 100.0
+            total_pnl += pnl
+            total_cost += ep * qty
+            has_live_pnl = True
+            icon = "🟢" if pnl >= 0 else "🔴"
+            lines.append(
+                f"  {icon} <b>{safe_sym}</b>: {qty} qty @ ₹{ep:,.2f} | "
+                f"CMP: ₹{ltp:,.2f} | PnL: <code>₹{pnl:+,.2f} ({pnl_pct:+.2f}%)</code> "
+                f"(SL: ₹{sl:,.2f})"
+            )
+        else:
+            lines.append(
+                f"  • <b>{safe_sym}</b>: {qty} qty @ ₹{ep:,.2f} "
+                f"(SL: ₹{sl:,.2f} | PnL: <i>CMP unavailable</i>)"
+            )
+
+    return lines, total_pnl, total_cost, has_live_pnl
+
+
 def send_live_portfolio_reply(
     preferred_kite: Any,
     auth_controller: Any,

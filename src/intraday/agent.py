@@ -13,6 +13,7 @@ from src.common.agent_logger import log_event
 from src.common.alerts.remote_commands import (
     activate_trading_halt,
     clear_trading_halt,
+    format_open_positions_with_pnl,
     handle_capacity_command,
     handle_help_command,
     handle_log_command,
@@ -1726,11 +1727,18 @@ class TradingAgent:
             f"• <b>Pending Available Budget</b>: <code>₹{pending_budget:,.2f}</code>",
         ]
         if self.active_positions:
-            lines.append("\n<b>Open Positions:</b>")
-            for sym, pos in self.active_positions.items():
+            pos_lines, total_pnl, total_cost, has_live_pnl = format_open_positions_with_pnl(
+                self.active_positions,
+                order_manager=self.order_manager,
+                sl_keys=("stop_loss",),
+            )
+            if has_live_pnl and total_cost > 0:
+                total_pct = (total_pnl / total_cost) * 100.0
                 lines.append(
-                    f" • <code>{sym}</code>: {pos['quantity']}x @ ₹{pos['entry_price']:,.2f} (SL: ₹{pos['stop_loss']:,.2f})"
+                    f"• <b>Open Unrealized P&amp;L</b>: <code>₹{total_pnl:+,.2f} ({total_pct:+.2f}%)</code>"
                 )
+            lines.append("\n<b>Open Positions:</b>")
+            lines.extend(pos_lines)
         else:
             lines.append(
                 "\n<i>No open positions. Monitoring watchlist for high-conviction setups.</i>"

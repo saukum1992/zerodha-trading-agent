@@ -341,3 +341,61 @@ class TestRemoteCommands(IsolatedTestCase):
             mock_notifier.send_unrecognized_command_error.assert_called_once_with(
                 "/capacity invalid"
             )
+
+    def test_swing_status_includes_open_position_pnl(self) -> None:
+        from src.swing.swing_engine import SwingTradingEngine
+
+        mock_kite = MagicMock()
+        mock_kite.quote.return_value = {"NSE:TECHM": {"last_price": 947.80}}
+        engine = SwingTradingEngine(mode="PAPER", kite_client=mock_kite)
+        engine.portfolio_mgr.save_portfolio(
+            {
+                "TECHM": {
+                    "quantity": 52,
+                    "entry_price": 958.95,
+                    "current_stop_loss": 881.28,
+                    "initial_stop_loss": 901.40,
+                }
+            }
+        )
+
+        with patch("src.swing.swing_engine.send_telegram_alert") as alert_mock:
+            engine.send_status_reply()
+
+        alert_mock.assert_called_once()
+        msg = alert_mock.call_args.args[0]
+        self.assertIn("TECHM", msg)
+        self.assertIn("CMP: ₹947.80", msg)
+        self.assertIn("₹-579.80", msg)
+        self.assertIn("Open Unrealized P&amp;L", msg)
+
+    def test_intraday_status_includes_open_position_pnl_and_unavailable_fallback(self) -> None:
+        from src.intraday.agent import TradingAgent
+
+        mock_notifier = MagicMock()
+        agent = TradingAgent(mode="TEST", strategy_name="Consensus")
+        agent.notifier = mock_notifier
+        agent.active_positions = {
+            "INFY": {
+                "quantity": 10,
+                "entry_price": 1500.0,
+                "stop_loss": 1475.0,
+            }
+        }
+        agent.order_manager.get_quotes = MagicMock(
+            return_value={"NSE:INFY": {"last_price": 1530.0}}
+        )
+        agent.send_status_reply()
+
+        msg_live = mock_notifier.send_message.call_args.args[0]
+        self.assertIn("INFY", msg_live)
+        self.assertIn("CMP: ₹1,530.00", msg_live)
+        self.assertIn("₹+300.00 (+2.00%)", msg_live)
+        self.assertIn("Open Unrealized P&amp;L", msg_live)
+
+        # Fallback when quote feed is unavailable
+        mock_notifier.reset_mock()
+        agent.order_manager.get_quotes = MagicMock(return_value={})
+        agent.send_status_reply()
+        msg_fallback = mock_notifier.send_message.call_args.args[0]
+        self.assertIn("CMP unavailable", msg_fallback)

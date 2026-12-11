@@ -24,6 +24,7 @@ from src.common.agent_logger import (
 from src.common.alerts.remote_commands import (
     activate_trading_halt,
     clear_trading_halt,
+    format_open_positions_with_pnl,
     handle_capacity_command,
     handle_help_command,
     handle_log_command,
@@ -1605,11 +1606,17 @@ class SwingTradingEngine:
         if not portfolio:
             lines.append("  <i>No active swing strategy positions open.</i>")
         else:
-            for sym, pos in portfolio.items():
-                qty = pos.get("quantity", 0)
-                ep = float(pos.get("entry_price", 0.0))
-                sl = float(pos.get("current_stop_loss", pos.get("initial_stop_loss", 0.0)))
-                lines.append(f"  • <b>{sym}</b>: {qty} qty @ ₹{ep:,.2f} (SL: ₹{sl:,.2f})")
+            pos_lines, total_pnl, total_cost, has_live_pnl = format_open_positions_with_pnl(
+                portfolio,
+                order_manager=self.order_mgr,
+                sl_keys=("current_stop_loss", "initial_stop_loss"),
+            )
+            if has_live_pnl and total_cost > 0:
+                total_pct = (total_pnl / total_cost) * 100.0
+                lines.append(
+                    f"• <b>Open Unrealized P&amp;L</b>: <code>₹{total_pnl:+,.2f} ({total_pct:+.2f}%)</code>"
+                )
+            lines.extend(pos_lines)
 
         lines.append("\n<b>Remote Commands:</b>")
         lines.append("• <code>/status</code> - Strategy status, budget &amp; halt state")

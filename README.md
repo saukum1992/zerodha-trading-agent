@@ -112,7 +112,7 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 ### 📲 Telegram Remote Control Commands (While `trade.py live` Is Running)
 | Command | Action |
 |---|---|
-| `/status` | Strategy status, segregated budget, open strategy positions, and halt state |
+| `/status` | Strategy status, segregated budget, open strategy positions with live CMP &amp; unrealized P&amp;L, and halt state |
 | `/portfolio` | Live Zerodha account feed (Demat holdings, equity margins, cash, and net positions) irrespective of `PAPER` or `LIVE` mode |
 | `/capacity [ocpus gb]` | Queries live OCI host capacity (`A1.Flex` `2x12,2x8,1x6,1x4` + `E2.1.Micro`, alias `/flex`) right now via Instance Principal |
 | `/log [n]` | Last `n` lines of the secret-redacted running agent log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to last **10** lines, max 50) |
