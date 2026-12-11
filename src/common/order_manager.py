@@ -48,10 +48,50 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def snap_to_tick(price: float, tick_size: float = 0.05) -> float:
-    """Snaps price to NSE standard ₹0.05 tick size."""
+    """Snaps price to the instrument's exchange tick size (defaults to ₹0.05)."""
     if not price or price <= 0:
         return 0.0
-    return round(round(price / tick_size) * tick_size, 2)
+    step = tick_size if tick_size and tick_size > 0 else 0.05
+    return round(round(price / step) * step, 2)
+
+
+def get_instrument_tick_size(
+    kite: Any,
+    symbol: str,
+    exchange: str = "NSE",
+    tick_cache: dict[str, float] | None = None,
+    default_tick: float = 0.05,
+) -> float:
+    """
+    Resolves the exchange tick size for a trading symbol from Kite instruments master.
+    Optionally populates/reads tick_cache; falls back to default_tick when unavailable.
+    """
+    from src.common.data_loader import SYMBOL_ALIASES
+
+    clean_sym = symbol.upper().strip()
+    trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+    cache = tick_cache if tick_cache is not None else {}
+
+    if trading_symbol in cache:
+        return cache[trading_symbol]
+    if clean_sym in cache:
+        return cache[clean_sym]
+
+    if kite is not None and not cache and callable(getattr(kite, "instruments", None)):
+        try:
+            instruments = kite.instruments(exchange.upper())
+            if isinstance(instruments, list):
+                for item in instruments:
+                    if not isinstance(item, dict):
+                        continue
+                    tsym = str(item.get("tradingsymbol", "")).upper().strip()
+                    raw_tick = item.get("tick_size")
+                    if tsym and isinstance(raw_tick, (int, float)) and float(raw_tick) > 0:
+                        cache[tsym] = float(raw_tick)
+        except Exception:
+            pass
+
+    return cache.get(trading_symbol) or cache.get(clean_sym) or default_tick
 
 
 class OrderManager:
@@ -93,6 +133,8 @@ class OrderManager:
         from src.common.gtt_registry import GTTRegistry
 
         self.gtt_registry = GTTRegistry(mode=self.mode)
+        self._tick_size_cache: dict[str, float] = {}
+        self._tick_cache_loaded: bool = False
         self._load_orders()
 
         # Operational Execution Guardrails
@@ -161,6 +203,29 @@ class OrderManager:
             if self.risk_manager is not None:
                 self.risk_manager.orders_today_count = self.orders_today_count
                 self.risk_manager._save_daily_state()
+
+    def get_tick_size(self, symbol: str, exchange: str = "NSE") -> float:
+        """Returns the broker-reported tick size for symbol in LIVE mode, else ₹0.05."""
+        if self.mode != "LIVE" or not self.kite:
+            return 0.05
+        if not self._tick_cache_loaded:
+            self._tick_cache_loaded = True
+            return get_instrument_tick_size(
+                self.kite,
+                symbol=symbol,
+                exchange=exchange,
+                tick_cache=self._tick_size_cache,
+                default_tick=0.05,
+            )
+        from src.common.data_loader import SYMBOL_ALIASES
+
+        clean_sym = symbol.upper().strip()
+        trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+        return (
+            self._tick_size_cache.get(trading_symbol)
+            or self._tick_size_cache.get(clean_sym)
+            or 0.05
+        )
 
     def is_pending_reconcile(self, symbol: str) -> bool:
         """Returns True if symbol has an unresolved order state pending broker reconciliation."""
@@ -663,7 +728,12 @@ class OrderManager:
                         "mode": "LIVE",
                     }
 
-            limit_price = snap_to_tick(price) if (order_type.upper() == "LIMIT" and price) else None
+            tick_size = self.get_tick_size(symbol, exchange=exchange)
+            limit_price = (
+                snap_to_tick(price, tick_size=tick_size)
+                if (order_type.upper() == "LIMIT" and price)
+                else None
+            )
 
             # Deterministic client tag: "AGY" + sha1(f"{IST date}|{symbol}|{side}|{product}|{key}").hexdigest()[:14].upper()
             ist_today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -868,13 +938,14 @@ class OrderManager:
             sl_order_id = None
             gtt_id = None
             if transaction_type.upper() == "BUY" and stop_loss_price:
-                trigger_price = snap_to_tick(stop_loss_price)
+                trigger_price = snap_to_tick(stop_loss_price, tick_size=tick_size)
                 if product.upper() == "CNC":
                     sl_limit_price = snap_to_tick(
-                        trigger_price * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT)
+                        trigger_price * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT),
+                        tick_size=tick_size,
                     )
                 else:
-                    sl_limit_price = snap_to_tick(trigger_price * 0.997)
+                    sl_limit_price = snap_to_tick(trigger_price * 0.997, tick_size=tick_size)
 
                 if product.upper() == "CNC":
                     gtt_type = getattr(self.kite, "GTT_TYPE_SINGLE", "single")
@@ -1087,8 +1158,11 @@ class OrderManager:
                 self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE
             )
             sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
-            trig = snap_to_tick(trigger_price)
-            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
+            tick_size = self.get_tick_size(symbol, exchange=exchange)
+            trig = snap_to_tick(trigger_price, tick_size=tick_size)
+            limit_p = snap_to_tick(
+                trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT), tick_size=tick_size
+            )
             lp = last_price if last_price > 0 else trig
             orders = [
                 {
@@ -1130,8 +1204,11 @@ class OrderManager:
                 raise
         elif self.mode in ("PAPER", "TEST"):
             sim_id = f"GTT_SIM_{int(time.time() * 1000)}"
-            trig = snap_to_tick(trigger_price)
-            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
+            tick_size = self.get_tick_size(symbol, exchange=exchange)
+            trig = snap_to_tick(trigger_price, tick_size=tick_size)
+            limit_p = snap_to_tick(
+                trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT), tick_size=tick_size
+            )
             self.gtt_registry.add_gtt(
                 gtt_id=sim_id,
                 symbol=symbol,
@@ -1167,8 +1244,11 @@ class OrderManager:
                 self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE
             )
             sdk_product = getattr(self.kite, "PRODUCT_CNC", "CNC")
-            trig = snap_to_tick(new_trigger_price)
-            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
+            tick_size = self.get_tick_size(symbol, exchange=exchange)
+            trig = snap_to_tick(new_trigger_price, tick_size=tick_size)
+            limit_p = snap_to_tick(
+                trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT), tick_size=tick_size
+            )
             lp = last_price if last_price > 0 else trig
             orders = [
                 {
@@ -1207,8 +1287,11 @@ class OrderManager:
                 print(f"[Warning] Failed to modify GTT {gtt_id} for {symbol}: {e}")
                 return False
         elif self.mode in ("PAPER", "TEST"):
-            trig = snap_to_tick(new_trigger_price)
-            limit_p = snap_to_tick(trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT))
+            tick_size = self.get_tick_size(symbol, exchange=exchange)
+            trig = snap_to_tick(new_trigger_price, tick_size=tick_size)
+            limit_p = snap_to_tick(
+                trig * (1.0 - config.SWING_GTT_LIMIT_BUFFER_PCT), tick_size=tick_size
+            )
             self.gtt_registry.update_gtt(
                 gtt_id=str(gtt_id),
                 trigger_price=trig,
@@ -1308,8 +1391,9 @@ class OrderManager:
         trading_symbol = SYMBOL_ALIASES.get(clean_sym, clean_sym)
         sdk_exchange = getattr(self.kite, f"EXCHANGE_{exchange.upper()}", self.kite.EXCHANGE_NSE)
         sdk_product = getattr(self.kite, f"PRODUCT_{product.upper()}", self.kite.PRODUCT_MIS)
-        trig = snap_to_tick(trigger_price)
-        limit_p = snap_to_tick(trig * 0.997)
+        tick_size = self.get_tick_size(symbol, exchange=exchange)
+        trig = snap_to_tick(trigger_price, tick_size=tick_size)
+        limit_p = snap_to_tick(trig * 0.997, tick_size=tick_size)
         try:
             sl_id = self.kite.place_order(
                 variety=self.kite.VARIETY_REGULAR,

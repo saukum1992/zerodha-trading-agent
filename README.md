@@ -46,7 +46,7 @@ zerodha-trading-agent/
 │   ├── orders_paper.json       # Audit trail of paper simulated orders
 │   ├── orders_live.json        # Audit trail of live exchange orders
 │   └── rms_state_{mode}.json   # Persistent daily RMS kill-switch and PnL state
-├── scripts/                    # Operational utilities (live GTT verify, quant audit, OCI Vault/TF state & Flex capacity monitor)
+├── scripts/                    # Operational utilities (live SELL & GTT verify, quant audit, OCI Vault/TF state & Flex capacity monitor)
 ├── terraform/
 │   └── oci/                    # Terraform stack for $0 Always Free OCI VM (Mumbai + Tailscale + systemd)
 └── src/
@@ -282,4 +282,23 @@ python scripts/verify_gtt_live.py MOTHERSON
 * **Strict Safety Controls**: Requires `CONFIRM_REAL_ORDER=YES` environment variable and interactive keyboard typing of the target symbol to execute.
 * **1-Share Scope**: Buys 1 share of a low-cost liquid watchlist stock (`MOTHERSON` < ₹200), registers an exchange GTT stop (-8% trigger, 4% limit buffer), confirms active status via `get_gtts()`, deletes the GTT, and immediately sells the share to return flat.
 * **Graceful Same-Day GTT Rejection Defense**: If Kite rejects GTT placement on unsettled T+0 shares, the engine retries once after a delay; if still rejected, it retains the position with status `gtt_pending`, protects it under software stop-loss check, and retries GTT placement on the next cycle rather than auto-flattening delivery holdings.
+
+---
+
+### 5. Live Broker SELL Request Verification (`scripts/verify_sell_live.py`)
+To verify that your Zerodha Kite Connect session, account permissions, Demat CDSL eDIS/DDPI status, pre-trade RMS validator, and order API can submit an actual `SELL` request:
+```powershell
+# 1. Read-only preflight check (zero orders placed; inspects holdings & eDIS authorised_quantity)
+python scripts/verify_sell_live.py MOTHERSON
+
+# 2. Safe non-filling 1-share LIMIT SELL (+8% above LTP) + immediate CANCEL test
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_sell_live.py MOTHERSON --mode limit-cancel --product MIS
+
+# 3. Actual 1-share CNC BUY -> SELL round-trip (returns flat)
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_sell_live.py MOTHERSON --mode market --product CNC --round-trip
+```
+* **Read-Only Default**: Runs in `preflight` mode unless `CONFIRM_REAL_ORDER=YES` is set.
+* **eDIS / TPIN Diagnostics**: Inspects `authorised_quantity` on Demat holdings and diagnoses common Zerodha SELL rejections (CDSL eDIS/TPIN, insufficient holdings, market closed, margin, or token expiry).
 

@@ -290,3 +290,32 @@ python scripts/verify_gtt_live.py MOTHERSON
    - Deletes the GTT order.
    - Executes 1-share CNC SELL to return position flat.
 4. **Graceful Same-Day Rejection Defense**: If the broker rejects GTT placement on unsettled T+0 holdings, `SwingTradingEngine` and `OrderManager` retry once, retain the holding with `gtt_pending` status under software stop-loss check, and retry placement on the next cycle rather than auto-flattening delivery holdings.
+
+---
+
+## 🔬 Live Broker SELL Verification Script (`scripts/verify_sell_live.py`)
+
+To verify that your Zerodha Kite Connect API setup, permissions, and CDSL eDIS/DDPI status can submit an actual `SELL` order:
+
+```powershell
+# 1. Read-only preflight check (zero orders placed)
+python scripts/verify_sell_live.py MOTHERSON
+
+# 2. Safe non-filling 1-share LIMIT SELL (+8% above LTP, clamped inside upper circuit) + immediate cancel
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_sell_live.py MOTHERSON --mode limit-cancel --product MIS
+
+# 3. Safe CNC LIMIT SELL + cancel on an existing Demat holding (tests eDIS/DDPI without selling)
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_sell_live.py <HELD_SYMBOL> --mode limit-cancel --product CNC
+
+# 4. Actual 1-share CNC BUY -> SELL round-trip (returns flat)
+$env:CONFIRM_REAL_ORDER="YES"
+python scripts/verify_sell_live.py MOTHERSON --mode market --product CNC --round-trip
+```
+
+### Modes & Safety Architecture:
+1. **`preflight` (Default)**: Read-only check verifying `profile()`, `margins()`, `holdings()` (`authorised_quantity` for eDIS/DDPI), `positions()`, `orders()`, live `quote()`, and `PreTradeValidator` `SELL` approval. Places zero orders.
+2. **`limit-cancel` (Default when `CONFIRM_REAL_ORDER=YES`)**: Places a 1-share `LIMIT SELL` safely above LTP, verifies `order_history()`, and immediately cancels it via `cancel_order()`.
+3. **`market`**: Places an actual 1-share `MARKET SELL` (use `--round-trip` to buy 1 share first for CNC or cover 1 share after for MIS so you return flat).
+4. **Double Safety Lock**: Live order modes require both `CONFIRM_REAL_ORDER=YES` and interactive typing of the exact target symbol at the prompt.

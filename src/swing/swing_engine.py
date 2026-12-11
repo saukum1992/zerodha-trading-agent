@@ -803,7 +803,10 @@ class SwingTradingEngine:
         if not is_open and not ignore_hours:
             return False, 0, 0.0, None, f"Market is closed ({open_reason})"
 
-        px = snap_to_tick(ref_price * (1.005 if side.upper() == "BUY" else 0.995))
+        tick_size = self.order_mgr.get_tick_size(symbol)
+        px = snap_to_tick(
+            ref_price * (1.005 if side.upper() == "BUY" else 0.995), tick_size=tick_size
+        )
         res = self.order_mgr.place_order(
             symbol=symbol,
             transaction_type=side.upper(),
