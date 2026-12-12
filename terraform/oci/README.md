@@ -20,13 +20,13 @@ Run `terraform init -backend-config=backend.hcl` once after pulling to register 
 - **Monitoring & Notifications (`enable_monitoring_alerts = true`)**: Creates an Always Free OCI Notifications topic (`zerodha-agent-alerts`), optional email subscription (`alert_email`), and `oci_computeagent` alarms (`CpuUtilization[5m].mean() > 90` and `MemoryUtilization[5m].mean() > 92`).
 - **Budget Cost Guardrail (`enable_budget_alert = true`)**: Creates a free monthly OCI Budget (`monthly_budget_amount = 1`) scoping `compartment_ocid`, with `50%` actual and `100%` forecast spend alert rules sent to `alert_email` when set.
 - **Flex & Micro Capacity Monitor (`enable_capacity_monitor = true`)**: Authorizes the VM's Instance Principal Dynamic Group to query OCI Compute Capacity Reports (`compute-capacity-reports`) and runs [`monitor_oci_capacity.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/monitor_oci_capacity.py) via `zerodha-capacity-monitor.timer` (every `5` minutes by default, 0 MB idle RAM) to check a multi-size `VM.Standard.A1.Flex` ladder (`2x12,2x8,1x6,1x4` via `capacity_monitor_sizes` / `OCI_CAPACITY_SIZES`) plus Always Free `VM.Standard.E2.1.Micro` (`capacity_monitor_include_micro = true` / `OCI_CAPACITY_INCLUDE_MICRO`) in a single batched API call per AD and send a grouped Telegram alert when any size/shape becomes `AVAILABLE` (anti-spam deduplicated in `data/oci_capacity_monitor_state.json`, never calling Telegram `getUpdates`). You can also query live capacity anytime from Telegram via `/capacity` (all Flex sizes + Micro) or `/capacity 1 6` (specific size).
-- **Remote Encrypted State (`backend "oci"` in `versions.tf`)**: Uses Terraform `>= 1.12` native OCI Object Storage backend with locking (`If-None-Match: *`) into a dedicated private, versioned bucket (`zerodha-agent-tfstate` via [`setup_oci_tfstate_backend.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/setup_oci_tfstate_backend.py)), keeping `terraform.tfstate` isolated from the VM's Instance Principal permissions (`zerodha-agent-state-backups`).
+- **Remote Encrypted State (`backend "oci"` in `versions.tf`)**: Uses Terraform `>= 1.12` native OCI Object Storage backend with locking (`If-None-Match: *`) into a dedicated private, versioned bucket (`resources-tfstate` via [`setup_oci_tfstate_backend.py`](file:///c:/Users/sauku/VSCode/zerodha-trading-agent/scripts/setup_oci_tfstate_backend.py)), keeping `terraform.tfstate` isolated from the VM's Instance Principal permissions (`zerodha-agent-state-backups`).
 
 ## Usage
 
 1. Configure OCI CLI authentication (`~/.oci/config`).
 2. Copy `terraform.tfvars.example` to `terraform.tfvars` and fill in your tenancy OCID and SSH public key.
-3. Bootstrap the private versioned OCI remote-state bucket (`zerodha-agent-tfstate`) and initialize/migrate state (`backend.hcl` is gitignored):
+3. Bootstrap the private versioned OCI remote-state bucket (`resources-tfstate`) and initialize/migrate state (`backend.hcl` is gitignored):
 
 ```powershell
 # Preview target bucket, namespace, and backend.hcl path

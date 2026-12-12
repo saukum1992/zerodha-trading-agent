@@ -4,7 +4,7 @@
 # Uses Terraform >= 1.12 native `oci` Object Storage backend with built-in locking.
 # Credentials default to your local `~/.oci/config` (`auth = "ApiKey"`).
 
-bucket              = "zerodha-agent-tfstate"
+bucket              = "resources-tfstate"
 namespace           = "<your-object-storage-namespace>"
 key                 = "zerodha-agent/terraform.tfstate"
 region              = "ap-mumbai-1"
