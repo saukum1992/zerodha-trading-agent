@@ -103,6 +103,10 @@ resource "oci_core_instance_pool" "agent" {
     availability_domain = local.selected_ad
     primary_subnet_id   = var.subnet_id
   }
+
+  timeouts {
+    create = "24h"
+  }
 }
 
 data "oci_core_instance_pool_instances" "agent" {
