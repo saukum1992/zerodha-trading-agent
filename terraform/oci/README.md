@@ -135,7 +135,7 @@ ssh ubuntu@zerodha-agent "sudo -u ubuntu /usr/local/bin/sync-zerodha-repo.sh && 
 
 ### Enabling the Flex Capacity Monitor on an Existing VM
 
-Because `oci_core_instance.agent` preserves `metadata["user_data"]` across updates (`lifecycle { ignore_changes }`), apply the new IAM policy and install the timer on the live VM without rebuilding it:
+Because `oci_core_instance_configuration.agent` preserves `metadata["user_data"]` across updates (`lifecycle { ignore_changes }`), apply the new IAM policy and install the timer on the live VM without rebuilding it:
 
 ```powershell
 # 1. Apply the new OCI IAM policy (`zerodha-agent-capacity-monitor-policy`, zero VM downtime)
