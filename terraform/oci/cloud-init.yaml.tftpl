@@ -154,7 +154,7 @@ write_files:
       chmod 700 "$TS_KEY_DIR"
       TS_KEY_FILE="$TS_KEY_DIR/authkey"
       "$PY_BIN" /usr/local/bin/fetch-oci-vault-env.py "$TS_SECRET_OCID" "$TS_KEY_FILE"
-      tailscale up --auth-key="file:$TS_KEY_FILE" --accept-dns=false --ssh
+      tailscale up --auth-key="file:$TS_KEY_FILE" --hostname=zerodha-agent --accept-dns=false --ssh
       rm -rf "$TS_KEY_DIR"
       TS_KEY_DIR=""
 %{if enable_tailscale_serve && callback_bind_port > 0 ~}
