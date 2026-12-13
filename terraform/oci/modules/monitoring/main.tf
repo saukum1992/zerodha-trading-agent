@@ -88,3 +88,17 @@ resource "oci_budget_alert_rule" "forecast_spend" {
   message        = "NOTICE: OCI forecasted spend exceeds your Always Free guardrail budget."
   freeform_tags  = var.freeform_tags
 }
+
+resource "oci_limits_quota" "always_free_compute_guard" {
+  count          = var.enable_budget_alert ? 1 : 0
+  compartment_id = var.compartment_ocid
+  description    = "Prevent accidental launch of paid compute shapes (allows Always Free E2.1.Micro and A1.Flex)."
+  name           = "${var.name_prefix}-always-free-compute-guard"
+  statements = [
+    "zero compute-core quotas in tenancy",
+    "unset compute-core quota 'micro-core-count' in tenancy",
+    "unset compute-core quota 'standard-a1-core-count' in tenancy",
+    "unset compute-core quota 'standard-a1-memory-count' in tenancy",
+  ]
+  freeform_tags = var.freeform_tags
+}
