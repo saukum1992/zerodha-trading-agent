@@ -97,6 +97,7 @@ resource "oci_limits_quota" "always_free_compute_guard" {
   statements = [
     "zero compute-core quotas in tenancy",
     "unset compute-core quota 'standard-a1-core-count' in tenancy",
+    "unset compute-core quota 'standard-a1-core-regional-count' in tenancy",
   ]
   freeform_tags = var.freeform_tags
 }
