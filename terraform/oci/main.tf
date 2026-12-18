@@ -20,17 +20,45 @@ module "network" {
   freeform_tags     = var.freeform_tags
 }
 
-# 2. Security & Identity (Always Free OCI Vault, Master Key, Dynamic Group & IAM Policies)
-module "security" {
-  source = "./modules/security"
 
-  compartment_ocid            = var.compartment_ocid
-  tenancy_ocid                = local.tenancy_ocid
-  name_prefix                 = var.name_prefix
-  enable_vault_secrets        = var.enable_vault_secrets
-  enable_capacity_monitor     = var.enable_capacity_monitor
-  dynamic_group_matching_rule = var.dynamic_group_matching_rule
-  freeform_tags               = var.freeform_tags
+
+# App-specific secrets stored in the shared cloud-infra Vault (free-infra-vault)
+resource "oci_vault_secret" "tailscale_auth_key" {
+  count          = var.vault_id != "" && var.kms_key_id != "" ? 1 : 0
+  compartment_id = var.compartment_ocid
+  vault_id       = var.vault_id
+  key_id         = var.kms_key_id
+  secret_name    = "${var.name_prefix}-tailscale-auth-key"
+  description    = "Tailscale auth key for ${var.name_prefix} VM."
+  freeform_tags  = var.freeform_tags
+
+  secret_content {
+    content_type = "BASE64"
+    content      = base64encode("REPLACE_VIA_SCRIPT")
+  }
+
+  lifecycle {
+    ignore_changes = [secret_content]
+  }
+}
+
+resource "oci_vault_secret" "app_env" {
+  count          = var.vault_id != "" && var.kms_key_id != "" ? 1 : 0
+  compartment_id = var.compartment_ocid
+  vault_id       = var.vault_id
+  key_id         = var.kms_key_id
+  secret_name    = "${var.name_prefix}-env"
+  description    = "Application .env secrets for ${var.name_prefix} VM."
+  freeform_tags  = var.freeform_tags
+
+  secret_content {
+    content_type = "BASE64"
+    content      = base64encode("REPLACE_VIA_SCRIPT")
+  }
+
+  lifecycle {
+    ignore_changes = [secret_content]
+  }
 }
 
 # 3. Compute (Always Free Ubuntu VM + cloud-init bootstrap)
@@ -50,10 +78,10 @@ module "compute" {
   cloud_init_template_path          = "${path.module}/cloud-init.yaml.tftpl"
   app_dir                           = var.app_dir
   install_tailscale                 = var.install_tailscale
-  tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid
+  tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid != "" ? var.tailscale_auth_key_secret_ocid : try(oci_vault_secret.tailscale_auth_key[0].id, "")
   swap_size_gb                      = var.swap_size_gb
   git_token_secret_ocid             = var.git_token_secret_ocid
-  vault_secret_ocid                 = var.vault_secret_ocid
+  vault_secret_ocid                 = var.vault_secret_ocid != "" ? var.vault_secret_ocid : try(oci_vault_secret.app_env[0].id, "")
   repo_url                          = var.repo_url
   repo_branch                       = var.repo_branch
   callback_bind_port                = var.callback_bind_port
@@ -84,20 +112,8 @@ module "backup" {
   backup_bucket_name      = local.backup_bucket_name
   backup_bucket_namespace = data.oci_objectstorage_namespace.ns.namespace
   backup_retention_days   = var.backup_retention_days
-  dynamic_group_name      = coalesce(module.security.dynamic_group_name, "")
+  dynamic_group_name      = "free-infra-vm-dg"
   freeform_tags           = var.freeform_tags
 }
 
-# 5. Monitoring & Budget Cost Guardrails (Always Free ONS, Compute Alarms, $1/₹1 Budget)
-module "monitoring" {
-  source = "./modules/monitoring"
 
-  compartment_ocid         = var.compartment_ocid
-  tenancy_ocid             = local.tenancy_ocid
-  name_prefix              = var.name_prefix
-  enable_monitoring_alerts = var.enable_monitoring_alerts
-  alert_email              = var.alert_email
-  enable_budget_alert      = var.enable_budget_alert
-  monthly_budget_amount    = var.monthly_budget_amount
-  freeform_tags            = var.freeform_tags
-}

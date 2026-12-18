@@ -40,17 +40,49 @@ def extract_tfvars_var(tfvars_path: Path, var_name: str) -> str:
     return ""
 
 
+_TFVARS_TO_STATE_RESOURCE = {
+    "tailscale_auth_key_secret_ocid": "oci_vault_secret.tailscale_auth_key[0]",
+    "vault_secret_ocid": "oci_vault_secret.app_env[0]",
+}
+
+
+def extract_secret_ocid_from_tfstate(tfvars_path: Path, tfvars_var: str) -> str:
+    """Fallback: read `ocid1.vaultsecret.*` from Terraform state if tfvars is empty."""
+    resource = _TFVARS_TO_STATE_RESOURCE.get(tfvars_var)
+    if not resource:
+        return ""
+    tf_dir = tfvars_path.parent
+    tf_bin = shutil.which("terraform") or shutil.which("terraform.exe")
+    if not tf_bin or not tf_dir.is_dir():
+        return ""
+    try:
+        res = subprocess.run(
+            [tf_bin, f"-chdir={tf_dir}", "state", "show", "-no-color", resource],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError:
+        return ""
+    if res.returncode != 0:
+        return ""
+    match = re.search(r'^\s*id\s*=\s*"(ocid1\.vaultsecret\.[^"]+)"', res.stdout, re.MULTILINE)
+    return match.group(1).strip() if match else ""
+
+
 def resolve_secret_ocid(
     explicit_secret_id: str | None,
     env_var: str,
     tfvars_path: Path,
     tfvars_var: str,
 ) -> str:
-    """Resolve target `ocid1.vaultsecret.*` from CLI flag, env var, or `terraform.tfvars`."""
+    """Resolve target `ocid1.vaultsecret.*` from CLI flag, env var, `terraform.tfvars`, or Terraform state."""
     candidates = [
         (explicit_secret_id or "").strip(),
         os.environ.get(env_var, "").strip(),
         extract_tfvars_var(tfvars_path, tfvars_var),
+        extract_secret_ocid_from_tfstate(tfvars_path, tfvars_var),
     ]
     for candidate in candidates:
         if candidate and candidate.startswith("ocid1.vaultsecret."):

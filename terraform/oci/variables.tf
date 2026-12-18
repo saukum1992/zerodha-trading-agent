@@ -315,3 +315,15 @@ variable "capacity_monitor_interval_minutes" {
     error_message = "capacity_monitor_interval_minutes must be an integer between 1 and 60."
   }
 }
+
+variable "vault_id" {
+  type        = string
+  default     = ""
+  description = "Shared OCI Vault OCID from cloud-infra (free-infra-vault)."
+}
+
+variable "kms_key_id" {
+  type        = string
+  default     = ""
+  description = "Shared OCI KMS Master Key OCID from cloud-infra (free-infra-master-key)."
+}
