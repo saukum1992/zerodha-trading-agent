@@ -3,17 +3,17 @@ output "instance_pool_id" {
 }
 
 output "instance_id" {
-  value = data.oci_core_instance.agent.id
+  value = try(data.oci_core_instance.agent[0].id, null)
 }
 
 output "public_ip" {
-  value = data.oci_core_instance.agent.public_ip
+  value = try(data.oci_core_instance.agent[0].public_ip, null)
 }
 
 output "availability_domain" {
-  value = data.oci_core_instance.agent.availability_domain
+  value = try(data.oci_core_instance.agent[0].availability_domain, null)
 }
 
 output "instance_shape" {
-  value = data.oci_core_instance.agent.shape
+  value = try(data.oci_core_instance.agent[0].shape, null)
 }

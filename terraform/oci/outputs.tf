@@ -20,7 +20,7 @@ output "instance_shape" {
 
 output "ssh_command" {
   description = "SSH command (requires your IP in ssh_allowed_cidrs or Tailscale SSH)."
-  value       = "ssh ubuntu@${module.compute.public_ip}"
+  value       = module.compute.public_ip != null ? "ssh ubuntu@${module.compute.public_ip}" : null
 }
 
 
