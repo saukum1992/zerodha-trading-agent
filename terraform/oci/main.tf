@@ -22,45 +22,6 @@ module "network" {
 
 
 
-# App-specific secrets stored in the shared cloud-infra Vault (free-infra-vault)
-resource "oci_vault_secret" "tailscale_auth_key" {
-  count          = var.vault_id != "" && var.kms_key_id != "" ? 1 : 0
-  compartment_id = var.compartment_ocid
-  vault_id       = var.vault_id
-  key_id         = var.kms_key_id
-  secret_name    = "${var.name_prefix}-tailscale-auth-key"
-  description    = "Tailscale auth key for ${var.name_prefix} VM."
-  freeform_tags  = var.freeform_tags
-
-  secret_content {
-    content_type = "BASE64"
-    content      = base64encode("REPLACE_VIA_SCRIPT")
-  }
-
-  lifecycle {
-    ignore_changes = [secret_content]
-  }
-}
-
-resource "oci_vault_secret" "app_env" {
-  count          = var.vault_id != "" && var.kms_key_id != "" ? 1 : 0
-  compartment_id = var.compartment_ocid
-  vault_id       = var.vault_id
-  key_id         = var.kms_key_id
-  secret_name    = "${var.name_prefix}-env"
-  description    = "Application .env secrets for ${var.name_prefix} VM."
-  freeform_tags  = var.freeform_tags
-
-  secret_content {
-    content_type = "BASE64"
-    content      = base64encode("REPLACE_VIA_SCRIPT")
-  }
-
-  lifecycle {
-    ignore_changes = [secret_content]
-  }
-}
-
 # 3. Compute (Always Free Ubuntu VM + cloud-init bootstrap)
 module "compute" {
   source = "./modules/compute"
@@ -78,10 +39,10 @@ module "compute" {
   cloud_init_template_path          = "${path.module}/cloud-init.yaml.tftpl"
   app_dir                           = var.app_dir
   install_tailscale                 = var.install_tailscale
-  tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid != "" ? var.tailscale_auth_key_secret_ocid : try(oci_vault_secret.tailscale_auth_key[0].id, "")
+  tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid
   swap_size_gb                      = var.swap_size_gb
   git_token_secret_ocid             = var.git_token_secret_ocid
-  vault_secret_ocid                 = var.vault_secret_ocid != "" ? var.vault_secret_ocid : try(oci_vault_secret.app_env[0].id, "")
+  vault_secret_ocid                 = var.vault_secret_ocid
   repo_url                          = var.repo_url
   repo_branch                       = var.repo_branch
   callback_bind_port                = var.callback_bind_port
