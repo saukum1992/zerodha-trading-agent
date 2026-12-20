@@ -113,8 +113,3 @@ data "oci_core_instance_pool_instances" "agent" {
   compartment_id   = var.compartment_ocid
   instance_pool_id = oci_core_instance_pool.agent.id
 }
-
-data "oci_core_instance" "agent" {
-  count       = length(data.oci_core_instance_pool_instances.agent.instances) > 0 ? 1 : 0
-  instance_id = data.oci_core_instance_pool_instances.agent.instances[0].id
-}
