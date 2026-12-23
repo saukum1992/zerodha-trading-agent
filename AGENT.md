@@ -69,7 +69,7 @@ The agent operates across distinct daily market phases based on Indian Standard 
 
 | Time Window (IST) | Market Phase | Agent Behavior |
 | :--- | :--- | :--- |
-| **08:45 – 09:15** | Pre-Market / Warmup | Verifies `access_token.txt` with Kite Connect, sends once-per-day Telegram login reminder (from `08:50` IST) if expired, refreshes live margins, loads instruments cache. |
+| **08:00 – 09:15** | Pre-Market / Warmup | Verifies `access_token.txt` with Kite Connect, sends once-per-day Telegram login reminder (from `08:00` IST) if expired, refreshes live margins, loads instruments cache. |
 | **09:15 – 09:45** | Opening Auction Buffer | Pauses new entries to avoid opening gap noise, wide bid-ask spreads, and opening whipsaws. |
 | **09:45 – 11:30** | Morning Momentum Session | Actively scans watchlist every 60s, evaluates consensus, ADX, and RVol, executes top-ranked trades. |
 | **11:30 – 13:15** | Midday Lunch Blackout | Freezes all new BUY orders during low-volume midday consolidation. Continuously monitors active trailing stops and targets. |

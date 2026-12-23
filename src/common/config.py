@@ -345,7 +345,7 @@ TELEGRAM_ENABLED = bool(alerts_cfg.get("telegram_enabled", False))
 TELEGRAM_LOGIN_ENABLED = bool(alerts_cfg.get("telegram_login_enabled", True))
 TELEGRAM_LOGIN_TIMEOUT_SEC = int(alerts_cfg.get("telegram_login_timeout_sec", 300))
 PREMARKET_AUTH_REMINDER = bool(alerts_cfg.get("premarket_auth_reminder", True))
-PREMARKET_AUTH_REMINDER_TIME = str(alerts_cfg.get("premarket_auth_reminder_time", "08:50"))
+PREMARKET_AUTH_REMINDER_TIME = str(alerts_cfg.get("premarket_auth_reminder_time", "08:00"))
 
 # Swing Momentum Configuration (Segregated CNC Delivery Portfolio)
 SWING_ENABLED = bool(swing_cfg.get("enabled", True))

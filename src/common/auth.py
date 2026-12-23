@@ -620,14 +620,14 @@ class TelegramAuthController:
             h_str, m_str = hhmm.strip().split(":", 1)
             return max(0, min(23, int(h_str))), max(0, min(59, int(m_str)))
         except Exception:
-            return 8, 50
+            return 8, 0
 
     def check_premarket_reminder(
         self, notifier: TelegramNotifier, now_ist: datetime | None = None
     ) -> bool:
         """
         Sends a once-per-day Telegram reminder with the Zerodha login link during the
-        pre-market window (default 08:50–09:15 IST on weekdays) if no valid token exists.
+        pre-market window (default 08:00–09:15 IST on weekdays) if no valid token exists.
         """
         if not bool(getattr(config, "PREMARKET_AUTH_REMINDER", True)):
             return False
@@ -645,7 +645,7 @@ class TelegramAuthController:
             return False
 
         rem_h, rem_m = self._parse_hhmm(
-            str(getattr(config, "PREMARKET_AUTH_REMINDER_TIME", "08:50"))
+            str(getattr(config, "PREMARKET_AUTH_REMINDER_TIME", "08:00"))
         )
         window_start = now.replace(hour=rem_h, minute=rem_m, second=0, microsecond=0)
         market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -674,14 +674,30 @@ class TelegramAuthController:
         return False
 
     def handle_token_exception(
-        self, notifier: TelegramNotifier, detail: str = "Token expired or rejected"
+        self,
+        notifier: TelegramNotifier,
+        detail: str = "Token expired or rejected",
+        now_ist: datetime | None = None,
     ) -> None:
         """
         Pauses trading cycles and sends a rate-limited Telegram login prompt so the user
         can re-authenticate remotely via /login <url_or_token>.
+
+        If a token resets early (e.g. Zerodha's ~06:00 AM IST cutoff) before
+        ``PREMARKET_AUTH_REMINDER_TIME`` (default 08:00 IST) on a weekday, the prompt
+        is deferred so ``check_premarket_reminder()`` sends it at the configured morning time.
         """
         self.awaiting_auth = True
         reset_cached_kite_client()
+
+        now = now_ist or datetime.now(IST)
+        if now.weekday() < 5:
+            rem_h, rem_m = self._parse_hhmm(
+                str(getattr(config, "PREMARKET_AUTH_REMINDER_TIME", "08:00"))
+            )
+            window_start = now.replace(hour=rem_h, minute=rem_m, second=0, microsecond=0)
+            if now < window_start:
+                return
 
         now_mono = time.monotonic()
         if self._last_prompt_ts > 0 and (now_mono - self._last_prompt_ts) < 300:

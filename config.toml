@@ -230,7 +230,7 @@ telegram_enabled = true
 telegram_login_enabled = true         # Sends Zerodha OAuth link to Telegram & accepts /login <url_or_token>
 telegram_login_timeout_sec = 300      # Max seconds to wait during interactive startup auth prompt
 premarket_auth_reminder = true        # Sends once-per-day morning reminder if access_token is expired
-premarket_auth_reminder_time = "08:50" # IST HH:MM after which morning login reminder fires before 09:15 open
+premarket_auth_reminder_time = "08:00" # IST HH:MM after which morning login reminder fires before 09:15 open
 
 
 # ==============================================================================

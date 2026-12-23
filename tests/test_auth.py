@@ -211,11 +211,17 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 patch.object(config, "TOKEN_FILE_PATH", tok_path),
                 patch.object(config, "TELEGRAM_LOGIN_ENABLED", True),
                 patch.object(config, "PREMARKET_AUTH_REMINDER", True),
-                patch.object(config, "PREMARKET_AUTH_REMINDER_TIME", "08:50"),
+                patch.object(config, "PREMARKET_AUTH_REMINDER_TIME", "08:00"),
                 patch("src.common.auth._cached_kite_client", None),
             ):
-                # Monday 08:55 IST -> should send pre-market reminder once
-                mon_premarket = IST.localize(datetime(2026, 12, 7, 8, 55))
+                # Early Monday 06:30 IST TokenException -> pauses loop but defers Telegram prompt until 08:00
+                mon_early = IST.localize(datetime(2026, 12, 7, 6, 30))
+                ctrl.handle_token_exception(mock_notifier, detail="Token reset", now_ist=mon_early)
+                self.assertTrue(ctrl.awaiting_auth)
+                mock_notifier.send_login_prompt.assert_not_called()
+
+                # Monday 08:05 IST -> should send pre-market reminder once
+                mon_premarket = IST.localize(datetime(2026, 12, 7, 8, 5))
                 self.assertTrue(ctrl.check_premarket_reminder(mock_notifier, now_ist=mon_premarket))
                 # Second call same morning -> suppressed
                 self.assertFalse(
@@ -224,7 +230,9 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 mock_notifier.send_login_prompt.assert_called_once()
 
                 # TokenException pauses loop into awaiting_auth
-                ctrl.handle_token_exception(mock_notifier, detail="Invalid token")
+                ctrl.handle_token_exception(
+                    mock_notifier, detail="Invalid token", now_ist=mon_premarket
+                )
                 self.assertTrue(ctrl.awaiting_auth)
 
                 # Non-login command returns False
