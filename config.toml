@@ -43,7 +43,7 @@ mode = "PAPER"
 # Historical & Real-Time Candle Data Feed:
 # - "zerodha" : Recommended. Direct exchange candles via Zerodha Kite Connect API (true NSE ticks, zero latency)
 # - "yfinance": Public Yahoo Finance API (free fallback)
-data_source = "zerodha"
+data_source = "yfinance"
 
 # Polling Interval (in seconds) during continuous live market hours loop
 poll_interval_sec = 60
