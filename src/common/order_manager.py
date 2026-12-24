@@ -383,15 +383,75 @@ class OrderManager:
             print(f"[Warning] Failed to fetch live equity margins from Zerodha: {e}")
             return 0.0
 
+    def _get_yfinance_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+        """
+        Fetches latest prices via yfinance when DATA_SOURCE is 'yfinance'.
+        Returns the same augmented dict shape as Zerodha kite.quote()
+        (keyed by both 'NSE:<SYM>' and '<SYM>').
+        """
+        if not symbols:
+            return {}
+
+        try:
+            import yfinance as yf
+        except Exception as e:
+            print(f"⚠️ [QUOTE ERROR] yfinance unavailable for {symbols}: {e}")
+            return {}
+
+        augmented: dict[str, dict[str, Any]] = {}
+        for raw_sym in symbols:
+            s = raw_sym.strip().upper()
+            if not s:
+                continue
+            exchange, base = s.split(":", 1) if ":" in s else ("NSE", s)
+            yf_ticker = (
+                f"{base}.BO"
+                if exchange == "BSE"
+                else (base if base.endswith(".NS") or base.endswith(".BO") else f"{base}.NS")
+            )
+            price = 0.0
+            try:
+                ticker = yf.Ticker(yf_ticker)
+                fast_info = getattr(ticker, "fast_info", None)
+                if fast_info is not None:
+                    last = (
+                        fast_info.get("last_price")
+                        if hasattr(fast_info, "get")
+                        else getattr(fast_info, "last_price", None)
+                    )
+                    if isinstance(last, (int, float)) and last > 0:
+                        price = float(last)
+                if price <= 0:
+                    hist = ticker.history(period="1d")
+                    if hist is not None and not hist.empty and "Close" in hist.columns:
+                        close_val = float(hist["Close"].iloc[-1])
+                        if close_val > 0:
+                            price = close_val
+            except Exception as e:
+                print(f"⚠️ [QUOTE ERROR] Failed to fetch yfinance quote for {yf_ticker}: {e}")
+                continue
+
+            if price > 0:
+                payload: dict[str, Any] = {"last_price": round(price, 2)}
+                augmented[f"{exchange}:{base}"] = payload
+                augmented[base] = payload
+
+        return augmented
+
     def get_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
         """
-        Thread-safe, rate-throttled, batched quote provider from Zerodha Kite.
-        Enforces a minimum 1.05s elapsed time since the previous call to respect
-        Zerodha's quote API rate limits (1 req/sec).
-        Batching instruments into a single call avoids rate limit exhaustion.
+        Thread-safe, batched quote provider respecting config.DATA_SOURCE.
+        Uses yfinance when DATA_SOURCE == 'yfinance', otherwise uses
+        rate-throttled Zerodha Kite quote API (1 req/sec).
         """
         global _LAST_QUOTE_TIME
-        if not symbols or self.kite is None:
+        if not symbols:
+            return {}
+
+        if getattr(config, "DATA_SOURCE", "zerodha").lower() == "yfinance":
+            return self._get_yfinance_quotes(symbols)
+
+        if self.kite is None:
             return {}
 
         with _QUOTE_LOCK:
