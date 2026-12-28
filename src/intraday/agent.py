@@ -1,4 +1,3 @@
-import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -21,6 +20,12 @@ from src.common.alerts.remote_commands import (
     send_live_portfolio_reply,
 )
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
+from src.common.atomic_io import (
+    StateFileCorruptError,
+    atomic_write_json,
+    load_json_state,
+    quarantine_corrupt_file,
+)
 from src.common.auth import TelegramAuthController, get_kite_client, is_token_exception
 from src.common.data_loader import get_historical_candles
 from src.common.events import (
@@ -166,34 +171,31 @@ class TradingAgent:
         self._save_active_positions()
 
     def _load_active_positions(self) -> dict[str, Any]:
-        if self.positions_log_file.exists():
-            try:
-                with open(self.positions_log_file) as f:
-                    return json.load(f)
-            except Exception:
-                return {}
-        return {}
+        """
+        Loads persisted open positions. A missing file is a fresh start; a corrupt file
+        raises ``StateFileCorruptError`` (fail closed) instead of pretending there are no
+        positions while the broker may still hold some.
+        """
+        return load_json_state(self.positions_log_file, expected_type=dict, default_factory=dict)
 
     def _save_active_positions(self):
         try:
-            with open(self.positions_log_file, "w") as f:
-                json.dump(self.active_positions, f, indent=2, default=str)
+            atomic_write_json(self.positions_log_file, self.active_positions)
         except Exception as e:
             print(f"[Warning] Failed to save active positions: {e}")
 
     def _record_closed_trade(self, trade_record: dict[str, Any]):
         """Persists completed roundtrip trade into mode-specific trades ledger."""
-        trades = []
-        if self.trades_log_file.exists():
-            try:
-                with open(self.trades_log_file) as f:
-                    trades = json.load(f)
-            except Exception:
-                trades = []
+        try:
+            trades = load_json_state(self.trades_log_file, expected_type=list, default_factory=list)
+        except StateFileCorruptError as e:
+            # Preserve the unreadable ledger for manual recovery instead of overwriting it.
+            moved = quarantine_corrupt_file(self.trades_log_file)
+            print(f"[Warning] Trade ledger corrupt ({e}); quarantined to {moved}. Starting new.")
+            trades = []
         trades.append(trade_record)
         try:
-            with open(self.trades_log_file, "w") as f:
-                json.dump(trades, f, indent=2, default=str)
+            atomic_write_json(self.trades_log_file, trades)
         except Exception as e:
             print(f"[Warning] Failed to record closed trade: {e}")
         print(

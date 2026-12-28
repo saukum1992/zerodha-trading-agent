@@ -11,6 +11,7 @@ import pytz
 import yfinance as yf
 
 from src.common import config
+from src.common.atomic_io import atomic_write_json
 from src.common.auth import get_kite_client
 from src.common.events import MARKET_CLOSE, is_exchange_holiday
 from src.common.kite_cli_client import (
@@ -195,8 +196,7 @@ def get_instrument_token_map() -> dict[str, int]:
                 token_map[alias] = token_map[target]
 
         INSTRUMENTS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(INSTRUMENTS_CACHE_FILE, "w") as f:
-            json.dump(token_map, f)
+        atomic_write_json(INSTRUMENTS_CACHE_FILE, token_map, indent=None)
 
         _token_map_memory = token_map
         return _token_map_memory

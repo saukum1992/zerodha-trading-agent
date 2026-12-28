@@ -24,6 +24,7 @@ from typing import Any
 import pytz
 
 from src.common import agent_logger
+from src.common.atomic_io import atomic_write_json
 from src.common.auth import get_active_kite_client, is_token_exception
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -53,10 +54,7 @@ def activate_trading_halt(
         "reason": str(reason),
         "halted_at_ist": datetime.now(IST).isoformat(timespec="seconds"),
     }
-    tmp_path = lock_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-    os.replace(tmp_path, lock_path)
+    atomic_write_json(lock_path, payload)
     return lock_path
 
 

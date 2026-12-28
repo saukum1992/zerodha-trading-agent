@@ -1,4 +1,3 @@
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -7,6 +6,7 @@ import pytz
 
 from src.common import config
 from src.common.agent_logger import guard_live_state_in_paper
+from src.common.atomic_io import StateFileCorruptError, atomic_write_json, load_json_state
 
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
@@ -49,8 +49,7 @@ class RiskManager:
         today = self._get_today_str()
         if self.state_file.exists():
             try:
-                with open(self.state_file) as f:
-                    data = json.load(f)
+                data = load_json_state(self.state_file, expected_type=dict, default_factory=dict)
                 if data.get("date") == today:
                     self.realized_daily_pnl = float(data.get("realized_daily_pnl", 0.0))
                     self.kill_switch_triggered = bool(data.get("kill_switch_triggered", False))
@@ -62,8 +61,17 @@ class RiskManager:
                             f"🔒 [RMS State Loaded] Kill-switch is ACTIVE from earlier today ({self.kill_reason})."
                         )
                     return
-            except Exception:
-                pass
+            except (StateFileCorruptError, ValueError, TypeError) as e:
+                # Fail closed: an unreadable RMS state must never silently clear a kill-switch
+                # that may have been active. Halt new entries until an operator resolves it.
+                self.realized_daily_pnl = getattr(self, "realized_daily_pnl", 0.0)
+                self.kill_switch_triggered = True
+                self.kill_reason = f"RMS state file unreadable ({e}); failing closed"
+                self.orders_today_count = getattr(self, "orders_today_count", 0)
+                self.cooldown_tracker = getattr(self, "cooldown_tracker", {})
+                print(f"🚨 [RMS KILL-SWITCH ACTIVATED] {self.kill_reason}")
+                self._save_daily_state()
+                return
 
         # Reset state for a new trading day
         self.realized_daily_pnl = 0.0
@@ -86,8 +94,7 @@ class RiskManager:
             "updated_at": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
         }
         try:
-            with open(self.state_file, "w") as f:
-                json.dump(data, f, indent=2)
+            atomic_write_json(self.state_file, data)
         except Exception as e:
             print(f"[Warning] Failed to persist RMS state: {e}")
 

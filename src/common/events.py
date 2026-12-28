@@ -17,6 +17,8 @@ from typing import Any
 
 import pytz
 
+from src.common.atomic_io import atomic_write_json
+
 IST = pytz.timezone("Asia/Kolkata")
 MARKET_OPEN = dtime(9, 15)
 MARKET_CLOSE = dtime(15, 30)
@@ -607,9 +609,7 @@ class CorporateActionCalendar:
 
             target_file = get_corporate_actions_file(mode)
             try:
-                target_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(target_file, "w", encoding="utf-8") as f:
-                    json.dump(cal, f, indent=2)
+                atomic_write_json(target_file, cal)
             except Exception:
                 pass
 
@@ -673,9 +673,7 @@ class CorporateActionCalendar:
 
         target_file = get_corporate_actions_file(active_mode)
         try:
-            target_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(target_file, "w", encoding="utf-8") as f:
-                json.dump(cal, f, indent=2)
+            atomic_write_json(target_file, cal)
         except Exception:
             pass
 
@@ -935,12 +933,10 @@ def get_nfo_monthly_expiry_dates(kite_client: Any = None) -> set[date]:
 
             _CACHED_NFO_EXPIRIES = monthly_expiries
             try:
-                with open(cache_file, "w") as f:
-                    json.dump(
-                        {"expiries": sorted([d.strftime("%Y-%m-%d") for d in monthly_expiries])},
-                        f,
-                        indent=2,
-                    )
+                atomic_write_json(
+                    cache_file,
+                    {"expiries": sorted([d.strftime("%Y-%m-%d") for d in monthly_expiries])},
+                )
             except Exception:
                 pass
             return _CACHED_NFO_EXPIRIES
