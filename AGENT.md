@@ -250,6 +250,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 2. **`src.intraday` (Dedicated Intraday MIS Trading Engine)**:
    * `src.intraday.agent`: `IntradayTradingAgent` running the 15m continuous market loop and 15:15 MIS square-off.
    * `src.intraday.strategies`: Multi-strategy ensemble consensus (SuperTrend, EMA cross, RSI).
+     * **SuperTrend correctness fix**: bands are seeded at the first bar with a full ATR window (warm-up bars emit signal 0), and the flip rule is the standard one (bullish trend flips only on a close below the lower band; bearish only on a close above the upper band). Previously the bands stayed NaN and the signal was stuck at +1, so the ensemble's SuperTrend voter was always BUY. Backtest figures recorded before this fix (including the tables below) were produced with the defective SuperTrend and should be regenerated.
    * `src.intraday.risk_manager`: Intraday RMS (2X MIS leverage margin, ₹2,000 daily loss kill-switch, persistent order states).
    * `src.intraday.backtester`: Intraday historical simulation backtester.
 

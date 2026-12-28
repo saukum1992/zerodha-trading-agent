@@ -1,10 +1,10 @@
 """
 SuperTrend array-recursion equivalence.
 
-``_supertrend_trend`` replaced a ``Series.iloc[i] = ...`` loop. These tests keep a frozen
-copy of that original implementation (``_legacy_generate_signals``) and assert the new code
-produces identical output, including on NaN-seeded inputs and on NaN-free bands that
-exercise every trend-flip branch.
+``_supertrend_trend`` replaced a ``Series.iloc[i] = ...`` loop. The perf commit proved
+bit-identical output against a frozen copy of that implementation (see git history). The
+follow-up fix intentionally changed behavior, so here the optimized array recursion is
+checked against an independent index-by-index textbook reference on NaN-free bands.
 """
 
 import unittest
@@ -16,63 +16,8 @@ import tests._isolation  # noqa: F401  (activates data/ isolation even when run 
 from src.intraday.strategies import SuperTrendStrategy, _supertrend_trend
 
 
-def _legacy_generate_signals(df: pd.DataFrame, period: int, multiplier: float) -> pd.DataFrame:
-    """Frozen copy of the original pandas-indexed SuperTrend implementation."""
-    data = df.copy()
-    hl = data["High"] - data["Low"]
-    hc = (data["High"] - data["Close"].shift(1)).abs()
-    lc = (data["Low"] - data["Close"].shift(1)).abs()
-    tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
-    atr = tr.rolling(window=period).mean()
-    hl2 = (data["High"] + data["Low"]) / 2
-    basic_ub = hl2 + (multiplier * atr)
-    basic_lb = hl2 - (multiplier * atr)
-
-    final_ub = basic_ub.copy()
-    final_lb = basic_lb.copy()
-    supertrend = pd.Series(0.0, index=data.index)
-    trend = pd.Series(1, index=data.index)
-
-    for i in range(1, len(data)):
-        if (
-            basic_ub.iloc[i] < final_ub.iloc[i - 1]
-            or data["Close"].iloc[i - 1] > final_ub.iloc[i - 1]
-        ):
-            final_ub.iloc[i] = basic_ub.iloc[i]
-        else:
-            final_ub.iloc[i] = final_ub.iloc[i - 1]
-
-        if (
-            basic_lb.iloc[i] > final_lb.iloc[i - 1]
-            or data["Close"].iloc[i - 1] < final_lb.iloc[i - 1]
-        ):
-            final_lb.iloc[i] = basic_lb.iloc[i]
-        else:
-            final_lb.iloc[i] = final_lb.iloc[i - 1]
-
-        if trend.iloc[i - 1] == 1:
-            if data["Close"].iloc[i] < final_ub.iloc[i]:
-                trend.iloc[i] = -1
-                supertrend.iloc[i] = final_ub.iloc[i]
-            else:
-                trend.iloc[i] = 1
-                supertrend.iloc[i] = final_lb.iloc[i]
-        else:
-            if data["Close"].iloc[i] > final_lb.iloc[i]:
-                trend.iloc[i] = 1
-                supertrend.iloc[i] = final_lb.iloc[i]
-            else:
-                trend.iloc[i] = -1
-                supertrend.iloc[i] = final_ub.iloc[i]
-
-    data["supertrend"] = supertrend
-    data["signal"] = trend
-    data["position"] = data["signal"].diff()
-    return data
-
-
-def _legacy_recursion(close, basic_ub, basic_lb):
-    """Legacy recursion over arrays, written with the original index-by-index logic."""
+def _reference_recursion(close, basic_ub, basic_lb):
+    """Index-by-index textbook SuperTrend (Pine-style) used as an independent reference."""
     n = len(close)
     final_ub = basic_ub.copy()
     final_lb = basic_lb.copy()
@@ -88,15 +33,10 @@ def _legacy_recursion(close, basic_ub, basic_lb):
         else:
             final_lb[i] = final_lb[i - 1]
         if trend[i - 1] == 1:
-            if close[i] < final_ub[i]:
-                trend[i], st[i] = -1, final_ub[i]
-            else:
-                trend[i], st[i] = 1, final_lb[i]
+            trend[i] = -1 if close[i] < final_lb[i] else 1
         else:
-            if close[i] > final_lb[i]:
-                trend[i], st[i] = 1, final_lb[i]
-            else:
-                trend[i], st[i] = -1, final_ub[i]
+            trend[i] = 1 if close[i] > final_ub[i] else -1
+        st[i] = final_lb[i] if trend[i] == 1 else final_ub[i]
     return trend, st
 
 
@@ -117,16 +57,7 @@ def _make_ohlc(n: int, seed: int, drift: float = 0.0) -> pd.DataFrame:
 
 
 class TestSuperTrendEquivalence(unittest.TestCase):
-    def test_generate_signals_matches_legacy(self):
-        for seed in range(6):
-            for period, mult in [(10, 3.0), (7, 2.0), (14, 1.5), (3, 0.5)]:
-                for n in (0, 1, 2, 5, 11, 60, 400):
-                    df = _make_ohlc(n, seed, drift=(-0.1, 0.0, 0.1)[seed % 3])
-                    new = SuperTrendStrategy(period, mult).generate_signals(df)
-                    old = _legacy_generate_signals(df, period, mult)
-                    pd.testing.assert_frame_equal(new, old, check_exact=True)
-
-    def test_recursion_matches_legacy_with_valid_bands_and_flips(self):
+    def test_recursion_matches_reference_with_valid_bands_and_flips(self):
         """NaN-free bands drive every flip branch; the arrays must match exactly."""
         flips_seen = 0
         for seed in range(25):
@@ -136,9 +67,9 @@ class TestSuperTrendEquivalence(unittest.TestCase):
             hl2 = ((df["High"] + df["Low"]) / 2).to_numpy()
             ub, lb = hl2 + 2.0 * atr, hl2 - 2.0 * atr
             t_new, st_new = _supertrend_trend(close, ub.copy(), lb.copy())
-            t_old, st_old = _legacy_recursion(close, ub.copy(), lb.copy())
+            t_old, st_old = _reference_recursion(close, ub.copy(), lb.copy())
             np.testing.assert_array_equal(t_new, t_old)
-            np.testing.assert_array_equal(st_new, st_old)
+            np.testing.assert_array_equal(st_new[1:], st_old[1:])  # st[0] is a placeholder
             flips_seen += int((np.diff(t_new) != 0).sum())
         self.assertGreater(flips_seen, 50, "test data must actually exercise trend flips")
 
