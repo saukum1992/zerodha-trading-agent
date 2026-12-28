@@ -644,10 +644,13 @@ class SwingBacktester:
                         if not np.isnan(atr_14s[i]) and atr_14s[i] > 0
                         else (position.entry_price * 0.02)
                     )
-                    # Ratchet Stop to Breakeven once in substantial profit (>=5.0% gain, allowing breakout pivot pullback)
-                    if position.highest_price >= position.entry_price * 1.05:
+                    # Ratchet Stop to Breakeven (+ charges buffer) once peak gain hits configured trigger
+                    _be_trig = float(getattr(config, "SWING_BREAKEVEN_TRIGGER_PCT", 0.04))
+                    _be_buf = float(getattr(config, "SWING_BREAKEVEN_BUFFER_PCT", 0.0035))
+                    if position.highest_price >= position.entry_price * (1.0 + _be_trig):
                         position.current_stop_loss = max(
-                            position.current_stop_loss, position.entry_price
+                            position.current_stop_loss,
+                            snap_to_tick(position.entry_price * (1.0 + _be_buf)),
                         )
 
                     # Update Trailing ATR Runner stop for the runner after Target 1 is locked
@@ -1342,6 +1345,7 @@ class SwingPortfolioBacktester:
 
         # Portfolio State
         cash = self.initial_capital
+        liquid_cash_yield_earned = 0.0
         peak_equity = self.initial_capital
         max_drawdown = 0.0
 
@@ -1750,9 +1754,14 @@ class SwingPortfolioBacktester:
                                 f"Time-Stop Only Hit ({pos.days_held}d >= {self.max_holding_days}d)"
                             )
                     else:
-                        # Ratchet Stop to Breakeven once in substantial profit (>=5.0% gain, allowing breakout pivot pullback)
-                        if pos.highest_price >= pos.entry_price * 1.05:
-                            pos.current_stop_loss = max(pos.current_stop_loss, pos.entry_price)
+                        # Ratchet Stop to Breakeven (+ charges buffer) once peak gain hits configured trigger
+                        _be_trig = float(getattr(config, "SWING_BREAKEVEN_TRIGGER_PCT", 0.04))
+                        _be_buf = float(getattr(config, "SWING_BREAKEVEN_BUFFER_PCT", 0.0035))
+                        if pos.highest_price >= pos.entry_price * (1.0 + _be_trig):
+                            pos.current_stop_loss = max(
+                                pos.current_stop_loss,
+                                snap_to_tick(pos.entry_price * (1.0 + _be_buf)),
+                            )
 
                         # Update Trailing ATR Runner stop for the runner after Target 1 is locked
                         if pos.target_1_hit:
@@ -2217,6 +2226,16 @@ class SwingPortfolioBacktester:
                 for sym, pos in open_positions.items()
                 if curr_date in prepared_dfs[sym].index
             )
+            # Idle-cash LIQUIDCASE yield accrual (matches PAPER LiquidCashSweepManager)
+            if bool(getattr(config, "SWING_ENABLE_LIQUID_CASH_SWEEP", False)):
+                _liq_min = float(getattr(config, "SWING_LIQUID_CASH_MIN_PARK", 15000.0))
+                _liq_buf = float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0))
+                _investable_cash = cash - _liq_buf
+                if _investable_cash >= _liq_min:
+                    _liq_yld = _investable_cash * (0.063 / 252.0)
+                    cash += _liq_yld
+                    liquid_cash_yield_earned += _liq_yld
+
             day_equity = cash + pos_market_val
             peak_equity = max(peak_equity, day_equity)
             dd = ((peak_equity - day_equity) / peak_equity) * 100 if peak_equity > 0 else 0.0
@@ -2347,7 +2366,7 @@ class SwingPortfolioBacktester:
         win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
         gross_pnl = sum(t.gross_pnl for t in completed_trades)
         total_charges = sum(t.charges for t in completed_trades)
-        net_pnl = sum(t.net_pnl for t in completed_trades)
+        net_pnl = sum(t.net_pnl for t in completed_trades) + liquid_cash_yield_earned
         post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 

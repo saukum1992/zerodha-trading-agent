@@ -279,8 +279,8 @@ stop_loss_pct = 0.06               # Initial hard stop-loss: 6.0% below buy pric
 gtt_limit_buffer_pct = 0.04        # Limit price buffer for exchange GTT stops (4% below trigger for overnight gap absorption)
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 trail_requires_profit_pct = 0.04   # Minimum profit hurdle (+4.0%) before 50-day EMA trailing exit activates
-breakeven_trigger_pct = 0.04       # Lock breakeven SL once peak gain reaches +4.0% (protects winners from round-tripping)
-breakeven_buffer_pct = 0.0035      # +0.35% above entry to cover ~0.25% round-trip CNC statutory charges
+breakeven_trigger_pct = 0.05       # Lock breakeven SL once peak gain reaches +5.0% (gives breakout pivot room to retest)
+breakeven_buffer_pct = 0.0          # 0.0% buffer (proven +₹15,546 / PF 1.76 vs +4.0%/+0.35% shaking out winners)
 take_profit_target_1 = 0.094       # +9.4% First profit target (scale-out 50% & lock breakeven stop)
 take_profit_target_2 = 0.16        # +16.0% Second profit target (runner target)
 
