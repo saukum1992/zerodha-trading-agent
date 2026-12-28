@@ -371,8 +371,8 @@ class TelegramNotifier:
             "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
             f"• <b>Reason</b>: {safe_reason}\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n\n"
-            "Send <code>/logincli</code> to start login right here on Telegram, "
-            "then just reply with the OTP code (no <code>/otp</code> prefix needed; auto-deleted)."
+            "Send /logincli to start login right here on Telegram, "
+            "then just reply with the OTP code (no /otp prefix needed; auto-deleted)."
         )
         return self.send_message(msg)
 
@@ -423,16 +423,16 @@ class TelegramNotifier:
 
     SUPPORTED_COMMANDS_HTML = (
         "<b>Supported Commands:</b>\n"
-        "• <code>/status</code> — Strategy status, budget &amp; halt state\n"
-        "• <code>/portfolio</code> — Live Zerodha holdings, margins &amp; positions\n"
-        "• <code>/capacity [ocpus gb]</code> — Live OCI Flex VM host capacity check\n"
-        "• <code>/log [n]</code> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
-        "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite API login\n"
-        "• <code>/logincli [user_id]</code> — Start <code>kite-cli</code> login (then just reply with OTP)\n"
-        "• <code>/clicancel</code> — Cancel an active <code>kite-cli</code> login prompt\n"
-        "• <code>/kill</code> (or <code>/stop</code>) — Halt all trading activities persistently\n"
-        "• <code>/resume</code> — Resume trading after <code>/kill</code>\n"
-        "• <code>/help</code> — Show this command reference"
+        "• /status — Strategy status, budget &amp; halt state\n"
+        "• /portfolio — Live Zerodha holdings, margins &amp; positions\n"
+        "• /capacity <i>[ocpus gb]</i> — Live OCI Flex VM host capacity check\n"
+        "• /log <i>[n]</i> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
+        "• /login <i>[url_or_token]</i> — Start/complete Zerodha Kite API login\n"
+        "• /logincli <i>[user_id]</i> — Start <code>kite-cli</code> login (then just reply with OTP)\n"
+        "• /clicancel — Cancel an active <code>kite-cli</code> login prompt\n"
+        "• /kill (or /stop) — Halt all trading activities persistently\n"
+        "• /resume — Resume trading after /kill\n"
+        "• /help — Show this command reference"
     )
 
     def send_help_reply(self) -> bool:
@@ -513,8 +513,8 @@ class TelegramNotifier:
                 "\n\n━━━━━━━━━━━━━━━━━━━━\n"
                 "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
                 f"• <b>Reason</b>: {safe_cli_reason}\n"
-                "Send <code>/logincli</code> to start login right here on Telegram, "
-                "then just reply with the OTP code (no <code>/otp</code> prefix needed; auto-deleted)."
+                "Send /logincli to start login right here on Telegram, "
+                "then just reply with the OTP code (no /otp prefix needed; auto-deleted)."
             )
         return self.send_message(msg)
 
