@@ -2,6 +2,14 @@
 
 A modular, production-ready Algorithmic Trading Agent framework built with Python and Zerodha's [Kite Connect API](https://kite.trade/) following institutional risk standards for the Indian equity market (NSE).
 
+> [!IMPORTANT]
+> **Disclaimer & Regulatory Compliance (SEBI / Exchange Rules)**
+> - **Personal & Educational Use Only:** This repository is a transparent ("white-box"), open-source software project published strictly for personal use, learning, and technical research.
+> - **Not Investment Advice:** Nothing in this repository—including code, watchlists (`stocks.md`), configurations (`config.toml`), backtests, or documentation—constitutes SEBI-registered investment advice, a Research Analyst recommendation, a Portfolio Management Service, or a solicitation to buy or sell any security.
+> - **No Commercial or Hosted Service:** This software is not offered as a SaaS platform, multi-tenant execution service, or signal-copying/advisory product. Do not operate it on behalf of third parties without the required exchange empanelment and SEBI registrations.
+> - **User Responsibility:** Anyone who chooses to self-host or run this code does so strictly on their own broker account and infrastructure and is solely responsible for complying with applicable **SEBI**, **NSE/BSE**, and **broker** requirements (including static IP whitelisting, daily OAuth/MFA authentication, order-rate limits, and exchange Algo-ID / registration thresholds).
+> - **No Warranty / Capital Risk:** Trading equities and derivatives involves substantial risk of loss. Past or backtested performance does not guarantee future results. This software is provided **"as is"** without warranty of any kind.
+
 > **⭐ PRIMARY ENGINE: Multi-Day Swing Momentum (CNC Delivery)**  
 > Engineered for optimal post-tax net compounding: trades Stage 2 daily momentum breakouts held 3–15 days, executes via Cash & Carry (CNC) delivery, eliminates 15:15 forced square-off panic, slashes transaction friction to <3-5% of gross gains, and qualifies for a flat **20.0% Short-Term Capital Gains (STCG Sec 111A)** tax rate (saving >11% in taxes compared to 31.2% speculative intraday tax under Section 43(5)).  
 >  
