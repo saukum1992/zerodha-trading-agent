@@ -17,8 +17,8 @@
 ```mermaid
 flowchart TD
     subgraph DataFeed ["Market Data & Exchange Layer"]
-        A1[Zerodha Kite Historical API] --> B[Candle Normalizer]
-        A2[Kite Connect Live Margins] --> B
+        A1["Zerodha kite-cli (--json quotes, depth & candles)"] --> B[Candle Normalizer]
+        A2["Kite Connect API (orders, GTT, margins, /portfolio)"] --> B
         A3[Financial News Feeds] --> N[Sentiment Analyzer]
     end
 

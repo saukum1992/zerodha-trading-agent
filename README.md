@@ -121,11 +121,12 @@ Run commands with simple, intuitive names without passing complex runtime flags:
 ### 📲 Telegram Remote Control Commands (While `trade.py live` Is Running)
 | Command | Action |
 |---|---|
-| `/status` | Strategy status, segregated budget, open strategy positions with live CMP &amp; unrealized P&amp;L, and halt state |
+| `/status` | Strategy status, segregated budget, open strategy positions with live CMP &amp; unrealized P&amp;L, idle `LIQUIDCASE` sweep (in `PAPER`), and halt state |
 | `/portfolio` | Live Zerodha account feed (Demat holdings, equity margins, cash, and net positions) irrespective of `PAPER` or `LIVE` mode |
-| `/capacity [ocpus gb]` | Queries live OCI host capacity (`A1.Flex` `2x12,2x8,1x6,1x4` + `E2.1.Micro`, alias `/flex`) right now via Instance Principal |
 | `/log [n]` | Last `n` lines of the secret-redacted running agent log (`logs/agent_YYYY-MM-DD.log`; `/log` and `/log 0` default to last **10** lines, max 50) |
-| `/login [url_or_token]` | Sends clickable Kite login link (auto-captured via Tailscale Serve / localhost) or completes session from pasted URL/token |
+| `/login [url_or_token]` | Sends clickable Kite API login link (auto-captured via Tailscale Serve / localhost) or completes session from pasted URL/token |
+| `/logincli [user_id]` | Starts `kite-cli` PTY login (auto-fills User ID &amp; OCI Vault password; just reply with the 6-digit OTP, auto-deleted) |
+| `/clicancel` | Cancels an active `kite-cli` login prompt |
 | `/kill` | Stops all trading activities **persistently** (`data/trading_halt_<mode>.json`, survives `systemd`/VM restarts; squares off MIS in Intraday) while keeping query/login commands active |
 | `/resume` | Clears the persistent `/kill` halt lock and resumes trading cycles |
 | `/help` | Shows all supported Telegram commands and usage |

@@ -350,12 +350,13 @@ graph TD
     end
 
     subgraph SwingDomain ["src.swing (Swing CNC Delivery Engine)"]
-        SEngine["swing_engine.py (SwingTradingEngine)"]
+        SEngine["swing_engine.py (SwingTradingEngine + kite-cli Batch Quote & Spread/UC Gate)"]
         SPortfolio["portfolio_manager.py (Segregated CNC Capital Budget)"]
-        SBacktest["backtester.py & run_backtest.py (3y Lookback, Honest Sample Gate, Benchmark Alpha, Regime Split)"]
+        SLiquid["liquid_cash.py (PAPER-only LIQUIDCASE Idle-Cash Sweep, 80% T+0 / 20% T+1)"]
+        SBacktest["backtester.py & run_backtest.py (3y Lookback, Breakeven Buffer, LIQUIDCASE Yield, Honest Sample Gate)"]
         
         Auth & Config & DataLoader & Indicators & OrderManager & News & Alerts --> SEngine
-        SPortfolio & SBacktest --> SEngine
+        SPortfolio & SLiquid & SBacktest --> SEngine
     end
 
     subgraph EntryPoints ["User Runners & Entry Points"]
