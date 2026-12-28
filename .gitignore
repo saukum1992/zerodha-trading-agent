@@ -4,6 +4,9 @@
 !.env.example
 access_token.txt
 *.token
+*.pem
+*.key
+id_rsa*
 
 # Python cache & build files
 __pycache__/

@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a trading agent, backtester, test, or infrastructure bug
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Swing Engine (CNC)
+        - Intraday Engine (MIS)
+        - Common (auth / order_manager / config / alerts / news)
+        - Backtester / Reporting
+        - Scripts / Terraform (OCI)
+        - Tests / CI
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Trading mode
+      options:
+        - PAPER
+        - LIVE
+        - TEST / Backtest
+        - N/A
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly. Redact any API keys, tokens, passwords, account IDs, or personal holdings.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Observe ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: Confirmed no API keys, access tokens, .env values, or sensitive account details are included.
+          required: true

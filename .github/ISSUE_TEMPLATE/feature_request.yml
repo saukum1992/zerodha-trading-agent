@@ -1,0 +1,27 @@
+name: Feature / Strategy Proposal
+description: Propose a new feature, safety guardrail, or strategy enhancement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Goal / problem
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Outline the design, affected modules, and any risk/execution impact.
+    validations:
+      required: true
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: Guardrail confirmation
+      options:
+        - label: Preserves PAPER mode default and fail-closed risk checks.
+          required: true
+        - label: Strategy changes will be evaluated with fees, slippage, and walk-forward validation (N >= 30 gate).
+          required: true

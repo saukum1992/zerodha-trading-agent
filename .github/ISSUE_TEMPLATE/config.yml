@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability or Credential Leak
+    url: https://github.com/saukum1992/zerodha-trading-agent/security/advisories/new
+    about: Do not open public or tracked issues with API keys, access tokens, Telegram tokens, or live account details.
