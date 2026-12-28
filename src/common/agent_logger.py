@@ -107,6 +107,28 @@ class NonFatalTimedRotatingFileHandler(TimedRotatingFileHandler):
             print(f"[Logger Warning] Failed writing to agent log file: {self.baseFilename}")
 
 
+def prune_old_logs(target_dir: Path, keep_days: int = 30) -> int:
+    """
+    Deletes ``agent_YYYY-MM-DD.log*`` files older than ``keep_days`` days.
+    ``TimedRotatingFileHandler`` only rotates suffixed backups, not fresh daily
+    filenames created across restarts, so this prevents unbounded disk growth.
+    """
+    if keep_days <= 0 or not target_dir.is_dir():
+        return 0
+    cutoff_epoch = datetime.now(IST).timestamp() - (keep_days * 86400)
+    removed = 0
+    for path in target_dir.glob("agent_*.log*"):
+        if not path.is_file():
+            continue
+        try:
+            if path.stat().st_mtime < cutoff_epoch:
+                path.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def get_agent_logger(mode: str | None = None, log_dir: Path | None = None) -> logging.Logger:
     """Returns the configured persistent daily agent logger (non-fatal on I/O errors)."""
     global _configured_logger, _warned_log_failure
@@ -140,6 +162,7 @@ def get_agent_logger(mode: str | None = None, log_dir: Path | None = None) -> lo
 
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
+        prune_old_logs(target_dir, keep_days=30)
         handler = NonFatalTimedRotatingFileHandler(
             filename=str(log_path),
             when="midnight",

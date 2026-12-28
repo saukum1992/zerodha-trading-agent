@@ -1205,8 +1205,8 @@ class SwingTradingEngine:
             regime = regime_detector.detect_regime(timeframe="1d")
             log_event(
                 f"REGIME | regime={regime.get('regime')} allow_longs={regime.get('allow_longs')} "
-                f"nifty_close={regime.get('benchmark_close', regime.get('close', 'N/A'))} "
-                f"nifty_sma200={regime.get('benchmark_sma200', regime.get('sma_200', 'N/A'))} "
+                f"nifty_close={regime.get('price', regime.get('benchmark_close', regime.get('close', 'N/A')))} "
+                f"nifty_sma200={regime.get('sma200', regime.get('benchmark_sma200', regime.get('sma_200', 'N/A')))} "
                 f"reason={regime.get('reason', '')}",
                 mode=self.mode,
             )
@@ -1535,9 +1535,13 @@ class SwingTradingEngine:
             print(
                 f"[Clock] Indian Stock Market is currently CLOSED ({open_reason}). Skipping swing cycle."
             )
-            log_event(
-                f"REJECTION | symbol=PORTFOLIO reason=market_closed:{open_reason}", mode=self.mode
-            )
+            today_key = datetime.now(IST).date()
+            if getattr(self, "_last_market_closed_log_date", None) != today_key:
+                self._last_market_closed_log_date = today_key
+                log_event(
+                    f"MARKET_CLOSED | reason={open_reason}",
+                    mode=self.mode,
+                )
             return {
                 "timestamp": now_str,
                 "mode": self.mode,
@@ -1720,8 +1724,8 @@ class SwingTradingEngine:
             ).detect_regime(timeframe="1d")
             log_event(
                 f"REGIME | regime={reg.get('regime')} allow_longs={reg.get('allow_longs')} "
-                f"nifty_close={reg.get('benchmark_close', reg.get('close', 'N/A'))} "
-                f"nifty_sma200={reg.get('benchmark_sma200', reg.get('sma_200', 'N/A'))} "
+                f"nifty_close={reg.get('price', reg.get('benchmark_close', reg.get('close', 'N/A')))} "
+                f"nifty_sma200={reg.get('sma200', reg.get('benchmark_sma200', reg.get('sma_200', 'N/A')))} "
                 f"reason={reg.get('reason', '')}",
                 mode=self.mode,
             )
