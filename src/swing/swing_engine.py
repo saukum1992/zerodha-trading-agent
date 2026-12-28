@@ -130,6 +130,16 @@ class SwingTradingEngine:
 
         self._benchmark_df: pd.DataFrame | None = None
 
+        from src.swing.liquid_cash import LiquidCashSweepManager
+
+        self.liquid_cash = LiquidCashSweepManager(
+            mode=self.mode,
+            enabled=bool(getattr(config, "SWING_ENABLE_LIQUID_CASH_SWEEP", True)),
+            symbol=str(getattr(config, "SWING_LIQUID_CASH_SYMBOL", "LIQUIDCASE")),
+            min_park_amount=float(getattr(config, "SWING_LIQUID_CASH_MIN_PARK", 15000.0)),
+            cash_buffer=float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0)),
+        )
+
     def get_symbol_sector(self, symbol: str) -> str:
         """Returns verified industry sector from watchlist sector map or KNOWN_SECTOR_MAP."""
         clean = symbol.upper().strip()
@@ -1681,6 +1691,11 @@ class SwingTradingEngine:
                     f"• <b>Open Unrealized P&amp;L</b>: <code>₹{total_pnl:+,.2f} ({total_pct:+.2f}%)</code>"
                 )
             lines.extend(pos_lines)
+
+        liquid_lines = self.liquid_cash.format_status_lines()
+        if liquid_lines:
+            lines.append("")
+            lines.extend(liquid_lines)
 
         lines.append("\n<i>Send /help for available commands.</i>")
 
