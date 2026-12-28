@@ -57,27 +57,20 @@ resource "oci_core_instance_configuration" "agent" {
       metadata = {
         ssh_authorized_keys = trimspace(var.ssh_public_key)
         user_data = base64encode(replace(templatefile(var.cloud_init_template_path, {
-          app_dir                           = var.app_dir
-          install_tailscale                 = var.install_tailscale
-          tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid
-          swap_size_gb                      = var.swap_size_gb
-          git_token_secret_ocid             = var.git_token_secret_ocid
-          vault_secret_ocid                 = var.vault_secret_ocid
-          kite_password_secret_ocid         = var.kite_password_secret_ocid
-          repo_url                          = var.repo_url
-          repo_branch                       = var.repo_branch
-          callback_bind_port                = var.callback_bind_port
-          enable_tailscale_serve            = var.enable_tailscale_serve
-          enable_backup_bucket              = var.enable_backup_bucket
-          backup_bucket_name                = var.backup_bucket_name
-          backup_bucket_namespace           = var.backup_bucket_namespace
-          enable_capacity_monitor           = var.enable_capacity_monitor
-          capacity_monitor_shape            = var.capacity_monitor_shape
-          capacity_monitor_ocpus            = var.capacity_monitor_ocpus
-          capacity_monitor_memory_in_gbs    = var.capacity_monitor_memory_in_gbs
-          capacity_monitor_sizes            = var.capacity_monitor_sizes
-          capacity_monitor_include_micro    = var.capacity_monitor_include_micro
-          capacity_monitor_interval_minutes = var.capacity_monitor_interval_minutes
+          app_dir                        = var.app_dir
+          install_tailscale              = var.install_tailscale
+          tailscale_auth_key_secret_ocid = var.tailscale_auth_key_secret_ocid
+          swap_size_gb                   = var.swap_size_gb
+          git_token_secret_ocid          = var.git_token_secret_ocid
+          vault_secret_ocid              = var.vault_secret_ocid
+          kite_password_secret_ocid      = var.kite_password_secret_ocid
+          repo_url                       = var.repo_url
+          repo_branch                    = var.repo_branch
+          callback_bind_port             = var.callback_bind_port
+          enable_tailscale_serve         = var.enable_tailscale_serve
+          enable_backup_bucket           = var.enable_backup_bucket
+          backup_bucket_name             = var.backup_bucket_name
+          backup_bucket_namespace        = var.backup_bucket_namespace
         }), "\r\n", "\n"))
       }
     }
