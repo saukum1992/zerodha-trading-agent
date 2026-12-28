@@ -1636,6 +1636,14 @@ class SwingTradingEngine:
         # 3. Execute New Entries
         new_entries = self.execute_new_entries(candidates, ignore_hours=ignore_hours)
 
+        # 4. PAPER-only idle cash sweep into LIQUIDCASE (tracks yield, DP fee, T+0/T+1)
+        if self.liquid_cash.enabled:
+            self.liquid_cash.settle_pending_cash()
+            self.liquid_cash.accrue_daily_yield()
+            avail_after = self.portfolio_mgr.get_available_budget()
+            if self.liquid_cash.current_value <= 0 and avail_after > 0:
+                self.liquid_cash.park_idle_cash(avail_after)
+
         summary = {
             "timestamp": now_str,
             "mode": self.mode,
