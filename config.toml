@@ -294,6 +294,12 @@ rsi2_max_holding_days = 7           # Time-stop for mean-reversion trades (max 7
 sector_rotation_top_n = 4           # Only consider momentum breakout setups from the top N leading sectors (Top 30% of sectors)
 sector_rotation_min_rs = 0.0        # Sector average Relative Strength alpha must be positive (> 0.0%)
 
+# --- 6.7 Idle Cash Sweep (PAPER Simulation Only — Never Fires Live ETF Orders) ---
+enable_liquid_cash_sweep = true     # Tracks idle cash parked in LIQUIDCASE (+3.0% XIRR in backtest)
+liquid_cash_symbol = "LIQUIDCASE"   # Growth-NAV liquid ETF (no daily dividend clutter)
+liquid_cash_min_park = 15000.0      # Minimum idle cash required before parking into LIQUIDCASE
+liquid_cash_buffer = 2000.0         # Small cash buffer kept liquid for fees/rounding
+
 
 # ==============================================================================
 # 7. [watchlist] — Stock Universe & Asset Universe Mapping
