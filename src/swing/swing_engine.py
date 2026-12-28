@@ -391,6 +391,30 @@ class SwingTradingEngine:
 
         bench_df = self._get_benchmark_candles()
 
+        # 1-call batch quote pre-fetch via kite-cli (~115 ms for all 99 symbols)
+        # Reused later during entry vetting for 5-level depth/spread & circuit checks.
+        batch_quotes: dict[str, dict[str, Any]] = {}
+        if str(getattr(config, "DATA_SOURCE", "zerodha")).lower() == "kite_cli":
+            try:
+                from src.common.kite_cli_client import fetch_quotes as _kite_cli_fetch_quotes
+
+                batch_quotes = _kite_cli_fetch_quotes(self.watchlist)
+                if batch_quotes:
+                    print(
+                        f"⚡ [KITE CLI] Pre-fetched live quotes for {len(self.watchlist)} symbols in 1 batch call."
+                    )
+            except Exception as q_err:
+                print(f"[Scan Warning] kite-cli batch quote pre-screen skipped: {q_err}")
+        self._last_batch_quotes: dict[str, dict[str, Any]] = batch_quotes
+
+        # Fetch daily candles once per symbol and reuse across sector RS & signal scoring
+        daily_cache: dict[str, pd.DataFrame | None] = {}
+
+        def _get_cached_daily(sym: str) -> pd.DataFrame | None:
+            if sym not in daily_cache:
+                daily_cache[sym] = self.fetch_daily_candles(sym)
+            return daily_cache[sym]
+
         # Compute Sector Relative Strength Rankings for Sector Rotation & Leading Sector Gate
         leading_sectors: set[str] = set()
         sector_rs_rankings: dict[str, float] = {}
@@ -399,7 +423,7 @@ class SwingTradingEngine:
             clean_sym = symbol.upper().strip()
             sec = self.get_symbol_sector(clean_sym)
             if sec:
-                df_sec = self.fetch_daily_candles(clean_sym)
+                df_sec = _get_cached_daily(clean_sym)
                 if df_sec is not None and not df_sec.empty and bench_df is not None:
                     rs = calculate_relative_strength(
                         stock_df=df_sec,
@@ -428,7 +452,7 @@ class SwingTradingEngine:
 
         for symbol in self.watchlist:
             clean_sym = symbol.upper().strip()
-            df = self.fetch_daily_candles(clean_sym)
+            df = _get_cached_daily(clean_sym)
             if df is None:
                 log_event(
                     f"REJECTION | symbol={clean_sym} reason=missing_or_stale_data", mode=self.mode
@@ -1061,11 +1085,16 @@ class SwingTradingEngine:
                     "highest_price": round(highest_price, 2),
                     "trail_ema": round(ema_50, 2),
                 }
-                # Ratchet Stop to Breakeven once in substantial profit (>= 5.0% gain, allowing breakout pivot pullback)
-                if pos_strat != "RSI2_MEAN_REVERSION" and highest_price >= entry_price * 1.05:
-                    if active_sl < entry_price:
-                        active_sl = entry_price
-                        updates["current_stop_loss"] = round(active_sl, 2)
+                # Ratchet Stop to Breakeven (+ charges buffer) once peak gain hits configured trigger
+                be_trigger_pct = float(getattr(config, "SWING_BREAKEVEN_TRIGGER_PCT", 0.04))
+                be_buffer_pct = float(getattr(config, "SWING_BREAKEVEN_BUFFER_PCT", 0.0035))
+                if pos_strat != "RSI2_MEAN_REVERSION" and highest_price >= entry_price * (
+                    1.0 + be_trigger_pct
+                ):
+                    be_sl = round(entry_price * (1.0 + be_buffer_pct), 2)
+                    if active_sl < be_sl:
+                        active_sl = be_sl
+                        updates["current_stop_loss"] = active_sl
 
                 # Option A: Dynamic Profit Ratchet (Lock in +8.0% gain once runner reaches >= +12.0%)
                 if (
@@ -1378,6 +1407,38 @@ class SwingTradingEngine:
                     f"exceeds aggregate cap INR {max_allowed_portfolio_risk:,.2f} ({self.max_portfolio_risk_pct * 100:.1f}% of budget). Skipping."
                 )
                 continue
+
+            # 4b. kite-cli 5-level depth, bid-ask spread & upper-circuit headroom gate
+            if str(getattr(config, "DATA_SOURCE", "zerodha")).lower() == "kite_cli":
+                cached_quotes = getattr(self, "_last_batch_quotes", {}) or {}
+                q_snap = cached_quotes.get(f"NSE:{symbol}") or cached_quotes.get(symbol)
+                from src.common.kite_cli_client import (
+                    evaluate_quote_microstructure,
+                    fetch_order_charges,
+                )
+
+                micro_ok, micro_reason = evaluate_quote_microstructure(q_snap)
+                if not micro_ok:
+                    print(f"[Swing Microstructure Gate] Skipping {symbol}: {micro_reason}")
+                    log_event(
+                        f"REJECTION | symbol={symbol} reason=microstructure_veto:{micro_reason}",
+                        mode=self.mode,
+                    )
+                    continue
+
+                est_charges = fetch_order_charges(
+                    tradingsymbol=symbol,
+                    transaction_type="BUY",
+                    quantity=quantity,
+                    price=curr_price,
+                    product="CNC",
+                )
+                if est_charges is not None:
+                    print(
+                        f"[Kite CLI Charges] Est. BUY charges for {quantity}x {symbol}: "
+                        f"₹{est_charges['total']:.2f} (STT ₹{est_charges['stt']:.2f}, "
+                        f"Stamp ₹{est_charges['stamp_duty']:.2f})"
+                    )
 
             # 5. Mandatory Unified PreTradeValidator (Identical for PAPER and LIVE)
             cand_sector = self.get_symbol_sector(symbol)
