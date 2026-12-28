@@ -48,7 +48,6 @@ data/
 
 # Terraform state, plugins & variable secrets
 .terraform/
-.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfvars
