@@ -314,13 +314,16 @@ class TelegramNotifier:
             return False
 
     @staticmethod
-    def parse_cli_login_command(text: str) -> tuple[str | None, str]:
+    def parse_cli_login_command(
+        text: str, active_cli_state: str = "idle"
+    ) -> tuple[str | None, str]:
         """
-        Parses Telegram commands for interactive ``kite-cli`` login:
-          - ``/login_cli [user_id]``
-          - ``/cli_pass <password>``
-          - ``/cli_method <sms|totp|app_code|pin>``
-          - ``/otp <code>``
+        Parses Telegram commands (and bare follow-up replies when a ``kite-cli``
+        login session is active) for interactive ``kite-cli`` login:
+          - ``/logincli [user_id]`` (also accepts ``/login_cli``)
+          - ``/cli_pass <password>`` (or bare password reply while ``awaiting_password``)
+          - ``/cli_method <sms|totp|app_code|pin>`` (or bare method while ``awaiting_method``)
+          - ``/otp <code>`` (or bare OTP code while ``awaiting_otp``)
           - ``/cli_cancel``
 
         Returns:
@@ -336,7 +339,7 @@ class TelegramNotifier:
             head = head.split("@", 1)[0]
         payload = parts[1].strip() if len(parts) > 1 else ""
 
-        if head == "/login_cli":
+        if head in ("/logincli", "/login_cli"):
             return "start", payload
         if head == "/cli_pass":
             return "password", payload
@@ -344,8 +347,20 @@ class TelegramNotifier:
             return "method", payload
         if head == "/otp":
             return "otp", payload
-        if head == "/cli_cancel":
+        if head in ("/clicancel", "/cli_cancel"):
             return "cancel", ""
+
+        # Accept bare non-command replies when kite-cli is actively waiting for input
+        if not clean.startswith("/"):
+            if active_cli_state == "awaiting_otp":
+                return "otp", clean
+            if active_cli_state == "awaiting_password":
+                return "password", clean
+            if active_cli_state == "awaiting_method":
+                return "method", clean
+            if active_cli_state == "awaiting_user_id":
+                return "start", clean
+
         return None, ""
 
     def send_cli_login_prompt(self, reason: str = "Daily Kite CLI session expired") -> bool:
@@ -356,8 +371,8 @@ class TelegramNotifier:
             "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
             f"• <b>Reason</b>: {safe_reason}\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n\n"
-            "Send <code>/login_cli</code> to start interactive login right here on Telegram "
-            "(then reply with <code>/otp &lt;code&gt;</code>; password messages are auto-deleted)."
+            "Send <code>/logincli</code> to start login right here on Telegram, "
+            "then just reply with the OTP code (no <code>/otp</code> prefix needed; auto-deleted)."
         )
         return self.send_message(msg)
 
@@ -413,8 +428,8 @@ class TelegramNotifier:
         "• <code>/capacity [ocpus gb]</code> — Live OCI Flex VM host capacity check\n"
         "• <code>/log [n]</code> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
         "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite API login\n"
-        "• <code>/login_cli [user_id]</code> — Start interactive <code>kite-cli</code> login (<code>/otp &lt;code&gt;</code>)\n"
-        "• <code>/cli_cancel</code> — Cancel an active <code>kite-cli</code> login prompt\n"
+        "• <code>/logincli [user_id]</code> — Start <code>kite-cli</code> login (then just reply with OTP)\n"
+        "• <code>/clicancel</code> — Cancel an active <code>kite-cli</code> login prompt\n"
         "• <code>/kill</code> (or <code>/stop</code>) — Halt all trading activities persistently\n"
         "• <code>/resume</code> — Resume trading after <code>/kill</code>\n"
         "• <code>/help</code> — Show this command reference"
@@ -498,8 +513,8 @@ class TelegramNotifier:
                 "\n\n━━━━━━━━━━━━━━━━━━━━\n"
                 "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
                 f"• <b>Reason</b>: {safe_cli_reason}\n"
-                "Send <code>/login_cli</code> to start interactive login right here on Telegram "
-                "(then reply with <code>/otp &lt;code&gt;</code>; password messages are auto-deleted)."
+                "Send <code>/logincli</code> to start login right here on Telegram, "
+                "then just reply with the OTP code (no <code>/otp</code> prefix needed; auto-deleted)."
             )
         return self.send_message(msg)
 

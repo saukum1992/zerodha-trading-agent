@@ -849,7 +849,9 @@ class TelegramAuthController:
         """
         from src.common.alerts.telegram_notifier import TelegramNotifier as _TgNotifier
 
-        cli_action, cli_payload = _TgNotifier.parse_cli_login_command(cmd)
+        cli_action, cli_payload = _TgNotifier.parse_cli_login_command(
+            cmd, active_cli_state=self._cli_login.state
+        )
         if cli_action is not None:
             return self._handle_cli_login_command(cli_action, cli_payload, cmd, notifier)
 

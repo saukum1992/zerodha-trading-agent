@@ -459,7 +459,8 @@ class KiteCliPtyLogin:
         if fd is None:
             return False
         try:
-            os.write(fd, (value + "\n").encode("utf-8"))
+            # kite auth login uses raw-mode terminal input and expects CR (\r) for Enter
+            os.write(fd, (value + "\r").encode("utf-8"))
             return True
         except OSError:
             return False
@@ -478,9 +479,11 @@ class KiteCliPtyLogin:
             )
 
         try:
+            import fcntl
             import pty
+            import termios
         except ImportError:
-            return False, "Python pty module is unavailable in this environment."
+            return False, "Python pty/termios modules are unavailable in this environment."
 
         try:
             binary = resolve_kite_cli_binary()
@@ -503,6 +506,11 @@ class KiteCliPtyLogin:
                 self._cleanup_unlocked("idle")
 
             master_fd, slave_fd = pty.openpty()
+
+            def _attach_ctty() -> None:
+                os.setsid()
+                fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+
             try:
                 proc = subprocess.Popen(
                     cmd,
@@ -510,6 +518,7 @@ class KiteCliPtyLogin:
                     stdout=slave_fd,
                     stderr=slave_fd,
                     close_fds=True,
+                    preexec_fn=_attach_ctty,
                 )
             except Exception as exc:
                 os.close(master_fd)
@@ -622,7 +631,7 @@ class KiteCliPtyLogin:
             hint = "SMS / email OTP" if "sms" in lower or "email" in lower else "2FA code"
             self._enqueue(
                 f"📲 <b>[KITE CLI LOGIN — {hint.upper()}]</b>\n"
-                "Reply with <code>/otp &lt;code&gt;</code>.\n"
+                "Just reply with the 6-digit code directly.\n"
                 "<i>Your message will be deleted immediately after reading.</i>"
             )
             return

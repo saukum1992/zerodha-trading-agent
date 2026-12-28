@@ -190,9 +190,10 @@ class TestKiteCliClient(unittest.TestCase):
     def test_parse_cli_login_commands(self) -> None:
         from src.common.alerts.telegram_notifier import TelegramNotifier
 
+        self.assertEqual(TelegramNotifier.parse_cli_login_command("/logincli"), ("start", ""))
         self.assertEqual(TelegramNotifier.parse_cli_login_command("/login_cli"), ("start", ""))
         self.assertEqual(
-            TelegramNotifier.parse_cli_login_command("/login_cli@MyBot LA3208"), ("start", "LA3208")
+            TelegramNotifier.parse_cli_login_command("/logincli@MyBot LA3208"), ("start", "LA3208")
         )
         self.assertEqual(
             TelegramNotifier.parse_cli_login_command("/cli_pass s3cr3t"), ("password", "s3cr3t")
@@ -201,6 +202,15 @@ class TestKiteCliClient(unittest.TestCase):
             TelegramNotifier.parse_cli_login_command("/cli_method totp"), ("method", "totp")
         )
         self.assertEqual(TelegramNotifier.parse_cli_login_command("/otp 123456"), ("otp", "123456"))
+        self.assertEqual(
+            TelegramNotifier.parse_cli_login_command("123456", active_cli_state="awaiting_otp"),
+            ("otp", "123456"),
+        )
+        self.assertEqual(
+            TelegramNotifier.parse_cli_login_command("mypass", active_cli_state="awaiting_password"),
+            ("password", "mypass"),
+        )
+        self.assertEqual(TelegramNotifier.parse_cli_login_command("/clicancel"), ("cancel", ""))
         self.assertEqual(TelegramNotifier.parse_cli_login_command("/cli_cancel"), ("cancel", ""))
         self.assertEqual(TelegramNotifier.parse_cli_login_command("/status"), (None, ""))
 
@@ -216,7 +226,7 @@ class TestKiteCliClient(unittest.TestCase):
             login._handle_chunk("✓ Logged in as Saurabh Kumar (LA3208)")
             self.assertEqual(login.state, "succeeded")
         msgs = login.pop_messages()
-        self.assertTrue(any("/otp" in m for m in msgs))
+        self.assertTrue(any("6-digit code" in m for m in msgs))
         self.assertTrue(any("SUCCEEDED" in m for m in msgs))
 
     def test_premarket_reminder_sends_combined_api_and_cli_prompt(self) -> None:
