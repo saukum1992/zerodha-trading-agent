@@ -1744,14 +1744,7 @@ class TradingAgent:
                 "\n<i>No open positions. Monitoring watchlist for high-conviction setups.</i>"
             )
 
-        lines.append("\n<b>Remote Commands:</b>")
-        lines.append("• <code>/status</code> - Refresh strategy status &amp; budget")
-        lines.append("• <code>/portfolio</code> - Live Zerodha account holdings &amp; margins")
-        lines.append("• <code>/log [n]</code> - Last <i>n</i> lines of running log (default 10)")
-        lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
-        lines.append("• <code>/kill</code> - Emergency square-off &amp; persistent halt")
-        lines.append("• <code>/resume</code> - Resume after <code>/kill</code>")
-        lines.append("• <code>/help</code> - Show all supported commands")
+        lines.append("\n<i>Send /help for available commands.</i>")
 
         self.notifier.send_message("\n".join(lines))
 

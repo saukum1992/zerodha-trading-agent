@@ -1618,14 +1618,7 @@ class SwingTradingEngine:
                 )
             lines.extend(pos_lines)
 
-        lines.append("\n<b>Remote Commands:</b>")
-        lines.append("• <code>/status</code> - Strategy status, budget &amp; halt state")
-        lines.append("• <code>/portfolio</code> - Live Zerodha account holdings &amp; margins")
-        lines.append("• <code>/log [n]</code> - Last <i>n</i> lines of running log (default 10)")
-        lines.append("• <code>/login [url_or_token]</code> - Refresh Zerodha Kite session")
-        lines.append("• <code>/kill</code> - Halt all trading activities persistently")
-        lines.append("• <code>/resume</code> - Resume trading after <code>/kill</code>")
-        lines.append("• <code>/help</code> - Show all supported commands")
+        lines.append("\n<i>Send /help for available commands.</i>")
 
         send_telegram_alert("\n".join(lines))
 
