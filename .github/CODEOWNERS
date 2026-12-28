@@ -1,0 +1,19 @@
+# Default owner for all trading logic, risk controls, infrastructure, and workflows
+* @saukum1992
+
+# Live order execution, RMS, auth, and strategy risk guardrails
+/src/common/order_manager.py @saukum1992
+/src/common/auth.py @saukum1992
+/src/common/config.py @saukum1992
+/src/common/market_regime.py @saukum1992
+/src/common/events.py @saukum1992
+/src/common/alerts/ @saukum1992
+/src/intraday/risk_manager.py @saukum1992
+/src/swing/ @saukum1992
+/config.toml @saukum1992
+/scripts/ @saukum1992
+/terraform/ @saukum1992
+/.github/ @saukum1992
+/SECURITY.md @saukum1992
+/CONTRIBUTING.md @saukum1992
+/.pre-commit-config.yaml @saukum1992
