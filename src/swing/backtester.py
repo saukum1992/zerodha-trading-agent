@@ -1345,6 +1345,7 @@ class SwingPortfolioBacktester:
 
         # Portfolio State
         cash = self.initial_capital
+        liquid_cash_yield_earned = 0.0
         peak_equity = self.initial_capital
         max_drawdown = 0.0
 
@@ -2231,7 +2232,9 @@ class SwingPortfolioBacktester:
                 _liq_buf = float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0))
                 _investable_cash = cash - _liq_buf
                 if _investable_cash >= _liq_min:
-                    cash += _investable_cash * (0.063 / 252.0)
+                    _liq_yld = _investable_cash * (0.063 / 252.0)
+                    cash += _liq_yld
+                    liquid_cash_yield_earned += _liq_yld
 
             day_equity = cash + pos_market_val
             peak_equity = max(peak_equity, day_equity)
@@ -2363,7 +2366,7 @@ class SwingPortfolioBacktester:
         win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
         gross_pnl = sum(t.gross_pnl for t in completed_trades)
         total_charges = sum(t.charges for t in completed_trades)
-        net_pnl = sum(t.net_pnl for t in completed_trades)
+        net_pnl = sum(t.net_pnl for t in completed_trades) + liquid_cash_yield_earned
         post_tax_pnl = net_pnl * 0.80 if net_pnl > 0 else net_pnl
         roi_pct = ((cash - self.initial_capital) / self.initial_capital) * 100
 
