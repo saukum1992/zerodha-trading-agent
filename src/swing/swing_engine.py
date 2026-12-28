@@ -25,7 +25,6 @@ from src.common.alerts.remote_commands import (
     activate_trading_halt,
     clear_trading_halt,
     format_open_positions_with_pnl,
-    handle_capacity_command,
     handle_help_command,
     handle_log_command,
     is_trading_halted,
@@ -1702,9 +1701,6 @@ class SwingTradingEngine:
         if handle_log_command(cmd, notifier):
             return False
 
-        if handle_capacity_command(cmd, notifier):
-            return False
-
         parts = cmd.strip().split()
         if not parts:
             return False
@@ -1723,7 +1719,7 @@ class SwingTradingEngine:
                 "🛑 <b>[TRADING HALTED]</b>\n"
                 "• All trading activities are now <b>stopped persistently</b> (even across restarts).\n"
                 "• Send <code>/resume</code> to resume trading.\n"
-                "• <code>/portfolio</code>, <code>/capacity</code>, <code>/log</code>, and <code>/status</code> remain active."
+                "• <code>/portfolio</code>, <code>/log</code>, and <code>/status</code> remain active."
             )
             return False
 

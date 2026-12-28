@@ -99,33 +99,7 @@ variable "backup_bucket_namespace" {
   type = string
 }
 
-variable "enable_capacity_monitor" {
-  type = bool
-}
 
-variable "capacity_monitor_shape" {
-  type = string
-}
-
-variable "capacity_monitor_ocpus" {
-  type = number
-}
-
-variable "capacity_monitor_memory_in_gbs" {
-  type = number
-}
-
-variable "capacity_monitor_sizes" {
-  type = string
-}
-
-variable "capacity_monitor_include_micro" {
-  type = bool
-}
-
-variable "capacity_monitor_interval_minutes" {
-  type = number
-}
 
 variable "freeform_tags" {
   type = map(string)

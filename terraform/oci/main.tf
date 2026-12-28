@@ -51,13 +51,6 @@ module "compute" {
   enable_backup_bucket              = var.enable_backup_bucket
   backup_bucket_name                = local.backup_bucket_name
   backup_bucket_namespace           = data.oci_objectstorage_namespace.ns.namespace
-  enable_capacity_monitor           = var.enable_capacity_monitor
-  capacity_monitor_shape            = var.capacity_monitor_shape
-  capacity_monitor_ocpus            = var.capacity_monitor_ocpus
-  capacity_monitor_memory_in_gbs    = var.capacity_monitor_memory_in_gbs
-  capacity_monitor_sizes            = var.capacity_monitor_sizes
-  capacity_monitor_include_micro    = var.capacity_monitor_include_micro
-  capacity_monitor_interval_minutes = var.capacity_monitor_interval_minutes
   freeform_tags                     = var.freeform_tags
 }
 
