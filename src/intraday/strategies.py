@@ -1,6 +1,57 @@
+import numpy as np
 import pandas as pd
 
 from src.intraday.base_strategy import BaseStrategy
+
+
+def _supertrend_trend(
+    close: np.ndarray, basic_ub: np.ndarray, basic_lb: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Sequential SuperTrend band/trend recursion on plain arrays.
+
+    The recursion is inherently path-dependent (each bar depends on the previous final
+    bands and trend), so it cannot be expressed as pandas vector ops. Running it over
+    Python floats instead of ``Series.iloc[i] = ...`` avoids per-element pandas indexing
+    overhead, which dominated the previous implementation.
+
+    Returns ``(trend, supertrend)`` where trend is int64 (+1 / -1) and supertrend float64.
+    """
+    n = len(close)
+    c = close.tolist()
+    bub = basic_ub.tolist()
+    blb = basic_lb.tolist()
+    final_ub = list(bub)
+    final_lb = list(blb)
+    st = [0.0] * n
+    trend = [1] * n
+
+    for i in range(1, n):
+        prev_close = c[i - 1]
+        prev_ub = final_ub[i - 1]
+        prev_lb = final_lb[i - 1]
+
+        ub = bub[i] if (bub[i] < prev_ub or prev_close > prev_ub) else prev_ub
+        lb = blb[i] if (blb[i] > prev_lb or prev_close < prev_lb) else prev_lb
+        final_ub[i] = ub
+        final_lb[i] = lb
+
+        if trend[i - 1] == 1:
+            if c[i] < ub:
+                trend[i] = -1
+                st[i] = ub
+            else:
+                trend[i] = 1
+                st[i] = lb
+        else:
+            if c[i] > lb:
+                trend[i] = 1
+                st[i] = lb
+            else:
+                trend[i] = -1
+                st[i] = ub
+
+    return np.asarray(trend, dtype=np.int64), np.asarray(st, dtype=float)
 
 
 class EMACrossoverStrategy(BaseStrategy):
@@ -56,45 +107,13 @@ class SuperTrendStrategy(BaseStrategy):
         basic_ub = hl2 + (self.multiplier * atr)
         basic_lb = hl2 - (self.multiplier * atr)
 
-        final_ub = basic_ub.copy()
-        final_lb = basic_lb.copy()
-        supertrend = pd.Series(0.0, index=data.index)
-        trend = pd.Series(1, index=data.index)
-
-        for i in range(1, len(data)):
-            # Final Upper Band
-            if (
-                basic_ub.iloc[i] < final_ub.iloc[i - 1]
-                or data["Close"].iloc[i - 1] > final_ub.iloc[i - 1]
-            ):
-                final_ub.iloc[i] = basic_ub.iloc[i]
-            else:
-                final_ub.iloc[i] = final_ub.iloc[i - 1]
-
-            # Final Lower Band
-            if (
-                basic_lb.iloc[i] > final_lb.iloc[i - 1]
-                or data["Close"].iloc[i - 1] < final_lb.iloc[i - 1]
-            ):
-                final_lb.iloc[i] = basic_lb.iloc[i]
-            else:
-                final_lb.iloc[i] = final_lb.iloc[i - 1]
-
-            # Determine Trend
-            if trend.iloc[i - 1] == 1:
-                if data["Close"].iloc[i] < final_ub.iloc[i]:
-                    trend.iloc[i] = -1
-                    supertrend.iloc[i] = final_ub.iloc[i]
-                else:
-                    trend.iloc[i] = 1
-                    supertrend.iloc[i] = final_lb.iloc[i]
-            else:
-                if data["Close"].iloc[i] > final_lb.iloc[i]:
-                    trend.iloc[i] = 1
-                    supertrend.iloc[i] = final_lb.iloc[i]
-                else:
-                    trend.iloc[i] = -1
-                    supertrend.iloc[i] = final_ub.iloc[i]
+        trend, supertrend = _supertrend_trend(
+            data["Close"].to_numpy(dtype=float),
+            basic_ub.to_numpy(dtype=float),
+            basic_lb.to_numpy(dtype=float),
+        )
+        trend = pd.Series(trend, index=data.index)
+        supertrend = pd.Series(supertrend, index=data.index)
 
         data["supertrend"] = supertrend
         data["signal"] = trend  # 1 for Bullish, -1 for Bearish
