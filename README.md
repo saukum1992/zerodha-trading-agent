@@ -53,7 +53,8 @@ zerodha-trading-agent/
     ├── common/                 # 🌐 Shared foundation modules imported by Intraday & Swing
     │   ├── auth.py             # Zerodha Kite login (local HTTP callback, Telegram /login & token cache)
     │   ├── config.py           # Master TOML config, watchlist loader, sector mapping
-    │   ├── data_loader.py      # Universal candle loader (Zerodha Kite & yfinance), token cache
+    │   ├── data_loader.py      # Universal candle loader (Zerodha Kite, kite-cli & yfinance), token cache
+    │   ├── kite_cli_client.py  # Free-tier zerodha/kite-cli (--json) wrapper for live quotes & candles
     │   ├── indicators.py       # Technical indicators (ADX, ATR, VWAP, RVol, RS, statutory fees)
     │   ├── market_regime.py    # NIFTY 50 macro trend detector & India VIX governor
     │   ├── events.py           # RBI MPC calendar, budget dates, NFO expiry cache

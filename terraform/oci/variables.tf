@@ -184,6 +184,12 @@ variable "vault_secret_ocid" {
   description = "Optional OCID of an OCI Vault Secret containing .env key=value lines (created outside Terraform so secrets stay out of tfstate)."
 }
 
+variable "kite_password_secret_ocid" {
+  type        = string
+  default     = ""
+  description = "Optional OCID of the cloud-infra OCI Vault Secret (free-zerodha-kite-password) storing Zerodha password for /login_cli."
+}
+
 variable "repo_url" {
   type        = string
   default     = ""

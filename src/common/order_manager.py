@@ -438,18 +438,34 @@ class OrderManager:
 
         return augmented
 
+    def _get_kite_cli_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+        """
+        Fetches batched live quotes via ``kite-cli`` when DATA_SOURCE is 'kite_cli'.
+        Returns the same augmented dict shape as Zerodha kite.quote().
+        """
+        try:
+            from src.common.kite_cli_client import fetch_quotes
+
+            return fetch_quotes(symbols)
+        except Exception as e:
+            print(f"⚠️ [QUOTE ERROR] kite-cli quote failed for {symbols}: {e}")
+            return {}
+
     def get_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
         """
         Thread-safe, batched quote provider respecting config.DATA_SOURCE.
-        Uses yfinance when DATA_SOURCE == 'yfinance', otherwise uses
-        rate-throttled Zerodha Kite quote API (1 req/sec).
+        Uses ``yfinance`` when DATA_SOURCE == 'yfinance', ``kite-cli`` when
+        DATA_SOURCE == 'kite_cli', otherwise rate-throttled Zerodha Kite quote API (1 req/sec).
         """
         global _LAST_QUOTE_TIME
         if not symbols:
             return {}
 
-        if getattr(config, "DATA_SOURCE", "zerodha").lower() == "yfinance":
+        data_src = getattr(config, "DATA_SOURCE", "zerodha").lower()
+        if data_src == "yfinance":
             return self._get_yfinance_quotes(symbols)
+        if data_src == "kite_cli":
+            return self._get_kite_cli_quotes(symbols)
 
         if self.kite is None:
             return {}

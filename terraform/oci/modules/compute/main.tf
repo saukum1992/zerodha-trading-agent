@@ -63,6 +63,7 @@ resource "oci_core_instance_configuration" "agent" {
           swap_size_gb                      = var.swap_size_gb
           git_token_secret_ocid             = var.git_token_secret_ocid
           vault_secret_ocid                 = var.vault_secret_ocid
+          kite_password_secret_ocid         = var.kite_password_secret_ocid
           repo_url                          = var.repo_url
           repo_branch                       = var.repo_branch
           callback_bind_port                = var.callback_bind_port

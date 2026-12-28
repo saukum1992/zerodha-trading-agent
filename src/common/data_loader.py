@@ -13,6 +13,9 @@ import yfinance as yf
 from src.common import config
 from src.common.auth import get_kite_client
 from src.common.events import MARKET_CLOSE, is_exchange_holiday
+from src.common.kite_cli_client import (
+    fetch_historical_candles as fetch_kite_cli_candles,
+)
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -452,13 +455,87 @@ def check_unexplained_corporate_action_gap(
     return False, "No artificial gaps"
 
 
+def _get_kite_cli_candles(
+    symbol: str, period: str, interval: str, include_partial_today: bool = False
+) -> pd.DataFrame:
+    """
+    Fetches exchange candles via ``kite-cli`` (``zerodha/kite-cli``) using a numeric
+    instrument token resolved from ``data/instruments_cache.json`` so the CLI does
+    not need to download/parse its ~90 MB instrument master on memory-constrained VMs.
+    """
+    clean_sym = symbol.upper().strip()
+    lookup_sym = SYMBOL_ALIASES.get(clean_sym, clean_sym)
+
+    token_map = get_instrument_token_map()
+    token = token_map.get(lookup_sym) or token_map.get(clean_sym)
+    if not token and "-" not in clean_sym:
+        for suffix in ("-BE", "-BZ", "-SM"):
+            cand_sym = f"{clean_sym}{suffix}"
+            if cand_sym in token_map:
+                token = token_map[cand_sym]
+                lookup_sym = cand_sym
+                break
+
+    if not token:
+        raise ValueError(
+            f"No Zerodha instrument token found for '{symbol}' (looked up '{lookup_sym}')"
+        )
+
+    period_days = 30
+    p = period.lower().strip()
+    if p.endswith("d"):
+        period_days = max(1, int(p[:-1])) + 2
+    elif p.endswith("mo"):
+        period_days = max(1, int(p[:-2])) * 30 + 5
+    elif p.endswith("y"):
+        period_days = max(1, int(p[:-1])) * 365 + 10
+
+    refresh_now_ist = datetime.now(IST)
+    to_dt = refresh_now_ist.replace(tzinfo=None)
+    from_dt = to_dt - timedelta(days=period_days)
+
+    safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
+    cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+
+    raw_rows = fetch_kite_cli_candles(
+        instrument_token=int(token),
+        interval=interval,
+        from_dt=from_dt,
+        to_dt=to_dt,
+    )
+    if not raw_rows:
+        raise ValueError(f"kite-cli returned empty candle array for {symbol} (token {token})")
+
+    trimmed = [row[:6] for row in raw_rows if isinstance(row, list) and len(row) >= 6]
+    df = pd.DataFrame(trimmed, columns=["Datetime", "Open", "High", "Low", "Close", "Volume"])
+    df = df.set_index("Datetime")
+    dt_index = pd.to_datetime(df.index)
+    if dt_index.tz is None:
+        df.index = dt_index.tz_localize("Asia/Kolkata")
+    else:
+        df.index = dt_index.tz_convert("Asia/Kolkata")
+    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+
+    if df.empty or len(df) < 5:
+        raise ValueError(f"Insufficient kite-cli candle history for {symbol} ({len(df)} bars)")
+
+    completed_df = _filter_completed_sessions(
+        df, interval, include_partial_today=False, now_ist=refresh_now_ist
+    )
+    _atomic_write_csv(completed_df, cache_file)
+    return df if include_partial_today else completed_df
+
+
 def get_historical_candles(
     symbol: str, period: str = "1mo", interval: str = "15m", include_partial_today: bool = False
 ) -> pd.DataFrame:
     """
     Universal Historical Candle Loader.
-    Uses direct Zerodha Kite Connect Historical Data API when config.DATA_SOURCE == 'zerodha'.
-    Fails loudly with detailed error context instead of silently swapping feeds to delayed yfinance data.
+    - ``zerodha`` : Direct Zerodha Kite Connect Historical Data API (paid add-on).
+    - ``kite_cli``: Official ``zerodha/kite-cli`` subprocess using ``--instrument-token``
+                    (free personal session, no paid historical API required).
+    - ``yfinance``: Public Yahoo Finance API fallback.
+    Fails loudly with detailed error context instead of silently swapping feeds.
     """
     data_src = getattr(config, "DATA_SOURCE", "zerodha").lower()
     if data_src == "zerodha":
@@ -466,7 +543,10 @@ def get_historical_candles(
         return _get_zerodha_historical_candles(
             symbol, period=period, interval=interval, include_partial_today=include_partial_today
         )
-    else:
-        return _get_yfinance_candles(
+    if data_src == "kite_cli":
+        return _get_kite_cli_candles(
             symbol, period=period, interval=interval, include_partial_today=include_partial_today
         )
+    return _get_yfinance_candles(
+        symbol, period=period, interval=interval, include_partial_today=include_partial_today
+    )

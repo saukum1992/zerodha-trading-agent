@@ -176,6 +176,9 @@ write_files:
         set +a
         rm -f "$TMP_ENV"
       fi
+      if [[ -n "$${OCI_KITE_PASSWORD_SECRET_OCID:-}" ]]; then
+        export ZERODHA_PASSWORD="$("$APP_DIR/.venv/bin/python" /usr/local/bin/fetch-oci-vault-env.py "$OCI_KITE_PASSWORD_SECRET_OCID")"
+      fi
       cd "$APP_DIR"
 %{if enable_backup_bucket ~}
       if [[ -n "$${OCI_BACKUP_BUCKET:-}" && -n "$${OCI_BACKUP_NAMESPACE:-}" ]]; then
@@ -316,6 +319,7 @@ write_files:
       RuntimeDirectory=zerodha-capacity-monitor
       RuntimeDirectoryMode=0700
       Environment=PYTHONUNBUFFERED=1
+      Environment=PATH=/home/ubuntu/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       EnvironmentFile=-/etc/default/zerodha-agent
       ExecStart=/usr/local/bin/check-oci-capacity.sh
 
@@ -342,6 +346,7 @@ write_files:
       OCI_TAILSCALE_SECRET_OCID=${tailscale_auth_key_secret_ocid}
       OCI_GIT_TOKEN_SECRET_OCID=${git_token_secret_ocid}
       OCI_SECRET_OCID=${vault_secret_ocid}
+      OCI_KITE_PASSWORD_SECRET_OCID=${kite_password_secret_ocid}
       OCI_REPO_URL=${repo_url}
       OCI_REPO_BRANCH=${repo_branch}
 %{if callback_bind_port > 0 ~}
@@ -375,6 +380,7 @@ write_files:
       RuntimeDirectory=zerodha-agent
       RuntimeDirectoryMode=0700
       Environment=PYTHONUNBUFFERED=1
+      Environment=PATH=/home/ubuntu/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       EnvironmentFile=-/etc/default/zerodha-agent
       ExecStart=/usr/local/bin/run-zerodha-agent.sh
       Restart=always
@@ -413,6 +419,12 @@ runcmd:
   # 3. Prepare application directory owned by ubuntu
   - mkdir -p ${app_dir}
   - chown -R ubuntu:ubuntu ${app_dir}
+  # 3b. Install official Zerodha kite-cli for free personal market data (quotes & historical candles)
+  - |
+    if [ ! -x /home/ubuntu/.local/bin/kite ]; then
+      su - ubuntu -c "curl -fsSL https://raw.githubusercontent.com/zerodha/kite-cli/main/scripts/install.sh | sh" || echo "kite-cli install failed; continuing bootstrap"
+    fi
+    grep -q '.local/bin' /home/ubuntu/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> /home/ubuntu/.bashrc
 %{if repo_url != "" ~}
   # 4. Clone repo using OCI Vault Git token (if set) and build .venv
   - su - ubuntu -c "/usr/local/bin/sync-zerodha-repo.sh"

@@ -31,6 +31,7 @@ enable_vault_secrets           = true
 tailscale_auth_key_secret_ocid = "" # OCID of Vault secret (e.g. 'tailscale-auth-key') for Tailscale auto-join
 git_token_secret_ocid          = "" # OCID of shared Vault secret (e.g. 'github-pat-read') for private repo clone/pull
 vault_secret_ocid              = "" # Optional OCID of Vault secret holding .env lines (or scp .env manually)
+kite_password_secret_ocid      = "" # Optional OCID of cloud-infra Vault secret 'free-zerodha-kite-password' for /login_cli
 
 # Optional: auto-clone repo and build .venv on first boot (set for fresh/rebuilt VMs)
 repo_url    = "https://github.com/<your-user>/zerodha-trading-agent.git"

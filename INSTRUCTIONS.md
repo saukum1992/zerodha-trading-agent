@@ -82,8 +82,9 @@ Edit **[config.toml](file:///C:/Users/sauku/VSCode/zerodha-trading-agent/config.
 # "PAPER" (virtual simulation with exact fee deduction) or "LIVE" (real Zerodha Kite orders)
 mode = "PAPER"
 
-# Direct exchange historical candles via Zerodha Kite Connect API (True NSE ticks, zero latency)
-data_source = "zerodha"
+# Market data source: "kite_cli" (free Zerodha CLI quotes & candles), "zerodha" (paid Kite API), or "yfinance"
+data_source = "kite_cli"
+# Optional for Telegram /login_cli: set ZERODHA_USER_ID & ZERODHA_PASSWORD in .env / OCI Vault so only /otp is needed.
 
 # Strategy Engine: "ensemble" (SuperTrend + EMA + RSI consensus)
 strategy = "ensemble"

@@ -271,11 +271,95 @@ class TelegramNotifier:
                         ):
                             text = msg.get("text", "").strip()
                             if text:
+                                msg_id = msg.get("message_id")
+                                if isinstance(msg_id, int):
+                                    if not hasattr(self, "_cmd_message_ids"):
+                                        self._cmd_message_ids: dict[str, list[int]] = {}
+                                    self._cmd_message_ids.setdefault(text, []).append(msg_id)
                                 commands.append(text)
         except Exception:
             pass
 
         return commands
+
+    def delete_message_for_command(self, cmd_text: str) -> bool:
+        """
+        Deletes the most recent Telegram message matching ``cmd_text`` so sensitive
+        inputs (like ``/cli_pass`` or ``/otp``) do not linger in chat history.
+        """
+        id_map = getattr(self, "_cmd_message_ids", None)
+        if not id_map or not self.is_configured:
+            return False
+        ids = id_map.get(cmd_text)
+        if not ids:
+            return False
+        msg_id = ids.pop(0)
+        if not ids:
+            id_map.pop(cmd_text, None)
+        return self.delete_message(msg_id)
+
+    def delete_message(self, message_id: int) -> bool:
+        """Calls Telegram Bot API ``deleteMessage`` for the configured chat."""
+        if not self.is_configured or not message_id:
+            return False
+        try:
+            url = f"https://api.telegram.org/bot{self.bot_token}/deleteMessage"
+            resp = requests.post(
+                url,
+                json={"chat_id": self.chat_id, "message_id": int(message_id)},
+                timeout=5,
+            )
+            return bool(resp.ok)
+        except Exception:
+            return False
+
+    @staticmethod
+    def parse_cli_login_command(text: str) -> tuple[str | None, str]:
+        """
+        Parses Telegram commands for interactive ``kite-cli`` login:
+          - ``/login_cli [user_id]``
+          - ``/cli_pass <password>``
+          - ``/cli_method <sms|totp|app_code|pin>``
+          - ``/otp <code>``
+          - ``/cli_cancel``
+
+        Returns:
+            ``(action, payload)`` where ``action`` is one of
+            ``'start'``, ``'password'``, ``'method'``, ``'otp'``, ``'cancel'``, or ``None``.
+        """
+        clean = (text or "").strip()
+        if not clean:
+            return None, ""
+        parts = clean.split(maxsplit=1)
+        head = parts[0].lower()
+        if "@" in head and head.startswith("/"):
+            head = head.split("@", 1)[0]
+        payload = parts[1].strip() if len(parts) > 1 else ""
+
+        if head == "/login_cli":
+            return "start", payload
+        if head == "/cli_pass":
+            return "password", payload
+        if head == "/cli_method":
+            return "method", payload
+        if head == "/otp":
+            return "otp", payload
+        if head == "/cli_cancel":
+            return "cancel", ""
+        return None, ""
+
+    def send_cli_login_prompt(self, reason: str = "Daily Kite CLI session expired") -> bool:
+        """Sends a Telegram reminder prompting the user to refresh the ``kite-cli`` session."""
+        now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+        safe_reason = html.escape(reason)
+        msg = (
+            "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
+            f"• <b>Reason</b>: {safe_reason}\n"
+            f"• <b>Time</b>: <code>{now_str}</code>\n\n"
+            "Send <code>/login_cli</code> to start interactive login right here on Telegram "
+            "(then reply with <code>/otp &lt;code&gt;</code>; password messages are auto-deleted)."
+        )
+        return self.send_message(msg)
 
     @staticmethod
     def parse_login_command(text: str, allow_bare_token: bool = False) -> tuple[bool, str]:
@@ -328,7 +412,9 @@ class TelegramNotifier:
         "• <code>/portfolio</code> — Live Zerodha holdings, margins &amp; positions\n"
         "• <code>/capacity [ocpus gb]</code> — Live OCI Flex VM host capacity check\n"
         "• <code>/log [n]</code> — Last <i>n</i> lines of running log (default/0 = 10, max 50)\n"
-        "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite login\n"
+        "• <code>/login [url_or_token]</code> — Start/complete Zerodha Kite API login\n"
+        "• <code>/login_cli [user_id]</code> — Start interactive <code>kite-cli</code> login (<code>/otp &lt;code&gt;</code>)\n"
+        "• <code>/cli_cancel</code> — Cancel an active <code>kite-cli</code> login prompt\n"
         "• <code>/kill</code> (or <code>/stop</code>) — Halt all trading activities persistently\n"
         "• <code>/resume</code> — Resume trading after <code>/kill</code>\n"
         "• <code>/help</code> — Show this command reference"
@@ -364,9 +450,17 @@ class TelegramNotifier:
         return self.send_message(msg)
 
     def send_login_prompt(
-        self, login_url: str, reason: str = "Zerodha authentication required"
+        self,
+        login_url: str,
+        reason: str = "Zerodha authentication required",
+        include_cli_login: bool = False,
+        cli_reason: str = "Pre-market reminder: today's kite-cli market-data session is expired",
     ) -> bool:
-        """Sends the Zerodha Kite OAuth login URL and current auto-capture/fallback steps."""
+        """
+        Sends the Zerodha Kite OAuth login URL and current auto-capture/fallback steps.
+        When ``include_cli_login=True``, appends the ``kite-cli`` login instructions in
+        the same Telegram message so both morning reminders arrive as a single alert.
+        """
         safe_reason = html.escape(str(reason))
         safe_url = html.escape(str(login_url), quote=True)
         redirect_url = str(getattr(config, "REDIRECT_URL", "http://127.0.0.1") or "").strip()
@@ -391,13 +485,22 @@ class TelegramNotifier:
             f"• <b>Reason</b>: {safe_reason}\n"
             f'• <b>Login Link</b>: <a href="{safe_url}">Tap here to open Zerodha Kite login</a>\n'
             f"• <b>URL</b>: <code>{safe_url}</code>\n\n"
-            f"<b>Automatic Login:</b>\n"
+            f"<b>Automatic Login (API):</b>\n"
             f"{auto_hint}\n\n"
             f"<b>Fallback (if auto-redirect didn't reach the VM):</b>\n"
             f"Copy the redirected URL containing <code>request_token=...</code> and reply:\n"
             f"<code>/login &lt;paste_redirect_url_or_token&gt;</code>\n"
             f"<i>(Or paste the redirected URL directly.)</i>"
         )
+        if include_cli_login:
+            safe_cli_reason = html.escape(str(cli_reason))
+            msg += (
+                "\n\n━━━━━━━━━━━━━━━━━━━━\n"
+                "📡 <b>[KITE CLI LOGIN REQUIRED]</b>\n"
+                f"• <b>Reason</b>: {safe_cli_reason}\n"
+                "Send <code>/login_cli</code> to start interactive login right here on Telegram "
+                "(then reply with <code>/otp &lt;code&gt;</code>; password messages are auto-deleted)."
+            )
         return self.send_message(msg)
 
     def send_login_success(self, user_name: str, user_id: str) -> bool:

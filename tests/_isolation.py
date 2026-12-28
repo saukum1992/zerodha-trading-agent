@@ -96,6 +96,7 @@ NETWORK_PATCH_TARGETS = [
     "urllib.request.urlopen",
     "yfinance.Ticker.history",
     "src.common.data_loader._get_kite",
+    "src.common.kite_cli_client.subprocess.run",
 ]
 
 AUTH_PATCH_TARGETS = [

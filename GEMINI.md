@@ -26,3 +26,9 @@ Whenever code is added, modified, refactored, or committed in this repository, y
    - Run linter & formatter: `python -m ruff check .` and `python -m ruff format .` (must be 100% PEP 8 compliant).
    - Run test suite: `python -m unittest tests/test_safety_guards.py` and `python src/execution/test_execution.py` (all tests must pass `OK`).
    - Verify master configuration in `config.toml`. Never hardcode API keys or secret credentials.
+
+5. **Secret Management Separation (`cloud-infra` vs. App Repo)**:
+   - **Never** define OCI Vault secrets, store plaintext secret values, or add OCI secret-push scripts inside `zerodha-trading-agent`.
+   - Define all OCI Vault secret placeholders in **`cloud-infra/terraform/oci/main.tf`** (`module.security.vault_secrets`).
+   - Create masked-prompt update scripts (`getpass`) in **`cloud-infra/scripts/update_<app>_<secret>.py`** using `scripts/_oci_vault.py`.
+   - In `zerodha-trading-agent`, only accept the Vault **Secret OCID** via Terraform (`terraform/oci/variables.tf`, `terraform.tfvars`, and empty placeholder in `terraform.tfvars.example`), pass it into `/etc/default/zerodha-agent`, and fetch it into memory at runtime in `cloud-init.yaml.tftpl` (`run-zerodha-agent.sh` via `fetch-oci-vault-env.py`).

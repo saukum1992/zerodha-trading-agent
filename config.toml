@@ -41,9 +41,11 @@ primary_engine = "swing"
 mode = "PAPER"
 
 # Historical & Real-Time Candle Data Feed:
-# - "zerodha" : Recommended. Direct exchange candles via Zerodha Kite Connect API (true NSE ticks, zero latency)
-# - "yfinance": Public Yahoo Finance API (free fallback)
-data_source = "yfinance"
+# - "kite_cli": Recommended on free Personal API plan. Uses official zerodha/kite-cli (--json)
+#               for live NSE quotes, circuit limits, and historical candles (free personal session).
+# - "zerodha" : Direct exchange candles via Kite Connect API (requires paid historical add-on).
+# - "yfinance": Public Yahoo Finance API (free fallback, delayed/no circuit limits).
+data_source = "kite_cli"
 
 # Polling Interval (in seconds) during continuous live market hours loop
 poll_interval_sec = 60

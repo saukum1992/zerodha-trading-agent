@@ -546,11 +546,15 @@ class TelegramAuthController:
         self.on_authenticated = on_authenticated
         self.awaiting_auth = False
         self._last_reminder_date: date | None = None
+        self._last_cli_reminder_date: date | None = None
         self._last_prompt_ts: float = 0.0
         self._cb_pair: tuple[HTTPServer, threading.Thread] | None = None
         self._cb_box: dict[str, Any] = {}
         self._cb_stop: threading.Event | None = None
         self._cb_deadline: float = 0.0
+        from src.common.kite_cli_client import KiteCliPtyLogin
+
+        self._cli_login = KiteCliPtyLogin()
 
     def _ensure_callback_listener(self) -> None:
         """Starts or extends the temporary OAuth redirect listener for remote/local auto-capture."""
@@ -585,12 +589,21 @@ class TelegramAuthController:
         except Exception as err:
             notifier.send_login_error(redact_secrets(str(err)))
 
+    def poll_cli_login(self, notifier: TelegramNotifier) -> bool:
+        """Flushes any queued prompts/results from an active ``kite-cli`` PTY login session."""
+        msgs = self._cli_login.pop_messages()
+        for msg in msgs:
+            notifier.send_message(msg)
+        return bool(msgs)
+
     def poll_callback(self, notifier: TelegramNotifier) -> bool:
         """
         Checks whether the background OAuth callback listener captured a request_token
-        (e.g. via Tailscale Serve HTTPS) and completes login automatically.
+        (e.g. via Tailscale Serve HTTPS) and completes login automatically, and flushes
+        any pending prompts from an active ``kite-cli`` PTY login session.
         Returns True if authentication completed, False otherwise.
         """
+        self.poll_cli_login(notifier)
         if self._cb_pair is None:
             return False
 
@@ -608,9 +621,9 @@ class TelegramAuthController:
         """Returns True when this engine mode depends on Zerodha Kite sessions."""
         if self.mode == "LIVE":
             return True
-        if (
-            self.mode == "PAPER"
-            and str(getattr(config, "DATA_SOURCE", "zerodha")).lower() == "zerodha"
+        if self.mode == "PAPER" and str(getattr(config, "DATA_SOURCE", "zerodha")).lower() in (
+            "zerodha",
+            "kite_cli",
         ):
             return True
         return False
@@ -641,9 +654,6 @@ class TelegramAuthController:
             return False
 
         today = now.date()
-        if self._last_reminder_date == today:
-            return False
-
         rem_h, rem_m = self._parse_hhmm(
             str(getattr(config, "PREMARKET_AUTH_REMINDER_TIME", "08:00"))
         )
@@ -652,26 +662,71 @@ class TelegramAuthController:
         if not (window_start <= now < market_open):
             return False
 
-        if is_token_valid(config.TOKEN_FILE_PATH):
-            self._last_reminder_date = today
-            return False
+        sent_any = False
 
-        try:
-            login_url = get_login_url()
-            sent = notifier.send_login_prompt(
-                login_url,
-                reason="Pre-market reminder: today's Zerodha session is not authenticated yet",
-            )
-            if sent:
+        # Determine which sessions need reminding today
+        need_api = False
+        if self._last_reminder_date != today:
+            if is_token_valid(config.TOKEN_FILE_PATH):
                 self._last_reminder_date = today
-                self._last_prompt_ts = time.monotonic()
-                self._ensure_callback_listener()
-                return True
-        except Exception as err:
-            print(
-                f"[Auth Warning] Failed to send pre-market Telegram login reminder: {redact_secrets(str(err))}"
-            )
-        return False
+            else:
+                need_api = True
+
+        need_cli = False
+        if (
+            str(getattr(config, "DATA_SOURCE", "zerodha")).lower() == "kite_cli"
+            and self._last_cli_reminder_date != today
+        ):
+            from src.common.kite_cli_client import is_kite_cli_session_valid
+
+            if is_kite_cli_session_valid(now_ist=now):
+                self._last_cli_reminder_date = today
+            else:
+                need_cli = True
+
+        # Send a single combined message when both API & CLI sessions are expired
+        if need_api:
+            try:
+                login_url = get_login_url()
+                if need_cli:
+                    sent = notifier.send_login_prompt(
+                        login_url,
+                        reason="Pre-market reminder: today's Zerodha API session is not authenticated yet",
+                        include_cli_login=True,
+                        cli_reason="Pre-market reminder: today's kite-cli market-data session is expired",
+                    )
+                else:
+                    sent = notifier.send_login_prompt(
+                        login_url,
+                        reason="Pre-market reminder: today's Zerodha API session is not authenticated yet",
+                    )
+                if sent:
+                    self._last_reminder_date = today
+                    self._last_prompt_ts = time.monotonic()
+                    self._ensure_callback_listener()
+                    sent_any = True
+                    if need_cli:
+                        self._last_cli_reminder_date = today
+                        need_cli = False
+            except Exception as err:
+                print(
+                    f"[Auth Warning] Failed to send pre-market Telegram login reminder: {redact_secrets(str(err))}"
+                )
+
+        if need_cli:
+            try:
+                sent_cli = notifier.send_cli_login_prompt(
+                    reason="Pre-market reminder: today's kite-cli market-data session is expired"
+                )
+                if sent_cli:
+                    self._last_cli_reminder_date = today
+                    sent_any = True
+            except Exception as err:
+                print(
+                    f"[Auth Warning] Failed to send pre-market kite-cli reminder: {redact_secrets(str(err))}"
+                )
+
+        return sent_any
 
     def handle_token_exception(
         self,
@@ -717,11 +772,87 @@ class TelegramAuthController:
                     f"[Auth Warning] Failed to send Telegram re-auth prompt: {redact_secrets(str(err))}"
                 )
 
+    def _handle_cli_login_command(
+        self, action: str, payload: str, raw_cmd: str, notifier: TelegramNotifier
+    ) -> bool:
+        """Handles /login_cli, /cli_pass, /cli_method, /otp, and /cli_cancel commands."""
+        if not bool(getattr(config, "TELEGRAM_LOGIN_ENABLED", True)):
+            notifier.send_message(
+                "⚠️ <code>telegram_login_enabled</code> is disabled in <code>config.toml</code>."
+            )
+            return True
+
+        if action == "cancel":
+            stopped = self._cli_login.cancel()
+            notifier.send_message(
+                "🛑 Cancelled active kite-cli login session."
+                if stopped
+                else "ℹ️ No active kite-cli login session."
+            )
+            return True
+
+        if action == "start":
+            if self._cli_login.state == "awaiting_user_id" and payload:
+                ok, msg = self._cli_login.submit_input(
+                    payload, expected_states=("awaiting_user_id",)
+                )
+            else:
+                ok, msg = self._cli_login.start(user_id=payload or None)
+            icon = "📡" if ok else "⚠️"
+            notifier.send_message(f"{icon} {msg}")
+            time.sleep(0.15)
+            self.poll_cli_login(notifier)
+            return True
+
+        if action == "password":
+            notifier.delete_message_for_command(raw_cmd)
+            if not payload:
+                notifier.send_message("⚠️ Usage: <code>/cli_pass &lt;password&gt;</code>")
+                return True
+            ok, msg = self._cli_login.submit_input(payload, expected_states=("awaiting_password",))
+            if not ok:
+                notifier.send_message(f"⚠️ {msg}")
+            time.sleep(0.15)
+            self.poll_cli_login(notifier)
+            return True
+
+        if action == "method":
+            if not payload:
+                notifier.send_message("⚠️ Usage: <code>/cli_method sms|totp|app_code|pin</code>")
+                return True
+            ok, msg = self._cli_login.submit_input(payload, expected_states=("awaiting_method",))
+            if not ok:
+                notifier.send_message(f"⚠️ {msg}")
+            time.sleep(0.15)
+            self.poll_cli_login(notifier)
+            return True
+
+        if action == "otp":
+            notifier.delete_message_for_command(raw_cmd)
+            if not payload:
+                notifier.send_message("⚠️ Usage: <code>/otp &lt;code&gt;</code>")
+                return True
+            ok, msg = self._cli_login.submit_input(payload, expected_states=("awaiting_otp",))
+            if not ok:
+                notifier.send_message(f"⚠️ {msg}")
+            time.sleep(0.15)
+            self.poll_cli_login(notifier)
+            return True
+
+        return False
+
     def handle_telegram_command(self, cmd: str, notifier: TelegramNotifier) -> bool:
         """
-        Processes /login and /reauth commands (or direct request_token= URLs).
+        Processes /login, /reauth, /login_cli, /cli_pass, /cli_method, /otp, /cli_cancel
+        commands (or direct request_token= URLs).
         Returns True if cmd was a login command/payload, False otherwise.
         """
+        from src.common.alerts.telegram_notifier import TelegramNotifier as _TgNotifier
+
+        cli_action, cli_payload = _TgNotifier.parse_cli_login_command(cmd)
+        if cli_action is not None:
+            return self._handle_cli_login_command(cli_action, cli_payload, cmd, notifier)
+
         is_login, payload = notifier.parse_login_command(cmd, allow_bare_token=self.awaiting_auth)
         if not is_login:
             return False

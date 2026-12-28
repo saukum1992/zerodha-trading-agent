@@ -66,6 +66,11 @@ variable "vault_secret_ocid" {
   type = string
 }
 
+variable "kite_password_secret_ocid" {
+  type    = string
+  default = ""
+}
+
 variable "repo_url" {
   type = string
 }

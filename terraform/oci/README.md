@@ -1,6 +1,6 @@
 # OCI Always Free Terraform Stack (`terraform/oci`)
 
-Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Principal IAM stack on Oracle Cloud Infrastructure (defaulting to Mumbai `ap-mumbai-1`) pre-bootstrapped for `zerodha-trading-agent` (`Asia/Kolkata` timezone, 2 GB swapfile, Python venv tooling, optional Tailscale, optional auto-clone, and `zerodha-agent.service` systemd unit).
+Provisions a **$0 Always Free** Ubuntu VM, VCN, and OCI Vault + Instance Principal IAM stack on Oracle Cloud Infrastructure (defaulting to Mumbai `ap-mumbai-1`) pre-bootstrapped for `zerodha-trading-agent` (`Asia/Kolkata` timezone, 2 GB swapfile, Python venv tooling, official Zerodha `kite-cli` binary in `/home/ubuntu/.local/bin/kite`, optional Tailscale, optional auto-clone, and `zerodha-agent.service` systemd unit).
 
 ## Modular Layout (`modules/`)
 - `modules/network`: Always Free VCN, Internet Gateway, public route table, security list (`UDP 41641` for Tailscale), and public subnet.
