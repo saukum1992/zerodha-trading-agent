@@ -235,6 +235,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
    * `src.common.auth`: Kite Connect token validation, triple-channel auth (local/Tailscale-Serve HTTP redirect callback listener via `CALLBACK_BIND_HOST`/`CALLBACK_BIND_PORT`, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder, `TokenException` recovery & background callback polling), atomic token persistence, session cache.
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
+     * **Incremental candle fetch** (`zerodha` and `kite_cli` sources): when `data/historical/<SYM>_<period>_<interval>.csv` exists, only the tail is requested (2-day overlap intraday, 10-day daily). The overlap's closed-bar closes must match the cache within 0.1%; a mismatch (split/bonus adjustment), a stale/short/corrupt cache, an empty response or any fetch error falls back to the full-window fetch, so results equal a full fetch. Toggle with `data_loader.INCREMENTAL_FETCH_ENABLED`. The `yfinance` path is unchanged.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.
    * `src.common.market_regime`: Macro NIFTY 50 trend classifier and India VIX fail-closed governor.
    * `src.common.events`: Macro risk calendar (NSE/BSE 2024-2028 holidays, holiday-shifted expiry, circular guard).
