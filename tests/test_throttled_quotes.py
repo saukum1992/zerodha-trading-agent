@@ -21,8 +21,11 @@ class TestThrottledQuotes(unittest.TestCase):
         cls.test_dir.cleanup()
 
     def setUp(self):
-        # Reset global quote timer
+        # Reset global quote timer and force zerodha quote path
         src.common.order_manager._LAST_QUOTE_TIME = 0.0
+        ds_patch = patch.object(src.common.order_manager.config, "DATA_SOURCE", "zerodha")
+        ds_patch.start()
+        self.addCleanup(ds_patch.stop)
         self.mock_kite = MagicMock()
         self.mock_kite.quote.return_value = {
             "NSE:INFY": {"last_price": 1000.0, "lower_circuit_limit": 900.0},

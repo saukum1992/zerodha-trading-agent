@@ -33,6 +33,12 @@ def _make_kite_rows(dates: list[str], last_close: float = 6887.0, last_vol: int 
 
 
 class TestDataLoaderCompletedSessions(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        p = patch.object(data_loader.config, "DATA_SOURCE", "zerodha")
+        p.start()
+        self.addCleanup(p.stop)
+
     def _mock_datetime(self, fixed_ist: datetime):
         mock_dt = MagicMock(wraps=datetime)
         mock_dt.now.return_value = fixed_ist

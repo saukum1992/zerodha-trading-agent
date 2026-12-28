@@ -242,9 +242,10 @@ class TestRemoteCommands(IsolatedTestCase):
         for cmd in (
             "/status",
             "/portfolio",
-            "/capacity",
             "/log",
             "/login",
+            "/logincli",
+            "/clicancel",
             "/kill",
             "/resume",
             "/help",
@@ -359,7 +360,10 @@ class TestRemoteCommands(IsolatedTestCase):
             }
         )
 
-        with patch("src.swing.swing_engine.send_telegram_alert") as alert_mock:
+        with (
+            patch.object(config, "DATA_SOURCE", "zerodha"),
+            patch("src.swing.swing_engine.send_telegram_alert") as alert_mock,
+        ):
             engine.send_status_reply()
 
         alert_mock.assert_called_once()
