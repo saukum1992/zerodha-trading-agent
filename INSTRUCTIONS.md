@@ -92,7 +92,7 @@ strategy = "ensemble"
 # Timeframe for intraday candles
 candle_interval = "15m"
 lookback_period = "1mo"
-poll_interval_sec = 60
+poll_interval_sec = 60   # fixed-rate cadence from cycle start (no drift); intraday also wakes ~5s after each bar close
 
 # Dual-Filter News Gate: blocks technical buys if news is bearish
 use_news_filter = true

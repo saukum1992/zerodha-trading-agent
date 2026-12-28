@@ -232,6 +232,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
+   * `src.common.scheduling`: Loop cadence. Next cycle = earlier of `cycle_start + poll_interval_sec` (fixed-rate, so the period no longer drifts by the cycle duration) and `bar close + 5s` (intraday only; bar grid anchored at 09:15 IST), so a freshly closed candle is evaluated promptly. It never lowers monitoring frequency; an overrunning cycle idles `min(poll, 10s)` instead of running back-to-back; Telegram commands are still polled every 2s. Swing uses the fixed-rate cadence only. Toggle bar alignment with `scheduling.ALIGN_TO_BAR_CLOSE`.
    * `src.common.auth`: Kite Connect token validation, triple-channel auth (local/Tailscale-Serve HTTP redirect callback listener via `CALLBACK_BIND_HOST`/`CALLBACK_BIND_PORT`, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder, `TokenException` recovery & background callback polling), atomic token persistence, session cache.
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
