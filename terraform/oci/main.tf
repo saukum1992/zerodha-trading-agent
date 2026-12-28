@@ -26,32 +26,32 @@ module "network" {
 module "compute" {
   source = "./modules/compute"
 
-  compartment_ocid                  = var.compartment_ocid
-  name_prefix                       = var.name_prefix
-  availability_domain_index         = var.availability_domain_index
-  instance_shape                    = var.instance_shape
-  arm_ocpus                         = var.arm_ocpus
-  arm_memory_in_gbs                 = var.arm_memory_in_gbs
-  boot_volume_size_in_gbs           = var.boot_volume_size_in_gbs
-  ubuntu_version                    = var.ubuntu_version
-  ssh_public_key                    = var.ssh_public_key
-  subnet_id                         = module.network.public_subnet_id
-  cloud_init_template_path          = "${path.module}/cloud-init.yaml.tftpl"
-  app_dir                           = var.app_dir
-  install_tailscale                 = var.install_tailscale
-  tailscale_auth_key_secret_ocid    = var.tailscale_auth_key_secret_ocid
-  swap_size_gb                      = var.swap_size_gb
-  git_token_secret_ocid             = var.git_token_secret_ocid
-  vault_secret_ocid                 = var.vault_secret_ocid
-  kite_password_secret_ocid         = var.kite_password_secret_ocid
-  repo_url                          = var.repo_url
-  repo_branch                       = var.repo_branch
-  callback_bind_port                = var.callback_bind_port
-  enable_tailscale_serve            = var.enable_tailscale_serve
-  enable_backup_bucket              = var.enable_backup_bucket
-  backup_bucket_name                = local.backup_bucket_name
-  backup_bucket_namespace           = data.oci_objectstorage_namespace.ns.namespace
-  freeform_tags                     = var.freeform_tags
+  compartment_ocid               = var.compartment_ocid
+  name_prefix                    = var.name_prefix
+  availability_domain_index      = var.availability_domain_index
+  instance_shape                 = var.instance_shape
+  arm_ocpus                      = var.arm_ocpus
+  arm_memory_in_gbs              = var.arm_memory_in_gbs
+  boot_volume_size_in_gbs        = var.boot_volume_size_in_gbs
+  ubuntu_version                 = var.ubuntu_version
+  ssh_public_key                 = var.ssh_public_key
+  subnet_id                      = module.network.public_subnet_id
+  cloud_init_template_path       = "${path.module}/cloud-init.yaml.tftpl"
+  app_dir                        = var.app_dir
+  install_tailscale              = var.install_tailscale
+  tailscale_auth_key_secret_ocid = var.tailscale_auth_key_secret_ocid
+  swap_size_gb                   = var.swap_size_gb
+  git_token_secret_ocid          = var.git_token_secret_ocid
+  vault_secret_ocid              = var.vault_secret_ocid
+  kite_password_secret_ocid      = var.kite_password_secret_ocid
+  repo_url                       = var.repo_url
+  repo_branch                    = var.repo_branch
+  callback_bind_port             = var.callback_bind_port
+  enable_tailscale_serve         = var.enable_tailscale_serve
+  enable_backup_bucket           = var.enable_backup_bucket
+  backup_bucket_name             = local.backup_bucket_name
+  backup_bucket_namespace        = data.oci_objectstorage_namespace.ns.namespace
+  freeform_tags                  = var.freeform_tags
 }
 
 # 4. Object Storage Backups (Always Free 20 GB Pool + 30-Day Lifecycle Policy)
