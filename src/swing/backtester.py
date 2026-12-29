@@ -2588,6 +2588,8 @@ class SwingPortfolioBacktester:
             "profit_factor": round(profit_factor, 2),
             "gross_pnl": round(gross_pnl, 2),
             "total_charges": round(total_charges, 2),
+            "equity_net_pnl": round(sum(t.net_pnl for t in completed_trades), 2),
+            "liquid_cash_yield_earned": round(liquid_cash_yield_earned, 2),
             "net_pnl": round(net_pnl, 2),
             "post_tax_pnl": round(post_tax_pnl, 2),
             "regime_mode": self.regime_mode,

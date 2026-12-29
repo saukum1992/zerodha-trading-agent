@@ -432,6 +432,12 @@ def run_swing_portfolio_backtest_cli(
     print(
         f"Total Statutory CNC Charges  : ₹{results['total_charges']:,.2f} (Zero Brokerage, DP, STT, GST)"
     )
+    eq_net = float(results.get("equity_net_pnl", results["gross_pnl"] - results["total_charges"]))
+    liq_yld = float(results.get("liquid_cash_yield_earned", 0.0))
+    eq_sign = "+" if eq_net >= 0 else ""
+    print(f"Equity-Only Net P&L          : {eq_sign}₹{eq_net:,.2f}")
+    if liq_yld > 0:
+        print(f"LIQUIDCASE Idle-Cash Yield   : +₹{liq_yld:,.2f}")
     print(
         f"Net Pre-Tax Portfolio P&L    : {pnl_sign}₹{results['net_pnl']:,.2f} ({pnl_sign}{results['roi_pct']:.2f}% ROI)"
     )
