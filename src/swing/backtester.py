@@ -751,12 +751,16 @@ class SwingBacktester:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
                     elif (
-                        position.days_held >= 5
+                        self.failure_stop_days > 0
+                        and position.days_held >= self.failure_stop_days
                         and not position.target_1_hit
                         and close_p < position.entry_price
                     ):
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
-                        exit_reason = f"Breakout Failure Stop Hit (Held {position.days_held}d >= 5d with return < 0.0%)"
+                        exit_reason = (
+                            f"Breakout Failure Stop Hit "
+                            f"(Held {position.days_held}d >= {self.failure_stop_days}d with return < 0.0%)"
+                        )
                     elif (
                         self.max_holding_days > 0
                         and position.days_held >= self.max_holding_days
