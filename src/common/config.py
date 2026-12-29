@@ -237,6 +237,9 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "SRF": "Paints & Chemicals",
     "BERGEPAINT": "Paints & Chemicals",
     "DEEPAKNTR": "Paints & Chemicals",
+    # Cash / Liquid ETF (Idle Cash Sweep)
+    "LIQUIDCASE": "Cash / Liquid ETF",
+    "LIQUIDBEES": "Cash / Liquid ETF",
 }
 
 

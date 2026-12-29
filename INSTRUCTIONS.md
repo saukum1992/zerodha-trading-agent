@@ -89,7 +89,7 @@ data_source = "kite_cli"
 #   breakeven_buffer_pct = 0.0     (0.0% buffer; proven +₹15,546 / PF 1.76)
 #   time_stop_mode = "fixed"       (default proven +₹22.8k/PF 1.74 OOS; opt-in "dynamic" uses daily health review)
 #   review_exit_score_threshold = 60.0  (0-100 score; exit after review_exit_confirm_days = 2 weak bars)
-#   enable_liquid_cash_sweep = true (PAPER-only LIQUIDCASE idle-cash sweep; 80% T+0 / 20% T+1)
+#   enable_liquid_cash_sweep = true (PAPER & LIVE parity LIQUIDCASE sweep via OrderManager; 80% T+0 / 20% T+1)
 # Deploy to OCI VM over Tailscale SSH: python scripts/deploy_vm.py
 # Telegram login: /login (API OAuth) and /logincli (auto-fills Vault password; reply with bare OTP)
 

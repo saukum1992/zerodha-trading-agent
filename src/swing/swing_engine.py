@@ -148,7 +148,20 @@ class SwingTradingEngine:
             symbol=str(getattr(config, "SWING_LIQUID_CASH_SYMBOL", "LIQUIDCASE")),
             min_park_amount=float(getattr(config, "SWING_LIQUID_CASH_MIN_PARK", 15000.0)),
             cash_buffer=float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0)),
+            order_manager=self.order_mgr,
+            price_fetcher=self._fetch_liquid_cash_price,
         )
+
+    def _fetch_liquid_cash_price(self, symbol: str) -> float | None:
+        """Fetches live LTP for the idle-cash ETF via OrderManager (fails closed)."""
+        try:
+            quotes = self.order_mgr.fetch_live_quotes([symbol])
+            val = quotes.get(symbol) or quotes.get(f"NSE:{symbol}")
+            if val is not None and float(val) > 0:
+                return float(val)
+        except Exception:
+            pass
+        return None
 
     def get_symbol_sector(self, symbol: str) -> str:
         """Returns verified industry sector from watchlist sector map or KNOWN_SECTOR_MAP."""
@@ -1572,6 +1585,18 @@ class SwingTradingEngine:
                 f"   Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%) | Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)"
             )
 
+            # Redeem LIQUIDCASE if free unparked cash is insufficient for this entry (PAPER & LIVE parity)
+            if self.liquid_cash.enabled and self.liquid_cash.current_value > 0:
+                unparked_cash = max(0.0, available_budget - self.liquid_cash.current_value)
+                if trade_cost > unparked_cash:
+                    shortfall = trade_cost - unparked_cash
+                    t0_cash, _, _ = self.liquid_cash.redeem_for_buy(shortfall)
+                    if t0_cash <= 0:
+                        print(
+                            f"[Swing Engine] LIQUIDCASE redemption failed/unavailable for {symbol}. Skipping entry."
+                        )
+                        continue
+
             # Execute checked CNC BUY order via OrderManager (validates and routes with fill confirmation)
             ok_buy, fill_quantity, entry_fill_price, gtt_id, why_buy = self._place_cnc(
                 symbol=symbol,
@@ -1720,8 +1745,9 @@ class SwingTradingEngine:
         # 3. Execute New Entries
         new_entries = self.execute_new_entries(candidates, ignore_hours=ignore_hours)
 
-        # 4. PAPER-only idle cash sweep into LIQUIDCASE (tracks yield, DP fee, T+0/T+1)
+        # 4. Unified idle cash sweep into LIQUIDCASE (PAPER & LIVE parity)
         if self.liquid_cash.enabled:
+            self.liquid_cash.reconcile_with_broker()
             self.liquid_cash.settle_pending_cash()
             self.liquid_cash.accrue_daily_yield()
             avail_after = self.portfolio_mgr.get_available_budget()

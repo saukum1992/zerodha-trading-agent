@@ -61,12 +61,78 @@ class TestLiquidCashSweepManager(unittest.TestCase):
             lines = mgr.format_status_lines()
             self.assertTrue(any("LIQUIDCASE" in ln for ln in lines))
 
-    def test_disabled_in_live_mode(self) -> None:
+    def test_live_mode_fails_closed_without_price_or_order_manager(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             mgr = LiquidCashSweepManager(mode="LIVE", enabled=True, data_dir=Path(td))
-            self.assertFalse(mgr.enabled)
+            self.assertTrue(mgr.enabled)
+            # No price fetcher -> refuses to guess 100.0
             self.assertEqual(mgr.park_idle_cash(100_000.0), (0, 0.0, 0.0))
-            self.assertEqual(mgr.format_status_lines(), [])
+            # Explicit price but no order_manager -> refuses to mutate state
+            self.assertEqual(mgr.park_idle_cash(100_000.0, price=105.0), (0, 0.0, 0.0))
+            self.assertEqual(mgr.current_value, 0.0)
+
+    def test_live_mode_parks_and_redeems_only_after_broker_fill(self) -> None:
+        class FakeOrderMgr:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, object]] = []
+                self.next_status = "COMPLETE"
+                self.broker_qty = 0
+
+            def get_broker_cnc_quantity(self, symbol: str) -> int:
+                return self.broker_qty
+
+            def place_order(self, **kwargs: object) -> dict[str, object]:
+                self.calls.append(kwargs)
+                if self.next_status != "COMPLETE":
+                    return {"status": self.next_status, "message": "vetoed"}
+                qty = int(str(kwargs["quantity"]))
+                px = float(str(kwargs["price"]))
+                if kwargs["transaction_type"] == "BUY":
+                    self.broker_qty += qty
+                else:
+                    self.broker_qty = max(0, self.broker_qty - qty)
+                return {"status": "COMPLETE", "filled_quantity": qty, "average_price": px}
+
+        with tempfile.TemporaryDirectory() as td:
+            om = FakeOrderMgr()
+            mgr = LiquidCashSweepManager(
+                mode="LIVE",
+                enabled=True,
+                symbol="LIQUIDCASE",
+                min_park_amount=15_000.0,
+                cash_buffer=2_000.0,
+                data_dir=Path(td),
+                order_manager=om,
+                price_fetcher=lambda _sym: 100.0,
+            )
+            # Rejected BUY leaves state untouched
+            om.next_status = "REJECTED"
+            self.assertEqual(mgr.park_idle_cash(52_000.0, today=date(2026, 12, 29)), (0, 0.0, 0.0))
+            self.assertEqual(mgr.current_value, 0.0)
+
+            # Confirmed BUY updates state
+            om.next_status = "COMPLETE"
+            u, gross, fee = mgr.park_idle_cash(52_000.0, today=date(2026, 12, 29))
+            self.assertGreater(u, 490)
+            self.assertGreater(gross, 49_000.0)
+            self.assertGreater(fee, 0.0)
+            self.assertEqual(om.calls[-1]["sector"], "Cash / Liquid ETF")
+            self.assertEqual(om.calls[-1]["product"], "CNC")
+
+            # Rejected SELL leaves units untouched and returns 0
+            om.next_status = "REJECTED"
+            self.assertEqual(
+                mgr.redeem_for_buy(20_000.0, today=date(2026, 12, 29)), (0.0, 0.0, 0.0)
+            )
+            self.assertEqual(int(mgr.state["units"]), u)
+
+            # Confirmed SELL reduces units and tracks T+1
+            om.next_status = "COMPLETE"
+            t0, t1, r_fee = mgr.redeem_for_buy(20_000.0, today=date(2026, 12, 29))
+            self.assertGreaterEqual(t0, 20_000.0)
+            self.assertGreater(t1, 0.0)
+            self.assertGreater(r_fee, 15.93)
+            self.assertLess(int(mgr.state["units"]), u)
 
 
 if __name__ == "__main__":
