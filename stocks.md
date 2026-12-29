@@ -35,7 +35,7 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - TCS                 # Tata Consultancy Services - IT Market Leader
 - TECHM               # Tech Mahindra - Telecom & Enterprise IT
 - HCLTECH             # HCL Technologies - Global IT Services & ER&D
-- LTIM                # LTIMindtree - Enterprise Digital & Cloud IT
+# LTIM removed: No Zerodha instrument token found for 'LTIM' (renamed/delisted ticker)
 - COFORGE             # Coforge Ltd - Mid-Cap IT & Digital Services
 - PERSISTENT          # Persistent Systems - Software Product Engineering
 - MPHASIS             # Mphasis Ltd - Cloud & Cognitive IT Services
