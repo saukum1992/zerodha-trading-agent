@@ -60,6 +60,11 @@ incremental_fetch_enabled = true
 # the fixed-rate poll_interval_sec cadence so newly closed candles are evaluated promptly.
 align_to_bar_close = true
 
+# Fresh Daily Candle Cache Reuse (zerodha and kite_cli sources):
+# When true and include_partial_today=False, skips remote daily (1d) fetches if the local
+# CSV cache already covers the requested window through the latest completed NSE session.
+reuse_fresh_daily_cache = true
+
 # Dual-Filter News Gatekeeper:
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true

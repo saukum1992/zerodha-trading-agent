@@ -358,6 +358,71 @@ class TestKiteCliPath(IsolatedTestCase):
         pd.testing.assert_frame_equal(out, reference, check_dtype=False)
 
 
+class TestFreshDailyCacheReuse(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        for target, name, value in [
+            (data_loader.config, "DATA_SOURCE", "kite_cli"),
+            (data_loader.config, "REUSE_FRESH_DAILY_CACHE", True),
+        ]:
+            p = patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(data_loader, "get_instrument_token_map", return_value={SYMBOL: 12345})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _daily_rows(self, start: str, end: str):
+        days = pd.bdate_range(start, end, tz="Asia/Kolkata")
+        return [[d.isoformat(), 100.0, 102.0, 99.0, 101.0, 10000] for d in days]
+
+    def _run_daily(self, now, rows, calls):
+        def fake_fetch(instrument_token, interval, from_dt, to_dt, **kw):
+            calls.append((from_dt, to_dt))
+            lo = pd.Timestamp(from_dt).tz_localize("Asia/Kolkata")
+            hi = pd.Timestamp(to_dt).tz_localize("Asia/Kolkata")
+            return [r for r in rows if lo <= pd.Timestamp(r[0]) <= hi]
+
+        mock_dt = MagicMock(wraps=datetime)
+        mock_dt.now.return_value = now
+        with (
+            patch("src.common.data_loader.datetime", mock_dt),
+            patch.object(data_loader, "fetch_kite_cli_candles", side_effect=fake_fetch),
+        ):
+            return data_loader.get_historical_candles(SYMBOL, period="1mo", interval="1d")
+
+    def test_fresh_daily_cache_skips_remote_fetch_during_market_hours(self):
+        rows = self._daily_rows("2026-10-01", "2026-11-26")
+        calls = []
+        # Warm cache on 2026-11-27 09:20 IST (last completed session is 2026-11-26).
+        first = self._run_daily(_now(2026, 11, 27, 9, 20), rows, calls)
+        self.assertEqual(len(calls), 1)
+        calls.clear()
+        # Next cycle at 13:30 IST reuses cache without calling kite-cli at all.
+        second = self._run_daily(_now(2026, 11, 27, 13, 30), rows, calls)
+        self.assertEqual(len(calls), 0)
+        pd.testing.assert_frame_equal(second, first, check_dtype=False, check_freq=False)
+
+    def test_daily_cache_refetches_after_session_close(self):
+        rows = self._daily_rows("2026-10-01", "2026-11-26")
+        calls = []
+        self._run_daily(_now(2026, 11, 27, 13, 30), rows, calls)
+        calls.clear()
+        # After 15:30 IST on 2026-11-27, cache ending 2026-11-26 is stale and must refetch.
+        rows_with_today = self._daily_rows("2026-10-01", "2026-11-27")
+        self._run_daily(_now(2026, 11, 27, 15, 45), rows_with_today, calls)
+        self.assertGreaterEqual(len(calls), 1)
+
+    def test_disabled_flag_forces_daily_fetch(self):
+        rows = self._daily_rows("2026-10-01", "2026-11-26")
+        calls = []
+        self._run_daily(_now(2026, 11, 27, 9, 20), rows, calls)
+        calls.clear()
+        with patch.object(data_loader.config, "REUSE_FRESH_DAILY_CACHE", False):
+            self._run_daily(_now(2026, 11, 27, 13, 30), rows, calls)
+        self.assertGreaterEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     import unittest
 

@@ -24,6 +24,8 @@ from typing import Any
 
 import pytz
 
+from src.common.agent_logger import log_event
+
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 
@@ -184,6 +186,12 @@ class LiquidCashSweepManager:
         )
         self.state["last_yield_date"] = today_str
         self._save_state()
+        log_event(
+            f"LIQUID_CASH | action=yield_accrued symbol={self.symbol} units={units} "
+            f"old_px={old_px:.4f} new_px={new_px:.4f} delta={delta:+.2f} "
+            f"total_yield={self.state['total_yield_earned']:.2f}",
+            mode=self.mode,
+        )
         return round(delta, 2)
 
     def park_idle_cash(
@@ -233,6 +241,11 @@ class LiquidCashSweepManager:
         if not self.state.get("last_yield_date") and today is not None:
             self.state["last_yield_date"] = today.isoformat()
         self._save_state()
+        log_event(
+            f"LIQUID_CASH | action=park symbol={self.symbol} bought={units_to_buy} "
+            f"price={px:.4f} gross={gross:.2f} fee={fee:.2f} total_units={new_units}",
+            mode=self.mode,
+        )
         return units_to_buy, gross, fee
 
     def redeem_for_buy(
@@ -276,6 +289,12 @@ class LiquidCashSweepManager:
         )
         self.state["sell_count"] = int(self.state.get("sell_count", 0)) + 1
         self._save_state()
+        log_event(
+            f"LIQUID_CASH | action=redeem symbol={self.symbol} sold={units_to_sell} "
+            f"price={px:.4f} t0_cash={t0_cash:.2f} t1_cash={t1_cash:.2f} fee={fee:.2f} "
+            f"remaining_units={self.state['units']}",
+            mode=self.mode,
+        )
         return t0_cash, t1_cash, fee
 
     def format_status_lines(self) -> list[str]:

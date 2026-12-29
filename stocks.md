@@ -97,7 +97,8 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 ---
 
 ### 📡 Telecommunications & Digital Infrastructure
-- JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
+# JPL temporarily excluded: insufficient_history_for_metrics on daily Stage 2 scan. Re-add once >=200 trading days exist.
+# - JPL                 # Jio Platforms Limited - Reliance Jio Telecom & Digital Ecosystem
 - BHARTIARTL          # Bharti Airtel - India's Leading Telecom Giant
 - INDUSTOWER          # Indus Towers - Largest Telecom Tower Infrastructure
 - TATACOMM            # Tata Communications - Global Cloud & Enterprise Network

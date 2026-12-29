@@ -271,6 +271,7 @@ LOOKBACK_PERIOD = str(
 POLL_INTERVAL_SEC = int(trading_cfg.get("poll_interval_sec", 60))
 INCREMENTAL_FETCH_ENABLED = bool(trading_cfg.get("incremental_fetch_enabled", True))
 ALIGN_TO_BAR_CLOSE = bool(trading_cfg.get("align_to_bar_close", True))
+REUSE_FRESH_DAILY_CACHE = bool(trading_cfg.get("reuse_fresh_daily_cache", True))
 USE_NEWS_FILTER = bool(trading_cfg.get("use_news_filter", True))
 PAPER_SLIPPAGE_PCT = float(trading_cfg.get("paper_slippage_pct", 0.0005))
 
