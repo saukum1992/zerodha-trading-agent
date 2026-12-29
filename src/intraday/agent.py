@@ -1,4 +1,3 @@
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from datetime import time as dtime
@@ -13,7 +12,6 @@ from src.common.alerts.remote_commands import (
     activate_trading_halt,
     clear_trading_halt,
     format_open_positions_with_pnl,
-    handle_capacity_command,
     handle_help_command,
     handle_log_command,
     is_trading_halted,
@@ -48,6 +46,11 @@ from src.common.market_regime import MarketRegimeDetector
 from src.common.news.news_fetcher import fetch_stock_news
 from src.common.order_manager import OrderManager
 from src.common.pre_trade import OrderIntent
+from src.common.scheduling import (
+    bar_minutes_from_interval,
+    seconds_until_next_cycle,
+    wait_slices,
+)
 from src.intraday.strategies import (
     EMACrossoverStrategy,
     EnsembleMultiStrategy,
@@ -1765,9 +1768,6 @@ class TradingAgent:
         if handle_log_command(cmd, self.notifier):
             return False
 
-        if handle_capacity_command(cmd, self.notifier):
-            return False
-
         parts = cmd.strip().split()
         if not parts:
             return False
@@ -1789,7 +1789,7 @@ class TradingAgent:
             self.notifier.send_message(
                 "🔒 <b>[PERSISTENT HALT ACTIVE]</b>\n"
                 "• Halt persists across restarts. Send <code>/resume</code> to resume trading.\n"
-                "• <code>/portfolio</code>, <code>/capacity</code>, <code>/log</code>, and <code>/status</code> remain active."
+                "• <code>/portfolio</code>, <code>/log</code>, and <code>/status</code> remain active."
             )
             return True
 
@@ -2057,6 +2057,7 @@ class TradingAgent:
         halted_notice_printed = False
         try:
             while True:
+                cycle_start = datetime.now(IST)
                 self.auth_controller.check_premarket_reminder(self.notifier)
                 self.auth_controller.poll_callback(self.notifier)
 
@@ -2111,10 +2112,17 @@ class TradingAgent:
                 if max_cycles is not None and cycles_run >= max_cycles:
                     break
 
+                # Fixed-rate cadence anchored to cycle start (no drift), with an extra wake-up
+                # shortly after each bar close so a fresh candle is acted on promptly.
+                wait_sec = seconds_until_next_cycle(
+                    cycle_start,
+                    datetime.now(IST),
+                    poll_interval_seconds,
+                    bar_minutes_from_interval(self.interval),
+                    align_to_bar_close=config.ALIGN_TO_BAR_CLOSE,
+                )
                 # Check for Telegram remote commands every 2 seconds during the interval
-                steps = max(1, poll_interval_seconds // 2)
-                for _ in range(steps):
-                    time.sleep(2)
+                for _ in wait_slices(max(wait_sec, 1.0)):
                     self.auth_controller.check_premarket_reminder(self.notifier)
                     self.auth_controller.poll_callback(self.notifier)
                     cmds = self.notifier.poll_commands()

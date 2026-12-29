@@ -16,10 +16,10 @@
 
 ```mermaid
 flowchart TD
-    subgraph DataFeed ["Market Data & Exchange Layer"]
-        A1[Zerodha Kite Historical API] --> B[Candle Normalizer]
-        A2[Kite Connect Live Margins] --> B
-        A3[Financial News Feeds] --> N[Sentiment Analyzer]
+    subgraph DataFeed ["Market Data and Exchange Layer"]
+        A1["Zerodha kite-cli (JSON quotes, depth, candles)"] --> B["Candle Normalizer"]
+        A2["Kite Connect API (orders, GTT, margins, portfolio)"] --> B
+        A3["Financial News Feeds"] --> N["Sentiment Analyzer"]
     end
 
     subgraph StrategyCore ["Multi-Factor Decision Engine"]
@@ -43,21 +43,21 @@ flowchart TD
     end
 
     subgraph PreTradeValidation ["Pre-Trade Risk Validator (Signal-Execution Separation)"]
-        TopCandidates --> IntentGen["Generate OrderIntent(symbol, side, qty, price, sl, tag)"]
-        IntentGen --> PTV{PreTradeValidator Gate}
-        PTV -->|Fail-Closed Check 1| PT1[Exchange Holiday & Circular Expiration Guard]
-        PTV -->|Fail-Closed Check 2| PT2[Sector Governance & Conglomerate Group Cap]
-        PTV -->|Fail-Closed Check 3| PT3[Daily Loss & Live Broker MTM Hurdle]
-        PTV -->|Fail-Closed Check 4| PT4[Independent Position Cap <= 3 Slots]
-        PTV -->|Fail-Closed Check 5| PT5[Max Order Count & Active Cooldown Check]
+        TopCandidates --> IntentGen["Generate OrderIntent (symbol, side, qty, price, sl, tag)"]
+        IntentGen --> PTV{"PreTradeValidator Gate"}
+        PTV -->|Fail-Closed Check 1| PT1["Exchange Holiday and Circular Expiration Guard"]
+        PTV -->|Fail-Closed Check 2| PT2["Sector Governance and Conglomerate Group Cap"]
+        PTV -->|Fail-Closed Check 3| PT3["Daily Loss and Live Broker MTM Hurdle"]
+        PTV -->|Fail-Closed Check 4| PT4["Independent Position Cap <= 3 Slots"]
+        PTV -->|Fail-Closed Check 5| PT5["Max Order Count and Active Cooldown Check"]
         PTV -->|Approved Intent| ExecutionCore
-        PTV -->|Rejected Intent| RMSBlock[RMS Block Log & Cooldown Trigger]
+        PTV -->|Rejected Intent| RMSBlock["RMS Block Log and Cooldown Trigger"]
     end
 
     subgraph ExecutionCore ["Execution Gateway (OrderManager)"]
-        PTV -->|Approved| G{TRADING_MODE}
-        G -->|PAPER| H1[Virtual Simulator data/paper_trades.json]
-        G -->|LIVE| H2[Zerodha Kite place_order API]
+        PTV -->|Approved| G{"TRADING_MODE"}
+        G -->|PAPER| H1["Virtual Simulator (data/paper_trades.json)"]
+        G -->|LIVE| H2["Zerodha Kite place_order API"]
     end
 ```
 
@@ -234,10 +234,12 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 1. **`src.common` (Shared Infrastructure Layer)**:
    * Foundation modules imported by both intraday and swing engines with zero circular dependencies.
+   * `src.common.scheduling`: Loop cadence. Next cycle = earlier of `cycle_start + poll_interval_sec` (fixed-rate, so the period no longer drifts by the cycle duration) and `bar close + 5s` (intraday only; bar grid anchored at 09:15 IST), so a freshly closed candle is evaluated promptly. It never lowers monitoring frequency; an overrunning cycle idles `min(poll, 10s)` instead of running back-to-back; Telegram commands are still polled every 2s. Swing uses the fixed-rate cadence only. Toggle bar alignment in `config.toml` (`[trading].align_to_bar_close`).
    * `src.common.auth`: Kite Connect token validation, triple-channel auth (local/Tailscale-Serve HTTP redirect callback listener via `CALLBACK_BIND_HOST`/`CALLBACK_BIND_PORT`, terminal stdin, and Telegram `/login`), `TelegramAuthController` (pre-market reminder, `TokenException` recovery & background callback polling), atomic token persistence, session cache.
    * `src.common.atomic_io`: Crash-safe JSON persistence (`atomic_write_json`, `load_json_state`, `quarantine_corrupt_file`, `StateFileCorruptError`).
    * `src.common.config`: Master `config.toml` parser, watchlist loader, official NSE sector mapping.
    * `src.common.data_loader`: Exchange historical candle loader, token mapping, candle integrity.
+     * **Incremental candle fetch** (`zerodha` and `kite_cli` sources): when `data/historical/<SYM>_<period>_<interval>.csv` exists, only the tail is requested (2-day overlap intraday, 10-day daily). The overlap's closed-bar closes must match the cache within 0.1%; a mismatch (split/bonus adjustment), a stale/short/corrupt cache, an empty response or any fetch error falls back to the full-window fetch, so results equal a full fetch. Toggle in `config.toml` (`[trading].incremental_fetch_enabled`). The `yfinance` path is unchanged.
    * `src.common.indicators`: Mathematical formulas for ADX, ATR, VWAP, RVol, RS, statutory fees.
    * `src.common.market_regime`: Macro NIFTY 50 trend classifier and India VIX fail-closed governor.
    * `src.common.events`: Macro risk calendar (NSE/BSE 2024-2028 holidays, holiday-shifted expiry, circular guard).

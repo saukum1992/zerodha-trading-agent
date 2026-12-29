@@ -51,6 +51,7 @@ This code can place real orders. Treat every change as capital-affecting.
 
 ## Workflow rules
 
+- **All runtime settings and feature toggles live in `config.toml`** (loaded via `src/common/config.py`). Do not introduce hardcoded module-level feature flags or behavior toggles in `src/` modules (e.g. `SOME_FLAG = True`); expose them in `config.toml` under the appropriate section, load them with a safe default in `src/common/config.py`, and read `config.<FLAG>` from callers (patch `config.<FLAG>` in tests).
 - Keep docs in sync with code. When behavior, commands or safety checks change, update `README.md`, `INSTRUCTIONS.md`, `AGENT.md`, `FLOW.md` / `diagram.html`, the header docstring of `trade.py`, `show_help()`, and any affected function docstrings, in the same change. (Same rule as `GEMINI.md`.)
 - Add or update a test in `tests/` for every safety-relevant change. Tests must not write to real `data/` files; use `TEST` mode or a temp directory.
 - Before committing: unit tests, ruff, and pyright all pass.

@@ -116,6 +116,124 @@ def _atomic_write_csv(df: pd.DataFrame, target_path: Path) -> None:
         raise
 
 
+# Incremental candle fetch -------------------------------------------------------------
+# Re-downloading the whole lookback window for every symbol on every cycle is wasteful:
+# only the newest bars change. When a usable on-disk cache exists we fetch just the tail
+# (with an overlap), verify the overlap agrees with the cache, and merge. Any doubt
+# (corporate-action adjustment, corrupt/short cache, empty response, fetch error) falls
+# back to the full fetch, so the result is always what a full fetch would have returned.
+# Controlled via config.toml ([trading].incremental_fetch_enabled -> config.INCREMENTAL_FETCH_ENABLED).
+_INCREMENTAL_OVERLAP_DAYS_INTRADAY = 2
+_INCREMENTAL_OVERLAP_DAYS_DAILY = 10
+_OVERLAP_CLOSE_TOLERANCE = 1e-3  # 0.1% relative; splits/bonuses shift closes by far more
+_MIN_OVERLAP_BARS = 2
+# Longest realistic run of non-trading days (weekend + exchange holidays) at a window edge.
+_CACHE_WINDOW_START_SLACK_DAYS = 5
+_OHLCV = ["Open", "High", "Low", "Close", "Volume"]
+
+
+def _normalize_candle_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Returns df with a tz-aware Asia/Kolkata DatetimeIndex."""
+    out = df.copy()
+    dt_index = pd.to_datetime(out.index)
+    if dt_index.tz is None:
+        out.index = dt_index.tz_localize("Asia/Kolkata")
+    else:
+        out.index = dt_index.tz_convert("Asia/Kolkata")
+    return out
+
+
+def _read_cached_candles(path: Path) -> pd.DataFrame:
+    """Reads a candle cache CSV into a clean tz-aware OHLCV frame. Raises on any problem."""
+    df = _normalize_candle_index(pd.read_csv(path, index_col=0))
+    return df[_OHLCV].dropna()
+
+
+def _incremental_fetch_start(
+    cached: pd.DataFrame, window_start_dt: datetime, interval: str
+) -> datetime | None:
+    """
+    Returns the (naive IST) start date for an incremental fetch, or ``None`` when the cache
+    cannot be trusted as a base and a full fetch is required.
+    """
+    if cached is None or len(cached) < _MIN_OVERLAP_BARS + 1:
+        return None
+    window_start = pd.Timestamp(window_start_dt).tz_localize("Asia/Kolkata")
+    first, last = cached.index[0], cached.index[-1]
+    if last < window_start:
+        return None  # cache entirely older than the requested window
+    if first > window_start + pd.Timedelta(days=_CACHE_WINDOW_START_SLACK_DAYS):
+        return None  # cache does not reach back far enough to cover the window
+    iv = interval.lower()
+    is_daily_or_longer = "d" in iv or "w" in iv
+    overlap = (
+        _INCREMENTAL_OVERLAP_DAYS_DAILY
+        if is_daily_or_longer
+        else _INCREMENTAL_OVERLAP_DAYS_INTRADAY
+    )
+    start = last.tz_convert("Asia/Kolkata").tz_localize(None).normalize() - timedelta(days=overlap)
+    return max(start.to_pydatetime(), pd.Timestamp(window_start_dt).to_pydatetime())
+
+
+def _merge_incremental(
+    cached: pd.DataFrame, fresh: pd.DataFrame, window_start_dt: datetime
+) -> pd.DataFrame | None:
+    """
+    Merges a freshly fetched tail into the cache. Returns ``None`` (=> do a full fetch) if the
+    overlapping closed bars disagree with the cache, which signals a corporate-action
+    adjustment or a bad cache. The cache's last bar is excluded from the comparison because
+    it may have been a still-forming intraday bar when it was written.
+    """
+    if fresh is None or fresh.empty:
+        return None
+    comparable_idx = cached.index[:-1].intersection(fresh.index)
+    if len(comparable_idx) < _MIN_OVERLAP_BARS:
+        return None
+    old_close = cached.loc[comparable_idx, "Close"].astype(float)
+    new_close = fresh.loc[comparable_idx, "Close"].astype(float)
+    rel_diff = ((old_close - new_close).abs() / new_close.abs().where(new_close != 0)).max()
+    if not pd.notna(rel_diff) or rel_diff > _OVERLAP_CLOSE_TOLERANCE:
+        return None
+
+    merged = pd.concat([cached[~cached.index.isin(fresh.index)], fresh]).sort_index()
+    window_start = pd.Timestamp(window_start_dt).tz_localize("Asia/Kolkata")
+    merged = merged[merged.index >= window_start]
+    merged = merged[~merged.index.duplicated(keep="last")]
+    return merged.astype(fresh[_OHLCV].dtypes.to_dict())[_OHLCV]
+
+
+def _fetch_candles_incremental(
+    fetch_fn,
+    cache_file: Path,
+    from_dt: datetime,
+    to_dt: datetime,
+    interval: str,
+    *,
+    date_granularity: bool,
+) -> pd.DataFrame:
+    """
+    Returns the full-window candle frame, fetching only the new tail when a trustworthy
+    cache exists. ``fetch_fn(from_dt, to_dt)`` must return a normalized tz-aware OHLCV frame.
+
+    ``date_granularity`` states how the source interprets ``from_dt``: Kite Connect takes a
+    date only (the window opens at that day's midnight); kite-cli takes the exact timestamp.
+    The merged window must open at the same instant a full fetch would.
+    """
+    window_start = pd.Timestamp(from_dt.date()).to_pydatetime() if date_granularity else from_dt
+    if config.INCREMENTAL_FETCH_ENABLED and cache_file.exists():
+        try:
+            cached = _read_cached_candles(cache_file)
+            start = _incremental_fetch_start(cached, window_start, interval)
+            if start is not None:
+                fresh = fetch_fn(start, to_dt)
+                merged = _merge_incremental(cached, fresh, window_start)
+                if merged is not None:
+                    return merged
+        except Exception:
+            pass  # any doubt -> full fetch below
+    return fetch_fn(from_dt, to_dt)
+
+
 SYMBOL_ALIASES = {
     "TATAMOTORS": "TMPV",  # Tata Motors demerged into TMPV (Passenger/EV) and TMCV (Commercial)
     "TATAMOTOR": "TMPV",
@@ -257,45 +375,45 @@ def _get_zerodha_historical_candles(
 
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
-    fetched_fresh = False
     kite = None
 
     try:
-        # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
-        _throttle_kite_request()
-
         kite = _get_kite()
-        # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
-        raw_data = kite.historical_data(
-            instrument_token=token,
-            from_date=from_dt.strftime("%Y-%m-%d"),
-            to_date=to_dt.strftime("%Y-%m-%d %H:%M:%S"),
-            interval=kite_interval,
-        )
 
-        if not raw_data:
-            raise ValueError(f"Zerodha returned empty candle array for {symbol} (token {token})")
+        def _fetch_zerodha(f_dt: datetime, t_dt: datetime) -> pd.DataFrame:
+            # Rate throttle to respect Zerodha Kite limit (<= 3 requests / second)
+            _throttle_kite_request()
+            # Pass exact timestamp to to_date so Kite returns up to the current minute rather than midnight
+            raw_data = kite.historical_data(
+                instrument_token=token,
+                from_date=f_dt.strftime("%Y-%m-%d"),
+                to_date=t_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                interval=kite_interval,
+            )
+            if not raw_data:
+                raise ValueError(
+                    f"Zerodha returned empty candle array for {symbol} (token {token})"
+                )
+            frame = (
+                pd.DataFrame(raw_data)
+                .rename(
+                    columns={
+                        "date": "Datetime",
+                        "open": "Open",
+                        "high": "High",
+                        "low": "Low",
+                        "close": "Close",
+                        "volume": "Volume",
+                    }
+                )
+                .set_index("Datetime")
+            )
+            frame = _normalize_candle_index(frame)
+            return frame[_OHLCV].dropna()
 
-        df = pd.DataFrame(raw_data)
-        df.rename(
-            columns={
-                "date": "Datetime",
-                "open": "Open",
-                "high": "High",
-                "low": "Low",
-                "close": "Close",
-                "volume": "Volume",
-            },
-            inplace=True,
+        df = _fetch_candles_incremental(
+            _fetch_zerodha, cache_file, from_dt, to_dt, interval, date_granularity=True
         )
-        df.set_index("Datetime", inplace=True)
-        dt_index = pd.to_datetime(df.index)
-        if dt_index.tz is None:
-            df.index = dt_index.tz_localize("Asia/Kolkata")
-        else:
-            df.index = dt_index.tz_convert("Asia/Kolkata")
-        df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
-        df.dropna(inplace=True)
 
         if df.empty or len(df) < 5:
             raise ValueError(f"Insufficient candle history returned for {symbol} ({len(df)} bars)")
@@ -304,7 +422,6 @@ def _get_zerodha_historical_candles(
             df, interval, include_partial_today=False, now_ist=refresh_now_ist
         )
         _atomic_write_csv(completed_df, cache_file)
-        fetched_fresh = True
         if not include_partial_today:
             df = completed_df
     except Exception as fetch_err:
@@ -328,13 +445,7 @@ def _get_zerodha_historical_candles(
             print(
                 f"[DataLoader] Using cached historical candles for {symbol} ({fallback_file.name})"
             )
-            df = pd.read_csv(fallback_file, index_col=0)
-            dt_index = pd.to_datetime(df.index)
-            if dt_index.tz is None:
-                df.index = dt_index.tz_localize("Asia/Kolkata")
-            else:
-                df.index = dt_index.tz_convert("Asia/Kolkata")
-            df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+            df = _read_cached_candles(fallback_file)
             completed_df = _filter_completed_sessions(
                 df, interval, include_partial_today=False, now_ist=refresh_now_ist
             )
@@ -377,13 +488,7 @@ def _get_zerodha_historical_candles(
                 f"{last_candle_time.strftime('%H:%M')} IST ({elapsed_mins:.0f}m old). Feed delayed."
             )
 
-    # Persist completed historical candles atomically when freshly fetched
-    if fetched_fresh:
-        completed_df = _filter_completed_sessions(
-            df, interval, include_partial_today=False, now_ist=refresh_now_ist
-        )
-        _atomic_write_csv(completed_df, cache_file)
-
+    # The completed-session cache was already written atomically right after the fetch.
     return df
 
 
@@ -497,24 +602,22 @@ def _get_kite_cli_candles(
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
 
-    raw_rows = fetch_kite_cli_candles(
-        instrument_token=int(token),
-        interval=interval,
-        from_dt=from_dt,
-        to_dt=to_dt,
-    )
-    if not raw_rows:
-        raise ValueError(f"kite-cli returned empty candle array for {symbol} (token {token})")
+    def _fetch_kite_cli(f_dt: datetime, t_dt: datetime) -> pd.DataFrame:
+        raw_rows = fetch_kite_cli_candles(
+            instrument_token=int(token),
+            interval=interval,
+            from_dt=f_dt,
+            to_dt=t_dt,
+        )
+        if not raw_rows:
+            raise ValueError(f"kite-cli returned empty candle array for {symbol} (token {token})")
+        trimmed = [row[:6] for row in raw_rows if isinstance(row, list) and len(row) >= 6]
+        frame = pd.DataFrame(trimmed, columns=["Datetime", *_OHLCV]).set_index("Datetime")
+        return _normalize_candle_index(frame)[_OHLCV].dropna().copy()
 
-    trimmed = [row[:6] for row in raw_rows if isinstance(row, list) and len(row) >= 6]
-    df = pd.DataFrame(trimmed, columns=["Datetime", "Open", "High", "Low", "Close", "Volume"])
-    df = df.set_index("Datetime")
-    dt_index = pd.to_datetime(df.index)
-    if dt_index.tz is None:
-        df.index = dt_index.tz_localize("Asia/Kolkata")
-    else:
-        df.index = dt_index.tz_convert("Asia/Kolkata")
-    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+    df = _fetch_candles_incremental(
+        _fetch_kite_cli, cache_file, from_dt, to_dt, interval, date_granularity=False
+    )
 
     if df.empty or len(df) < 5:
         raise ValueError(f"Insufficient kite-cli candle history for {symbol} ({len(df)} bars)")

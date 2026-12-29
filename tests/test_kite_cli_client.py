@@ -207,7 +207,9 @@ class TestKiteCliClient(unittest.TestCase):
             ("otp", "123456"),
         )
         self.assertEqual(
-            TelegramNotifier.parse_cli_login_command("mypass", active_cli_state="awaiting_password"),
+            TelegramNotifier.parse_cli_login_command(
+                "mypass", active_cli_state="awaiting_password"
+            ),
             ("password", "mypass"),
         )
         self.assertEqual(TelegramNotifier.parse_cli_login_command("/clicancel"), ("cancel", ""))
@@ -279,6 +281,69 @@ class TestKiteCliClient(unittest.TestCase):
             handled = ctrl.handle_telegram_command("/otp 654321", notifier)
         self.assertTrue(handled)
         notifier.delete_message_for_command.assert_called_once_with("/otp 654321")
+
+    def test_evaluate_quote_microstructure(self) -> None:
+        # Healthy tight spread with UC headroom -> pass
+        ok_quote = {
+            "last_price": 1000.0,
+            "upper_circuit_limit": 1100.0,
+            "depth": {"buy": [{"price": 999.5}], "sell": [{"price": 1000.5}]},
+        }
+        ok, reason = kite_cli_client.evaluate_quote_microstructure(ok_quote)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+
+        # Wide bid-ask spread (>0.5%) -> reject
+        wide_quote = {
+            "last_price": 1000.0,
+            "upper_circuit_limit": 1100.0,
+            "depth": {"buy": [{"price": 990.0}], "sell": [{"price": 1010.0}]},
+        }
+        ok, reason = kite_cli_client.evaluate_quote_microstructure(wide_quote)
+        self.assertFalse(ok)
+        self.assertIn("wide_spread", reason)
+
+        # Near upper circuit -> reject
+        uc_quote = {
+            "last_price": 1096.0,
+            "upper_circuit_limit": 1100.0,
+            "depth": {"buy": [{"price": 1095.5}], "sell": [{"price": 1096.5}]},
+        }
+        ok, reason = kite_cli_client.evaluate_quote_microstructure(uc_quote)
+        self.assertFalse(ok)
+        self.assertIn("near_upper_circuit", reason)
+
+        # Zero after-hours depth -> pass (no false veto)
+        ah_quote = {
+            "last_price": 1000.0,
+            "upper_circuit_limit": 1100.0,
+            "depth": {"buy": [{"price": 0.0}], "sell": [{"price": 0.0}]},
+        }
+        ok, _ = kite_cli_client.evaluate_quote_microstructure(ah_quote)
+        self.assertTrue(ok)
+
+    def test_fetch_order_charges_parses_response(self) -> None:
+        sample = [
+            {
+                "charges": {
+                    "total": 62.55,
+                    "brokerage": 0.0,
+                    "transaction_tax": 49.5,
+                    "exchange_turnover_charge": 1.48,
+                    "sebi_turnover_charge": 0.05,
+                    "stamp_duty": 7.48,
+                    "gst": {"total": 0.28},
+                }
+            }
+        ]
+        with patch.object(kite_cli_client, "run_kite_cli_json", return_value=sample):
+            charges = kite_cli_client.fetch_order_charges("INFY", "BUY", 45, 1100.0)
+        self.assertIsNotNone(charges)
+        assert charges is not None
+        self.assertAlmostEqual(charges["total"], 62.55)
+        self.assertAlmostEqual(charges["stt"], 49.5)
+        self.assertAlmostEqual(charges["stamp_duty"], 7.48)
+        self.assertAlmostEqual(charges["gst"], 0.28)
 
 
 if __name__ == "__main__":
