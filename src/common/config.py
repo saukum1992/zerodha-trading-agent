@@ -97,6 +97,7 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "HCLTECH": "Information Technology",
     "TECHM": "Information Technology",
     "LTIM": "Information Technology",
+    "LTM": "Information Technology",
     "COFORGE": "Information Technology",
     "PERSISTENT": "Information Technology",
     "MPHASIS": "Information Technology",
