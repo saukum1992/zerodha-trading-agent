@@ -43,6 +43,7 @@ from src.common.market_regime import MarketRegimeDetector
 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 from src.common.order_manager import OrderManager, snap_to_tick
 from src.common.pre_trade import OrderIntent
+from src.common.scheduling import seconds_until_next_cycle, wait_slices
 from src.swing.portfolio_manager import SwingPortfolioManager
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -1838,6 +1839,7 @@ class SwingTradingEngine:
 
         try:
             while True:
+                cycle_start = datetime.now(IST)
                 self.auth_controller.check_premarket_reminder(notifier)
                 self.auth_controller.poll_callback(notifier)
 
@@ -1918,10 +1920,13 @@ class SwingTradingEngine:
                     )
                     break
 
-                # Sleep with inter-cycle Telegram command listener every 2 seconds
-                steps = max(1, poll_interval_seconds // 2)
-                for _ in range(steps):
-                    time.sleep(2)
+                # Fixed-rate cadence anchored to cycle start (no drift), with the inter-cycle
+                # Telegram command listener every 2 seconds. Swing uses daily bars, so there is
+                # no intraday bar-close wake-up.
+                wait_sec = seconds_until_next_cycle(
+                    cycle_start, datetime.now(IST), poll_interval_seconds, None
+                )
+                for _ in wait_slices(max(wait_sec, 1.0)):
                     self.auth_controller.check_premarket_reminder(notifier)
                     self.auth_controller.poll_callback(notifier)
                     cmds = notifier.poll_commands()
