@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import html
 import json
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,7 @@ from typing import Any
 import pytz
 
 from src.common import agent_logger
+from src.common.atomic_io import atomic_write_json
 from src.common.auth import get_active_kite_client, is_token_exception
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -28,6 +28,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent.parent / "data"
 _DEFAULT_LOG_LINES = 10
 _MAX_LOG_LINES = 50
 _MAX_TELEGRAM_CHARS = 3900
+HELP_FOOTER_HTML = "<i>Send /help for available commands.</i>"
 
 
 def get_halt_lock_path(mode: str, halt_dir: Path | None = None) -> Path:
@@ -49,10 +50,7 @@ def activate_trading_halt(
         "reason": str(reason),
         "halted_at_ist": datetime.now(IST).isoformat(timespec="seconds"),
     }
-    tmp_path = lock_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-    os.replace(tmp_path, lock_path)
+    atomic_write_json(lock_path, payload)
     return lock_path
 
 
@@ -142,7 +140,8 @@ def build_log_tail_message(
         return (
             f"📜 <b>[AGENT LOG]</b>\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n"
-            f"• <i>No running log entries found yet in <code>{html.escape(str(target_dir))}</code>.</i>"
+            f"• <i>No running log entries found yet in <code>{html.escape(str(target_dir))}</code>.</i>\n\n"
+            f"{HELP_FOOTER_HTML}"
         )
 
     raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -153,7 +152,8 @@ def build_log_tail_message(
         return (
             f"📜 <b>[AGENT LOG — {html.escape(log_file.name)}]</b>\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n"
-            f"• <i>Log file is currently empty.</i>"
+            f"• <i>Log file is currently empty.</i>\n\n"
+            f"{HELP_FOOTER_HTML}"
         )
 
     header = (
@@ -175,7 +175,7 @@ def build_log_tail_message(
         kept.append(line)
         used += len(line) + 1
     kept.reverse()
-    return f"{header}<pre>{chr(10).join(kept)}</pre>"
+    return f"{header}<pre>{chr(10).join(kept)}</pre>\n{HELP_FOOTER_HTML}"
 
 
 def _format_live_holdings_rows(
@@ -284,6 +284,7 @@ def build_live_portfolio_message(
     else:
         lines.append("\n📊 <b>Net Positions Today:</b> <i>No intraday/F&amp;O positions.</i>")
 
+    lines.append(f"\n{HELP_FOOTER_HTML}")
     msg = "\n".join(lines)
     if len(msg) > _MAX_TELEGRAM_CHARS:
         return msg[: _MAX_TELEGRAM_CHARS - 20] + "\n<i>...(truncated)</i>"
@@ -385,7 +386,7 @@ def send_live_portfolio_reply(
         notifier.send_message(
             "🔐 <b>[LIVE ZERODHA PORTFOLIO UNAVAILABLE]</b>\n"
             "• No valid Zerodha Kite session is active for today.\n"
-            "• Send <code>/login</code> to authenticate."
+            f"• Send /login to authenticate.\n\n{HELP_FOOTER_HTML}"
         )
         return False
 
@@ -399,11 +400,13 @@ def send_live_portfolio_reply(
                 auth_controller.handle_token_exception(notifier, detail=str(err))
             else:
                 notifier.send_message(
-                    "🔐 <b>[ZERODHA SESSION EXPIRED]</b>\nSend <code>/login</code> to refresh."
+                    f"🔐 <b>[ZERODHA SESSION EXPIRED]</b>\nSend /login to refresh.\n\n{HELP_FOOTER_HTML}"
                 )
             return False
         safe_err = html.escape(agent_logger.redact_secrets(str(err)))
-        notifier.send_message(f"⚠️ <b>[LIVE PORTFOLIO FETCH FAILED]</b>\n<code>{safe_err}</code>")
+        notifier.send_message(
+            f"⚠️ <b>[LIVE PORTFOLIO FETCH FAILED]</b>\n<code>{safe_err}</code>\n\n{HELP_FOOTER_HTML}"
+        )
         return False
 
 

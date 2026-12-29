@@ -10,6 +10,7 @@ from typing import Any
 import pytz
 
 from src.common import config
+from src.common.atomic_io import atomic_write_json, load_json_state
 from src.common.auth import get_kite_client, is_token_valid
 from src.common.pre_trade import OrderIntent, PreTradeValidator
 
@@ -350,19 +351,15 @@ class OrderManager:
             return active_positions, []
 
     def _load_orders(self):
-        if self.orders_log_file.exists():
-            try:
-                with open(self.orders_log_file) as f:
-                    self.orders = json.load(f)
-            except Exception:
-                self.orders = []
-        else:
-            self.orders = []
+        # Missing file -> fresh book. Corrupt file raises StateFileCorruptError (fail closed):
+        # the order book backs idempotency and order-count limits, so never silently reset it.
+        self.orders = load_json_state(
+            self.orders_log_file, expected_type=list, default_factory=list
+        )
 
     def _save_orders(self):
         try:
-            with open(self.orders_log_file, "w") as f:
-                json.dump(self.orders, f, indent=2, default=str)
+            atomic_write_json(self.orders_log_file, self.orders)
         except Exception as e:
             print(f"[Warning] Failed to save order book: {e}")
 

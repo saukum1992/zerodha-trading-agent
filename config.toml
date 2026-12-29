@@ -50,6 +50,16 @@ data_source = "kite_cli"
 # Polling Interval (in seconds) during continuous live market hours loop
 poll_interval_sec = 60
 
+# Incremental Historical Candle Fetch (zerodha and kite_cli sources):
+# When true, fetches only the newest tail with an overlap check against the local CSV cache
+# and falls back to a full-window fetch on any mismatch, gap, or error.
+incremental_fetch_enabled = true
+
+# Intraday Bar-Close Loop Alignment:
+# When true, wakes ~5s after each intraday bar close (anchored at 09:15 IST) in addition to
+# the fixed-rate poll_interval_sec cadence so newly closed candles are evaluated promptly.
+align_to_bar_close = true
+
 # Dual-Filter News Gatekeeper:
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true
@@ -279,8 +289,8 @@ stop_loss_pct = 0.06               # Initial hard stop-loss: 6.0% below buy pric
 gtt_limit_buffer_pct = 0.04        # Limit price buffer for exchange GTT stops (4% below trigger for overnight gap absorption)
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 trail_requires_profit_pct = 0.04   # Minimum profit hurdle (+4.0%) before 50-day EMA trailing exit activates
-breakeven_trigger_pct = 0.04       # Lock breakeven SL once peak gain reaches +4.0% (protects winners from round-tripping)
-breakeven_buffer_pct = 0.0035      # +0.35% above entry to cover ~0.25% round-trip CNC statutory charges
+breakeven_trigger_pct = 0.05       # Lock breakeven SL once peak gain reaches +5.0% (gives breakout pivot room to retest)
+breakeven_buffer_pct = 0.0          # 0.0% buffer (proven +₹15,546 / PF 1.76 vs +4.0%/+0.35% shaking out winners)
 take_profit_target_1 = 0.094       # +9.4% First profit target (scale-out 50% & lock breakeven stop)
 take_profit_target_2 = 0.16        # +16.0% Second profit target (runner target)
 
@@ -293,6 +303,12 @@ rsi2_max_holding_days = 7           # Time-stop for mean-reversion trades (max 7
 # --- 6.6 Strategy 4: Sector Momentum Rotation Parameters ---
 sector_rotation_top_n = 4           # Only consider momentum breakout setups from the top N leading sectors (Top 30% of sectors)
 sector_rotation_min_rs = 0.0        # Sector average Relative Strength alpha must be positive (> 0.0%)
+
+# --- 6.7 Idle Cash Sweep (PAPER Simulation Only — Never Fires Live ETF Orders) ---
+enable_liquid_cash_sweep = true     # Tracks idle cash parked in LIQUIDCASE (+3.0% XIRR in backtest)
+liquid_cash_symbol = "LIQUIDCASE"   # Growth-NAV liquid ETF (no daily dividend clutter)
+liquid_cash_min_park = 15000.0      # Minimum idle cash required before parking into LIQUIDCASE
+liquid_cash_buffer = 2000.0         # Small cash buffer kept liquid for fees/rounding
 
 
 # ==============================================================================

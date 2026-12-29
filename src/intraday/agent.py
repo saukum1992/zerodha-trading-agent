@@ -1,5 +1,3 @@
-import json
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from datetime import time as dtime
@@ -20,6 +18,12 @@ from src.common.alerts.remote_commands import (
     send_live_portfolio_reply,
 )
 from src.common.alerts.telegram_notifier import TelegramNotifier, send_telegram_alert
+from src.common.atomic_io import (
+    StateFileCorruptError,
+    atomic_write_json,
+    load_json_state,
+    quarantine_corrupt_file,
+)
 from src.common.auth import TelegramAuthController, get_kite_client, is_token_exception
 from src.common.data_loader import get_historical_candles
 from src.common.events import (
@@ -42,6 +46,11 @@ from src.common.market_regime import MarketRegimeDetector
 from src.common.news.news_fetcher import fetch_stock_news
 from src.common.order_manager import OrderManager
 from src.common.pre_trade import OrderIntent
+from src.common.scheduling import (
+    bar_minutes_from_interval,
+    seconds_until_next_cycle,
+    wait_slices,
+)
 from src.intraday.strategies import (
     EMACrossoverStrategy,
     EnsembleMultiStrategy,
@@ -165,34 +174,31 @@ class TradingAgent:
         self._save_active_positions()
 
     def _load_active_positions(self) -> dict[str, Any]:
-        if self.positions_log_file.exists():
-            try:
-                with open(self.positions_log_file) as f:
-                    return json.load(f)
-            except Exception:
-                return {}
-        return {}
+        """
+        Loads persisted open positions. A missing file is a fresh start; a corrupt file
+        raises ``StateFileCorruptError`` (fail closed) instead of pretending there are no
+        positions while the broker may still hold some.
+        """
+        return load_json_state(self.positions_log_file, expected_type=dict, default_factory=dict)
 
     def _save_active_positions(self):
         try:
-            with open(self.positions_log_file, "w") as f:
-                json.dump(self.active_positions, f, indent=2, default=str)
+            atomic_write_json(self.positions_log_file, self.active_positions)
         except Exception as e:
             print(f"[Warning] Failed to save active positions: {e}")
 
     def _record_closed_trade(self, trade_record: dict[str, Any]):
         """Persists completed roundtrip trade into mode-specific trades ledger."""
-        trades = []
-        if self.trades_log_file.exists():
-            try:
-                with open(self.trades_log_file) as f:
-                    trades = json.load(f)
-            except Exception:
-                trades = []
+        try:
+            trades = load_json_state(self.trades_log_file, expected_type=list, default_factory=list)
+        except StateFileCorruptError as e:
+            # Preserve the unreadable ledger for manual recovery instead of overwriting it.
+            moved = quarantine_corrupt_file(self.trades_log_file)
+            print(f"[Warning] Trade ledger corrupt ({e}); quarantined to {moved}. Starting new.")
+            trades = []
         trades.append(trade_record)
         try:
-            with open(self.trades_log_file, "w") as f:
-                json.dump(trades, f, indent=2, default=str)
+            atomic_write_json(self.trades_log_file, trades)
         except Exception as e:
             print(f"[Warning] Failed to record closed trade: {e}")
         print(
@@ -2051,6 +2057,7 @@ class TradingAgent:
         halted_notice_printed = False
         try:
             while True:
+                cycle_start = datetime.now(IST)
                 self.auth_controller.check_premarket_reminder(self.notifier)
                 self.auth_controller.poll_callback(self.notifier)
 
@@ -2105,10 +2112,17 @@ class TradingAgent:
                 if max_cycles is not None and cycles_run >= max_cycles:
                     break
 
+                # Fixed-rate cadence anchored to cycle start (no drift), with an extra wake-up
+                # shortly after each bar close so a fresh candle is acted on promptly.
+                wait_sec = seconds_until_next_cycle(
+                    cycle_start,
+                    datetime.now(IST),
+                    poll_interval_seconds,
+                    bar_minutes_from_interval(self.interval),
+                    align_to_bar_close=config.ALIGN_TO_BAR_CLOSE,
+                )
                 # Check for Telegram remote commands every 2 seconds during the interval
-                steps = max(1, poll_interval_seconds // 2)
-                for _ in range(steps):
-                    time.sleep(2)
+                for _ in wait_slices(max(wait_sec, 1.0)):
                     self.auth_controller.check_premarket_reminder(self.notifier)
                     self.auth_controller.poll_callback(self.notifier)
                     cmds = self.notifier.poll_commands()

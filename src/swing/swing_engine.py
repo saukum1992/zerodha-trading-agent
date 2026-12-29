@@ -43,6 +43,7 @@ from src.common.market_regime import MarketRegimeDetector
 from src.common.news.nse_disclosures import check_symbol_regulatory_flags
 from src.common.order_manager import OrderManager, snap_to_tick
 from src.common.pre_trade import OrderIntent
+from src.common.scheduling import seconds_until_next_cycle, wait_slices
 from src.swing.portfolio_manager import SwingPortfolioManager
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -129,6 +130,16 @@ class SwingTradingEngine:
         self._foreign_gtt_alert_dates: dict[str, str] = {}
 
         self._benchmark_df: pd.DataFrame | None = None
+
+        from src.swing.liquid_cash import LiquidCashSweepManager
+
+        self.liquid_cash = LiquidCashSweepManager(
+            mode=self.mode,
+            enabled=bool(getattr(config, "SWING_ENABLE_LIQUID_CASH_SWEEP", True)),
+            symbol=str(getattr(config, "SWING_LIQUID_CASH_SYMBOL", "LIQUIDCASE")),
+            min_park_amount=float(getattr(config, "SWING_LIQUID_CASH_MIN_PARK", 15000.0)),
+            cash_buffer=float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0)),
+        )
 
     def get_symbol_sector(self, symbol: str) -> str:
         """Returns verified industry sector from watchlist sector map or KNOWN_SECTOR_MAP."""
@@ -1626,6 +1637,14 @@ class SwingTradingEngine:
         # 3. Execute New Entries
         new_entries = self.execute_new_entries(candidates, ignore_hours=ignore_hours)
 
+        # 4. PAPER-only idle cash sweep into LIQUIDCASE (tracks yield, DP fee, T+0/T+1)
+        if self.liquid_cash.enabled:
+            self.liquid_cash.settle_pending_cash()
+            self.liquid_cash.accrue_daily_yield()
+            avail_after = self.portfolio_mgr.get_available_budget()
+            if self.liquid_cash.current_value <= 0 and avail_after > 0:
+                self.liquid_cash.park_idle_cash(avail_after)
+
         summary = {
             "timestamp": now_str,
             "mode": self.mode,
@@ -1681,6 +1700,11 @@ class SwingTradingEngine:
                     f"• <b>Open Unrealized P&amp;L</b>: <code>₹{total_pnl:+,.2f} ({total_pct:+.2f}%)</code>"
                 )
             lines.extend(pos_lines)
+
+        liquid_lines = self.liquid_cash.format_status_lines()
+        if liquid_lines:
+            lines.append("")
+            lines.extend(liquid_lines)
 
         lines.append("\n<i>Send /help for available commands.</i>")
 
@@ -1815,6 +1839,7 @@ class SwingTradingEngine:
 
         try:
             while True:
+                cycle_start = datetime.now(IST)
                 self.auth_controller.check_premarket_reminder(notifier)
                 self.auth_controller.poll_callback(notifier)
 
@@ -1895,10 +1920,13 @@ class SwingTradingEngine:
                     )
                     break
 
-                # Sleep with inter-cycle Telegram command listener every 2 seconds
-                steps = max(1, poll_interval_seconds // 2)
-                for _ in range(steps):
-                    time.sleep(2)
+                # Fixed-rate cadence anchored to cycle start (no drift), with the inter-cycle
+                # Telegram command listener every 2 seconds. Swing uses daily bars, so there is
+                # no intraday bar-close wake-up.
+                wait_sec = seconds_until_next_cycle(
+                    cycle_start, datetime.now(IST), poll_interval_seconds, None
+                )
+                for _ in wait_slices(max(wait_sec, 1.0)):
                     self.auth_controller.check_premarket_reminder(notifier)
                     self.auth_controller.poll_callback(notifier)
                     cmds = notifier.poll_commands()
