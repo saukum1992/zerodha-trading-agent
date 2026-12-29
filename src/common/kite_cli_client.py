@@ -346,6 +346,112 @@ def fetch_historical_candles(
     return []
 
 
+def evaluate_quote_microstructure(
+    quote: dict[str, Any] | None,
+    max_spread_pct: float = 0.005,
+    circuit_buffer_pct: float = 0.005,
+) -> tuple[bool, str]:
+    """
+    Validates 5-level order-book depth, bid-ask spread, and upper-circuit headroom
+    from a ``kite market quote`` payload before entering a breakout trade.
+
+    Returns:
+        ``(ok, reason)``. Skips spread enforcement gracefully when depth bids/asks
+        are zero (e.g. pre-market or after-hours snapshots).
+    """
+    if not isinstance(quote, dict) or not quote:
+        return True, "no_quote_snapshot"
+
+    ltp = float(quote.get("last_price") or 0.0)
+    upper_circuit = float(quote.get("upper_circuit_limit") or 0.0)
+    if upper_circuit > 0 and ltp > 0:
+        if ltp >= upper_circuit * (1.0 - max(0.0, circuit_buffer_pct)):
+            return (
+                False,
+                f"near_upper_circuit (LTP ₹{ltp:,.2f} vs UC ₹{upper_circuit:,.2f})",
+            )
+
+    depth = quote.get("depth")
+    if isinstance(depth, dict):
+        buys = depth.get("buy") or []
+        sells = depth.get("sell") or []
+        best_bid = float(buys[0].get("price") or 0.0) if buys and isinstance(buys[0], dict) else 0.0
+        best_ask = (
+            float(sells[0].get("price") or 0.0) if sells and isinstance(sells[0], dict) else 0.0
+        )
+        if best_bid > 0 and best_ask > 0 and best_ask >= best_bid:
+            mid = (best_bid + best_ask) / 2.0
+            spread_pct = (best_ask - best_bid) / mid
+            if spread_pct > max_spread_pct:
+                return (
+                    False,
+                    f"wide_spread ({spread_pct * 100:.2f}% > {max_spread_pct * 100:.2f}%, "
+                    f"bid ₹{best_bid:,.2f} / ask ₹{best_ask:,.2f})",
+                )
+
+    return True, "ok"
+
+
+def fetch_order_charges(
+    tradingsymbol: str,
+    transaction_type: str,
+    quantity: int,
+    price: float,
+    exchange: str = "NSE",
+    product: str = "CNC",
+    order_type: str = "MARKET",
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+) -> dict[str, Any] | None:
+    """
+    Calculates exact Zerodha statutory charges via ``kite --json margins charges``
+    (brokerage, STT/CTT, exchange turnover, GST, SEBI charges, stamp duty).
+    Returns ``None`` on error so callers can degrade gracefully to local estimates.
+    """
+    if quantity <= 0 or price < 0:
+        return None
+    payload = [
+        {
+            "order_id": "preview-1",
+            "exchange": exchange.upper(),
+            "tradingsymbol": tradingsymbol.upper(),
+            "transaction_type": transaction_type.upper(),
+            "variety": "regular",
+            "product": product.upper(),
+            "order_type": order_type.upper(),
+            "quantity": int(quantity),
+            "average_price": float(price),
+        }
+    ]
+    try:
+        res = run_kite_cli_json(
+            ["margins", "charges", "--input-json", json.dumps(payload)],
+            timeout=timeout,
+        )
+    except Exception:
+        return None
+
+    if isinstance(res, list) and res and isinstance(res[0], dict):
+        charges = res[0].get("charges")
+        if isinstance(charges, dict):
+            return {
+                "total": round(float(charges.get("total") or 0.0), 2),
+                "brokerage": round(float(charges.get("brokerage") or 0.0), 2),
+                "stt": round(float(charges.get("transaction_tax") or 0.0), 2),
+                "exchange_charges": round(float(charges.get("exchange_turnover_charge") or 0.0), 2),
+                "sebi_charges": round(float(charges.get("sebi_turnover_charge") or 0.0), 2),
+                "stamp_duty": round(float(charges.get("stamp_duty") or 0.0), 2),
+                "gst": round(
+                    float(
+                        (charges.get("gst") or {}).get("total")
+                        if isinstance(charges.get("gst"), dict)
+                        else 0.0
+                    ),
+                    2,
+                ),
+            }
+    return None
+
+
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r")
 
 

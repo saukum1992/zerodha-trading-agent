@@ -13,6 +13,7 @@ from typing import Any
 import pytz
 
 from src.common.agent_logger import guard_live_state_in_paper
+from src.common.atomic_io import atomic_write_json
 
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
@@ -45,10 +46,7 @@ class GTTRegistry:
         """Atomically saves GTT registry to disk."""
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         try:
-            temp_file = self.registry_file.with_suffix(".tmp")
-            with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, default=str)
-            temp_file.replace(self.registry_file)
+            atomic_write_json(self.registry_file, data)
         except Exception as e:
             print(f"[Error] Failed to save GTT registry ({self.mode}): {e}")
 

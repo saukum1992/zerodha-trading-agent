@@ -14,6 +14,7 @@ from typing import Any
 import pytz
 
 from src.common import config
+from src.common.atomic_io import atomic_write_json
 
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
@@ -89,11 +90,9 @@ class SwingPortfolioManager:
 
     def _ensure_files(self) -> None:
         if not self.portfolio_file.exists():
-            with open(self.portfolio_file, "w", encoding="utf-8") as f:
-                json.dump({}, f, indent=2)
+            atomic_write_json(self.portfolio_file, {})
         if not self.trades_file.exists():
-            with open(self.trades_file, "w", encoding="utf-8") as f:
-                json.dump([], f, indent=2)
+            atomic_write_json(self.trades_file, [])
 
     def load_portfolio(self) -> dict[str, dict[str, Any]]:
         """Loads active swing positions from disk."""
@@ -108,10 +107,7 @@ class SwingPortfolioManager:
     def save_portfolio(self, portfolio: dict[str, dict[str, Any]]) -> None:
         """Persists active swing positions to disk atomically."""
         try:
-            temp_file = self.portfolio_file.with_suffix(".tmp")
-            with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(portfolio, f, indent=2, default=str)
-            temp_file.replace(self.portfolio_file)
+            atomic_write_json(self.portfolio_file, portfolio)
         except Exception as e:
             print(f"[Error] Could not save swing portfolio ({self.mode}): {e}")
 
@@ -330,10 +326,7 @@ class SwingPortfolioManager:
         history = self.load_trade_history()
         history.append(trade_record)
         try:
-            temp_file = self.trades_file.with_suffix(".tmp")
-            with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(history, f, indent=2, default=str)
-            temp_file.replace(self.trades_file)
+            atomic_write_json(self.trades_file, history)
         except Exception as e:
             print(f"[Error] Could not save swing trade record: {e}")
 
