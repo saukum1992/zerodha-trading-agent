@@ -290,11 +290,11 @@ min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily tu
 #               position daily on structure (EMA-20), ATR-scaled progress pace, return
 #               cushion, and ADX trend health. Healthy winners run freely.
 # - "fixed"   : Legacy calendar-day cutoffs (failure_stop_days / max_holding_days).
-time_stop_mode = "dynamic"
+time_stop_mode = "fixed"
 review_grace_bars = 3               # Min trading sessions before dynamic review activates
 review_structure_ema = 20           # Structure EMA period (close < EMA loses 30 pts)
 review_atr_pace_mult = 0.5          # Expected gain pace per 5 bars in ATR multiples
-review_exit_score_threshold = 50.0  # Daily health score (0-100) below which a bar counts as weak
+review_exit_score_threshold = 60.0  # Daily health score (0-100) below which a bar counts as weak
 review_exit_confirm_days = 2        # Consecutive weak sessions required to trigger exit
 
 max_holding_days = 11               # Used only when time_stop_mode = "fixed"
