@@ -86,6 +86,9 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "BOSCHLTD": "Automobiles & Auto Ancillaries",
     "APOLLOTYRE": "Automobiles & Auto Ancillaries",
     "BALKRISIND": "Automobiles & Auto Ancillaries",
+    "ASHOKLEY": "Automobiles & Auto Ancillaries",
+    "EXIDEIND": "Automobiles & Auto Ancillaries",
+    "SONACOMS": "Automobiles & Auto Ancillaries",
     # IT & Software
     "WIPRO": "Information Technology",
     "TATAELXSI": "Information Technology",
@@ -94,6 +97,10 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "HCLTECH": "Information Technology",
     "TECHM": "Information Technology",
     "LTIM": "Information Technology",
+    "LTM": "Information Technology",
+    "COFORGE": "Information Technology",
+    "PERSISTENT": "Information Technology",
+    "MPHASIS": "Information Technology",
     # Banking & Financial Services
     "SBIN": "Banking & Financial Services",
     "JSFB": "Banking & Financial Services",
@@ -113,6 +120,15 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "MUTHOOTFIN": "Banking & Financial Services",
     "PFC": "Banking & Financial Services",
     "RECLTD": "Banking & Financial Services",
+    "INDUSINDBK": "Banking & Financial Services",
+    "FEDERALBNK": "Banking & Financial Services",
+    "IDFCFIRSTB": "Banking & Financial Services",
+    "AUBANK": "Banking & Financial Services",
+    "JIOFIN": "Banking & Financial Services",
+    "ICICIGI": "Banking & Financial Services",
+    "BSE": "Banking & Financial Services",
+    "CDSL": "Banking & Financial Services",
+    "MCX": "Banking & Financial Services",
     # Power, Utilities & Energy
     "POWERGRID": "Power, Utilities & Energy",
     "IOC": "Power, Utilities & Energy",
@@ -127,6 +143,10 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "NHPC": "Power, Utilities & Energy",
     "SJVN": "Power, Utilities & Energy",
     "ADANIGREEN": "Power, Utilities & Energy",
+    "HINDPETRO": "Power, Utilities & Energy",
+    "JSWENERGY": "Power, Utilities & Energy",
+    "TORNTPOWER": "Power, Utilities & Energy",
+    "ADANIPOWER": "Power, Utilities & Energy",
     # FMCG & Consumer Goods
     "ITC": "FMCG & Consumer Goods",
     "HINDUNILVR": "FMCG & Consumer Goods",
@@ -137,6 +157,8 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "VBL": "FMCG & Consumer Goods",
     "GODREJCP": "FMCG & Consumer Goods",
     "MARICO": "FMCG & Consumer Goods",
+    "COLPAL": "FMCG & Consumer Goods",
+    "UNITDSPR": "FMCG & Consumer Goods",
     # Metals & Mining
     "TATASTEEL": "Metals & Mining",
     "JSWSTEEL": "Metals & Mining",
@@ -146,6 +168,8 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "NMDC": "Metals & Mining",
     "NATIONALUM": "Metals & Mining",
     "HINDZINC": "Metals & Mining",
+    "SAIL": "Metals & Mining",
+    "APLAPOLLO": "Metals & Mining",
     # Telecommunications & Digital Infrastructure
     "JPL": "Telecommunications & Digital Infrastructure",
     "BHARTIARTL": "Telecommunications & Digital Infrastructure",
@@ -164,6 +188,11 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "BHEL": "Capital Goods & Defense",
     "POLYCAB": "Capital Goods & Defense",
     "HAVELLS": "Capital Goods & Defense",
+    "CUMMINSIND": "Capital Goods & Defense",
+    "CGPOWER": "Capital Goods & Defense",
+    "SOLARINDS": "Capital Goods & Defense",
+    "THERMAX": "Capital Goods & Defense",
+    "TIINDIA": "Capital Goods & Defense",
     # Pharmaceuticals & Healthcare
     "SUNPHARMA": "Pharmaceuticals & Healthcare",
     "CIPLA": "Pharmaceuticals & Healthcare",
@@ -175,18 +204,39 @@ KNOWN_SECTOR_MAP: dict[str, str] = {
     "MANKIND": "Pharmaceuticals & Healthcare",
     "MAXHEALTH": "Pharmaceuticals & Healthcare",
     "FORTIS": "Pharmaceuticals & Healthcare",
+    "AUROPHARMA": "Pharmaceuticals & Healthcare",
+    "ZYDUSLIFE": "Pharmaceuticals & Healthcare",
+    "ALKEM": "Pharmaceuticals & Healthcare",
+    "BIOCON": "Pharmaceuticals & Healthcare",
+    "LAURUSLABS": "Pharmaceuticals & Healthcare",
     # Retail & Consumer Discretionary
     "TRENT": "Retail & Consumer Discretionary",
     "TITAN": "Retail & Consumer Discretionary",
+    "DMART": "Retail & Consumer Discretionary",
+    "INDIGO": "Retail & Consumer Discretionary",
+    "NAUKRI": "Retail & Consumer Discretionary",
+    "DIXON": "Retail & Consumer Discretionary",
+    "VOLTAS": "Retail & Consumer Discretionary",
     # Cement & Building Materials
     "ULTRACEMCO": "Cement & Building Materials",
     "GRASIM": "Cement & Building Materials",
     "SHREECEM": "Cement & Building Materials",
+    "AMBUJACEM": "Cement & Building Materials",
+    "ACC": "Cement & Building Materials",
+    "DALBHARAT": "Cement & Building Materials",
     # Infrastructure & Logistics
     "ADANIPORTS": "Infrastructure & Logistics",
     "ADANIENT": "Infrastructure & Logistics",
+    "DLF": "Infrastructure & Logistics",
+    "GODREJPROP": "Infrastructure & Logistics",
+    "CONCOR": "Infrastructure & Logistics",
+    "IRCTC": "Infrastructure & Logistics",
     # Paints & Chemicals
     "ASIANPAINT": "Paints & Chemicals",
+    "PIDILITIND": "Paints & Chemicals",
+    "SRF": "Paints & Chemicals",
+    "BERGEPAINT": "Paints & Chemicals",
+    "DEEPAKNTR": "Paints & Chemicals",
 }
 
 
@@ -386,6 +436,12 @@ SWING_MIN_DIST_TO_52W_HIGH_PCT = float(swing_cfg.get("min_dist_to_52w_high_pct",
 SWING_MIN_DIST_FROM_52W_LOW_PCT = float(swing_cfg.get("min_dist_from_52w_low_pct", 0.15))
 SWING_SMA_200_SLOPE_POSITIVE = bool(swing_cfg.get("sma_200_slope_positive", True))
 SWING_MIN_DAILY_TURNOVER_CR = float(swing_cfg.get("min_daily_turnover_cr", 1.0))
+SWING_TIME_STOP_MODE = str(swing_cfg.get("time_stop_mode", "fixed")).lower()
+SWING_REVIEW_GRACE_BARS = int(swing_cfg.get("review_grace_bars", 3))
+SWING_REVIEW_STRUCTURE_EMA = int(swing_cfg.get("review_structure_ema", 20))
+SWING_REVIEW_ATR_PACE_MULT = float(swing_cfg.get("review_atr_pace_mult", 0.5))
+SWING_REVIEW_EXIT_SCORE_THRESHOLD = float(swing_cfg.get("review_exit_score_threshold", 60.0))
+SWING_REVIEW_EXIT_CONFIRM_DAYS = int(swing_cfg.get("review_exit_confirm_days", 2))
 SWING_MAX_HOLDING_DAYS = int(swing_cfg.get("max_holding_days", 30))
 SWING_FAILURE_STOP_DAYS = int(swing_cfg.get("failure_stop_days", 6))
 SWING_MAX_EXTENSION_PCT = float(swing_cfg.get("max_extension_pct", 0.10))

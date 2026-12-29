@@ -174,6 +174,7 @@ class TestSwingCNCParameters(unittest.TestCase):
         ):
             om = OrderManager(kite_client=self.mock_kite, mode="TEST")
             engine = SwingTradingEngine(mode="TEST", order_manager=om)
+            engine.time_stop_mode = "fixed"
             engine.max_holding_days = 30
 
             # 1. Add position entered 35 days ago (stagnant return: entry 1000, CMP 1020 = +2.0% < 5%)

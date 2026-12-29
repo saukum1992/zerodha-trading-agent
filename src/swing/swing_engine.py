@@ -9,7 +9,7 @@ segregated capital budget.
 import logging
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -33,7 +33,7 @@ from src.common.alerts.remote_commands import (
 from src.common.alerts.telegram_notifier import get_telegram_notifier, send_telegram_alert
 from src.common.auth import TelegramAuthController, is_token_exception
 from src.common.data_loader import get_historical_candles
-from src.common.events import is_market_open
+from src.common.events import is_exchange_holiday, is_market_open
 from src.common.indicators import (
     calculate_adx,
     calculate_relative_strength,
@@ -45,6 +45,7 @@ from src.common.order_manager import OrderManager, snap_to_tick
 from src.common.pre_trade import OrderIntent
 from src.common.scheduling import seconds_until_next_cycle, wait_slices
 from src.swing.portfolio_manager import SwingPortfolioManager
+from src.swing.position_review import evaluate_daily_position_health
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -111,6 +112,14 @@ class SwingTradingEngine:
         self.sma_200_slope_positive = bool(getattr(config, "SWING_SMA_200_SLOPE_POSITIVE", True))
         self.min_daily_turnover_cr = float(getattr(config, "SWING_MIN_DAILY_TURNOVER_CR", 1.0))
         self.max_holding_days = int(getattr(config, "SWING_MAX_HOLDING_DAYS", 30))
+        self.time_stop_mode = str(getattr(config, "SWING_TIME_STOP_MODE", "fixed")).lower()
+        self.review_grace_bars = int(getattr(config, "SWING_REVIEW_GRACE_BARS", 3))
+        self.review_structure_ema = int(getattr(config, "SWING_REVIEW_STRUCTURE_EMA", 20))
+        self.review_atr_pace_mult = float(getattr(config, "SWING_REVIEW_ATR_PACE_MULT", 0.5))
+        self.review_exit_score_threshold = float(
+            getattr(config, "SWING_REVIEW_EXIT_SCORE_THRESHOLD", 60.0)
+        )
+        self.review_exit_confirm_days = int(getattr(config, "SWING_REVIEW_EXIT_CONFIRM_DAYS", 2))
         self.max_extension_pct = float(getattr(config, "SWING_MAX_EXTENSION_PCT", 0.10))
         self.strategy_type = str(getattr(config, "SWING_STRATEGY_TYPE", "STAGE2_BREAKOUT")).upper()
         self.rsi2_entry_threshold = float(getattr(config, "SWING_RSI2_ENTRY_THRESHOLD", 10.0))
@@ -929,7 +938,7 @@ class SwingTradingEngine:
             trail_hit = False
             if curr_price < ema_50:
                 if self.trail_requires_profit_pct > 0.0:
-                    if curr_price > entry_price * (1.0 + self.trail_requires_profit_pct):
+                    if highest_price >= entry_price * (1.0 + self.trail_requires_profit_pct):
                         trail_hit = True
                 else:
                     trail_hit = True
@@ -945,20 +954,91 @@ class SwingTradingEngine:
                     pass
 
             fast_failure_hit = False
-            failure_stop_limit = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
-            if (
-                failure_stop_limit > 0
-                and holding_days >= failure_stop_limit
-                and not pos.get("target_1_hit")
-                and curr_price < entry_price
-            ):
-                fast_failure_hit = True
-
             time_stop_hit = False
-            if self.max_holding_days > 0 and holding_days >= self.max_holding_days:
-                # If position has not reached Target 1 and return is flat/stagnant (< +5% gain)
-                if not pos.get("target_1_hit") and curr_price < entry_price * 1.05:
-                    time_stop_hit = True
+            dynamic_exit_reason = None
+            if self.time_stop_mode == "dynamic":
+                # Count trading sessions held (weekdays excluding NSE holidays)
+                bars_held = holding_days
+                if entry_time_str:
+                    try:
+                        entry_dt = datetime.fromisoformat(entry_time_str.split()[0]).date()
+                        today_dt = datetime.now(IST).date()
+                        bars_held = max(
+                            0,
+                            sum(
+                                1
+                                for d in range(1, (today_dt - entry_dt).days + 1)
+                                if (day := entry_dt + timedelta(days=d)).weekday() < 5
+                                and not is_exchange_holiday(day)[0]
+                            ),
+                        )
+                    except Exception:
+                        bars_held = holding_days
+                rev_ema = float(
+                    df["Close"].ewm(span=self.review_structure_ema, adjust=False).mean().iloc[-1]
+                )
+                rev_atr_series = (
+                    (df["High"] - df["Low"]).rolling(14, min_periods=5).mean()
+                    if {"High", "Low"}.issubset(df.columns)
+                    else None
+                )
+                rev_atr = (
+                    float(rev_atr_series.iloc[-1])
+                    if rev_atr_series is not None and not pd.isna(rev_atr_series.iloc[-1])
+                    else (entry_price * 0.02)
+                )
+                rev_adx_series = calculate_adx(df, period=14)
+                rev_adx = (
+                    float(rev_adx_series.iloc[-1])
+                    if not rev_adx_series.empty and not pd.isna(rev_adx_series.iloc[-1])
+                    else 0.0
+                )
+                today_str = datetime.now(IST).strftime("%Y-%m-%d")
+                prev_streak = int(pos.get("review_weak_streak", 0))
+                last_rev_date = str(pos.get("review_last_date", ""))
+                rev = evaluate_daily_position_health(
+                    entry_price=entry_price,
+                    close_price=curr_price,
+                    bars_held=bars_held,
+                    target_1_hit=bool(pos.get("target_1_hit", False)),
+                    structure_ema=rev_ema,
+                    atr=rev_atr,
+                    adx=rev_adx,
+                    prev_weak_streak=prev_streak,
+                    grace_bars=self.review_grace_bars,
+                    atr_pace_mult=self.review_atr_pace_mult,
+                    exit_score_threshold=self.review_exit_score_threshold,
+                    exit_confirm_days=self.review_exit_confirm_days,
+                )
+                # Persist weak_streak at most once per calendar day (avoid 60s poll double-count)
+                if last_rev_date != today_str:
+                    pos["review_weak_streak"] = rev.weak_streak
+                    pos["review_last_score"] = rev.score
+                    pos["review_last_date"] = today_str
+                    portfolio[symbol] = pos
+                    self.portfolio_mgr.save_portfolio(portfolio)
+                    log_event(
+                        f"POSITION_REVIEW | symbol={symbol} score={rev.score:.1f} "
+                        f"weak_streak={rev.weak_streak} bars_held={bars_held} "
+                        f"exit={rev.should_exit}",
+                        mode=self.mode,
+                    )
+                if rev.should_exit:
+                    dynamic_exit_reason = rev.reason
+            else:
+                failure_stop_limit = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
+                if (
+                    failure_stop_limit > 0
+                    and holding_days >= failure_stop_limit
+                    and not pos.get("target_1_hit")
+                    and curr_price < entry_price
+                ):
+                    fast_failure_hit = True
+
+                if self.max_holding_days > 0 and holding_days >= self.max_holding_days:
+                    # If position has not reached Target 1 and return is flat/stagnant (< +5% gain)
+                    if not pos.get("target_1_hit") and curr_price < entry_price * 1.05:
+                        time_stop_hit = True
 
             pos_strat = pos.get("strategy", "STAGE2_BREAKOUT")
             exit_reason = None
@@ -1023,7 +1103,10 @@ class SwingTradingEngine:
                     exit_reason = f"50-Day EMA Trailing Breakdown (Close ₹{curr_price:,.2f} < 50-EMA ₹{ema_50:,.2f})"
                 elif curr_price >= float(pos["target_2"]):
                     exit_reason = f"Target 2 Runner Achieved (+{self.target_2_pct * 100:.1f}%)"
+                elif dynamic_exit_reason:
+                    exit_reason = dynamic_exit_reason
                 elif fast_failure_hit:
+                    failure_stop_limit = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
                     exit_reason = f"Breakout Failure Stop Hit (Held {holding_days} days >= {failure_stop_limit} days with return < 0.0%)"
                 elif time_stop_hit:
                     exit_reason = f"Time-Stop Hit (Held {holding_days} days >= {self.max_holding_days} days with stagnant return <+5.0%)"
