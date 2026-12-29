@@ -50,6 +50,16 @@ data_source = "kite_cli"
 # Polling Interval (in seconds) during continuous live market hours loop
 poll_interval_sec = 60
 
+# Incremental Historical Candle Fetch (zerodha and kite_cli sources):
+# When true, fetches only the newest tail with an overlap check against the local CSV cache
+# and falls back to a full-window fetch on any mismatch, gap, or error.
+incremental_fetch_enabled = true
+
+# Intraday Bar-Close Loop Alignment:
+# When true, wakes ~5s after each intraday bar close (anchored at 09:15 IST) in addition to
+# the fixed-rate poll_interval_sec cadence so newly closed candles are evaluated promptly.
+align_to_bar_close = true
+
 # Dual-Filter News Gatekeeper:
 # When true, technical BUY signals are automatically blocked if news sentiment is BEARISH
 use_news_filter = true

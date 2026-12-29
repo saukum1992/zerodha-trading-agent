@@ -121,7 +121,7 @@ def _atomic_write_csv(df: pd.DataFrame, target_path: Path) -> None:
 # (with an overlap), verify the overlap agrees with the cache, and merge. Any doubt
 # (corporate-action adjustment, corrupt/short cache, empty response, fetch error) falls
 # back to the full fetch, so the result is always what a full fetch would have returned.
-INCREMENTAL_FETCH_ENABLED = True
+# Controlled via config.toml ([trading].incremental_fetch_enabled -> config.INCREMENTAL_FETCH_ENABLED).
 _INCREMENTAL_OVERLAP_DAYS_INTRADAY = 2
 _INCREMENTAL_OVERLAP_DAYS_DAILY = 10
 _OVERLAP_CLOSE_TOLERANCE = 1e-3  # 0.1% relative; splits/bonuses shift closes by far more
@@ -219,7 +219,7 @@ def _fetch_candles_incremental(
     The merged window must open at the same instant a full fetch would.
     """
     window_start = pd.Timestamp(from_dt.date()).to_pydatetime() if date_granularity else from_dt
-    if INCREMENTAL_FETCH_ENABLED and cache_file.exists():
+    if config.INCREMENTAL_FETCH_ENABLED and cache_file.exists():
         try:
             cached = _read_cached_candles(cache_file)
             start = _incremental_fetch_start(cached, window_start, interval)
