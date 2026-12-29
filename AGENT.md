@@ -261,6 +261,7 @@ To ensure high cohesion and loose coupling, the codebase is segregated into thre
 
 3. **`src.swing` (Dedicated Swing CNC Delivery Engine)**:
    * `src.swing.swing_engine`: `SwingTradingEngine` executing Stage 2 Momentum Trend-Following on daily candles with Kite GTT stop-loss reconciliation, real fill recording, and regulatory failure holding preservation.
+   * `src.swing.position_review`: Shared daily position health evaluator (`evaluate_daily_position_health`) used identically by live `SwingTradingEngine`, `SwingBacktester`, and `SwingPortfolioBacktester` (zero drift). When `[swing].time_stop_mode = "dynamic"`, there is no `max_holding_days` ceiling — open positions are scored daily (structure EMA-20, ATR-scaled progress pace, return cushion, ADX) and exit only after consecutive weak trading sessions.
    * `src.swing.portfolio_manager`: `SwingPortfolioManager` managing segregated ₹20,000 CNC capital, position tracking, and statutory delivery fees (DP ₹15.93, STT, GST).
    * `src.swing.backtester`: `SwingBacktester` & `SwingPortfolioBacktester` with strict 3-year minimum daily data, honest sample-size gating (< 30 trades suppresses verdicts), 200-SMA warm-up without silent shortening, NIFTY 50 buy-and-hold benchmark alpha, and market regime breakdown.
 

@@ -35,6 +35,7 @@ from src.common.events import get_conglomerate_group
 from src.common.indicators import calculate_adx, calculate_rsi
 from src.common.order_manager import snap_to_tick
 from src.swing.portfolio_manager import calculate_indian_delivery_charges
+from src.swing.position_review import evaluate_daily_position_health
 
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "backtest" / "swing"
@@ -143,6 +144,8 @@ class SwingActivePosition:
     strategy: str = "STAGE2_BREAKOUT"
     position_id: str = ""
     entry_quantity: int = 0
+    weak_streak: int = 0
+    bars_held: int = 0
 
 
 def compute_advanced_institutional_metrics(
@@ -283,7 +286,7 @@ class SwingBacktester:
         self,
         initial_capital: float = 100_000.0,
         trail_ema_period: int = 50,
-        trail_requires_profit_pct: float = 0.05,
+        trail_requires_profit_pct: float | None = None,
         stop_loss_pct: float = 0.08,
         target_1_pct: float = 0.15,
         target_2_pct: float = 0.25,
@@ -308,7 +311,11 @@ class SwingBacktester:
     ):
         self.initial_capital = float(initial_capital)
         self.trail_ema_period = int(trail_ema_period)
-        self.trail_requires_profit_pct = float(trail_requires_profit_pct)
+        self.trail_requires_profit_pct = float(
+            trail_requires_profit_pct
+            if trail_requires_profit_pct is not None
+            else getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)
+        )
         self.stop_loss_pct = float(stop_loss_pct)
         self.target_1_pct = float(target_1_pct)
         self.target_2_pct = float(target_2_pct)
@@ -352,6 +359,14 @@ class SwingBacktester:
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
         self.failure_stop_days = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
+        self.time_stop_mode = str(getattr(config, "SWING_TIME_STOP_MODE", "dynamic")).lower()
+        self.review_grace_bars = int(getattr(config, "SWING_REVIEW_GRACE_BARS", 3))
+        self.review_structure_ema = int(getattr(config, "SWING_REVIEW_STRUCTURE_EMA", 20))
+        self.review_atr_pace_mult = float(getattr(config, "SWING_REVIEW_ATR_PACE_MULT", 0.5))
+        self.review_exit_score_threshold = float(
+            getattr(config, "SWING_REVIEW_EXIT_SCORE_THRESHOLD", 40.0)
+        )
+        self.review_exit_confirm_days = int(getattr(config, "SWING_REVIEW_EXIT_CONFIRM_DAYS", 2))
         self.sector_blacklist = list(getattr(config, "SECTOR_BLACKLIST", []))
         self.max_extension_pct = float(
             max_extension_pct
@@ -391,6 +406,7 @@ class SwingBacktester:
 
         # 50 EMA & 200 SMA (Strict 200-day rolling mean without silent truncation)
         data["EMA_50"] = close.ewm(span=self.trail_ema_period, adjust=False).mean()
+        data["EMA_REVIEW"] = close.ewm(span=self.review_structure_ema, adjust=False).mean()
         data["SMA_200"] = close.rolling(200).mean()
 
         # 5-day SMA & RSI(2) for Connors Mean-Reversion
@@ -432,7 +448,7 @@ class SwingBacktester:
             bench_ret = bench_aligned["Close"].pct_change(60) * 100
             data["RS_Alpha"] = (stock_ret - bench_ret).fillna(0.0)
         else:
-            data["RS_Alpha"] = 5.0  # Default positive if benchmark unavailable
+            data["RS_Alpha"] = 0.0  # Fail closed if benchmark unavailable (matches live engine)
 
         return data
 
@@ -470,6 +486,8 @@ class SwingBacktester:
         closes = data["Close"].values
         volumes = data["Volume"].values if "Volume" in data.columns else np.zeros(n)
         ema_50s = data["EMA_50"].values
+        ema_reviews = data["EMA_REVIEW"].values
+        atr_14s = data["ATR_14"].values
         sma_200s = data["SMA_200"].values
         sma_5s = data["SMA_5"].values
         rsi_2s = data["RSI_2"].values
@@ -750,6 +768,33 @@ class SwingBacktester:
                     if trail_triggered:
                         exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                         exit_reason = "50-Day EMA Trailing Breakdown"
+                    elif self.time_stop_mode == "dynamic":
+                        position.bars_held += 1
+                        rev_ema = float(ema_reviews[i]) if not np.isnan(ema_reviews[i]) else close_p
+                        rev_atr = (
+                            float(atr_14s[i])
+                            if not np.isnan(atr_14s[i]) and atr_14s[i] > 0
+                            else (position.entry_price * 0.02)
+                        )
+                        rev_adx = float(adxs[i]) if not np.isnan(adxs[i]) else 0.0
+                        rev = evaluate_daily_position_health(
+                            entry_price=position.entry_price,
+                            close_price=close_p,
+                            bars_held=position.bars_held,
+                            target_1_hit=position.target_1_hit,
+                            structure_ema=rev_ema,
+                            atr=rev_atr,
+                            adx=rev_adx,
+                            prev_weak_streak=position.weak_streak,
+                            grace_bars=self.review_grace_bars,
+                            atr_pace_mult=self.review_atr_pace_mult,
+                            exit_score_threshold=self.review_exit_score_threshold,
+                            exit_confirm_days=self.review_exit_confirm_days,
+                        )
+                        position.weak_streak = rev.weak_streak
+                        if rev.should_exit:
+                            exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                            exit_reason = rev.reason
                     elif (
                         self.failure_stop_days > 0
                         and position.days_held >= self.failure_stop_days
@@ -1082,7 +1127,7 @@ class SwingPortfolioBacktester:
         max_portfolio_risk_pct: float = 0.03,  # 3.0% of capital
         max_daily_loss: float = 3000.0,
         trail_ema_period: int = 50,
-        trail_requires_profit_pct: float = 0.05,
+        trail_requires_profit_pct: float | None = None,
         stop_loss_pct: float = 0.08,
         target_1_pct: float = 0.15,
         target_2_pct: float = 0.25,
@@ -1133,7 +1178,11 @@ class SwingPortfolioBacktester:
         self.max_portfolio_risk_pct = float(max_portfolio_risk_pct)
         self.max_daily_loss = float(max_daily_loss)
         self.trail_ema_period = int(trail_ema_period)
-        self.trail_requires_profit_pct = float(trail_requires_profit_pct)
+        self.trail_requires_profit_pct = float(
+            trail_requires_profit_pct
+            if trail_requires_profit_pct is not None
+            else getattr(config, "SWING_TRAIL_REQUIRES_PROFIT_PCT", 0.04)
+        )
         self.stop_loss_pct = float(stop_loss_pct)
         self.target_1_pct = float(target_1_pct)
         self.target_2_pct = float(target_2_pct)
@@ -1195,6 +1244,14 @@ class SwingPortfolioBacktester:
             else getattr(config, "SWING_MAX_HOLDING_DAYS", 30)
         )
         self.failure_stop_days = int(getattr(config, "SWING_FAILURE_STOP_DAYS", 6))
+        self.time_stop_mode = str(getattr(config, "SWING_TIME_STOP_MODE", "dynamic")).lower()
+        self.review_grace_bars = int(getattr(config, "SWING_REVIEW_GRACE_BARS", 3))
+        self.review_structure_ema = int(getattr(config, "SWING_REVIEW_STRUCTURE_EMA", 20))
+        self.review_atr_pace_mult = float(getattr(config, "SWING_REVIEW_ATR_PACE_MULT", 0.5))
+        self.review_exit_score_threshold = float(
+            getattr(config, "SWING_REVIEW_EXIT_SCORE_THRESHOLD", 40.0)
+        )
+        self.review_exit_confirm_days = int(getattr(config, "SWING_REVIEW_EXIT_CONFIRM_DAYS", 2))
         self.sector_blacklist = list(getattr(config, "SECTOR_BLACKLIST", []))
         self.max_extension_pct = float(
             max_extension_pct
@@ -1864,6 +1921,39 @@ class SwingPortfolioBacktester:
                         if trail_triggered:
                             exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
                             exit_reason = "50-Day EMA Trailing Breakdown"
+
+                        # Check E: Dynamic Daily Position Health Review (no max_holding_days ceiling)
+                        elif self.time_stop_mode == "dynamic":
+                            pos.bars_held += 1
+                            rev_ema = (
+                                float(df.loc[curr_date, "EMA_REVIEW"])
+                                if "EMA_REVIEW" in df.columns
+                                and not np.isnan(df.loc[curr_date, "EMA_REVIEW"])
+                                else close_p
+                            )
+                            rev_adx = (
+                                float(df.loc[curr_date, "ADX"])
+                                if "ADX" in df.columns and not np.isnan(df.loc[curr_date, "ADX"])
+                                else 0.0
+                            )
+                            rev = evaluate_daily_position_health(
+                                entry_price=pos.entry_price,
+                                close_price=close_p,
+                                bars_held=pos.bars_held,
+                                target_1_hit=pos.target_1_hit,
+                                structure_ema=rev_ema,
+                                atr=atr_val,
+                                adx=rev_adx,
+                                prev_weak_streak=pos.weak_streak,
+                                grace_bars=self.review_grace_bars,
+                                atr_pace_mult=self.review_atr_pace_mult,
+                                exit_score_threshold=self.review_exit_score_threshold,
+                                exit_confirm_days=self.review_exit_confirm_days,
+                            )
+                            pos.weak_streak = rev.weak_streak
+                            if rev.should_exit:
+                                exit_price = snap_to_tick(close_p * (1 - self.slippage_pct))
+                                exit_reason = rev.reason
 
                         # Check E1: Fast Failure Stop for Breakouts held >= failure_stop_days with negative return
                         elif (

@@ -285,8 +285,20 @@ min_dist_to_52w_high_pct = 0.80     # Price must be within 20% of 52-week high (
 min_dist_from_52w_low_pct = 0.15    # Price must be at least 15% above 52-week low (stage 2 base foundation)
 sma_200_slope_positive = true       # 200-day SMA must be flat or rising over the last 20 sessions
 min_daily_turnover_cr = 1.0         # Minimum ₹1 Crore 20-day average daily turnover for liquid delivery exits
-max_holding_days = 11               # Maximum holding period in days; cuts stagnant positions (<5% gain)
-failure_stop_days = 6               # Fast Failure Stop: cuts breakout positions held >= 6 days with negative return
+# --- 6.3b Time-Stop Strategy (Zero Live/Backtest Drift) ---
+# - "dynamic" : No max_holding_days ceiling. Re-examines every open STAGE2_BREAKOUT
+#               position daily on structure (EMA-20), ATR-scaled progress pace, return
+#               cushion, and ADX trend health. Healthy winners run freely.
+# - "fixed"   : Legacy calendar-day cutoffs (failure_stop_days / max_holding_days).
+time_stop_mode = "dynamic"
+review_grace_bars = 3               # Min trading sessions before dynamic review activates
+review_structure_ema = 20           # Structure EMA period (close < EMA loses 30 pts)
+review_atr_pace_mult = 0.5          # Expected gain pace per 5 bars in ATR multiples
+review_exit_score_threshold = 50.0  # Daily health score (0-100) below which a bar counts as weak
+review_exit_confirm_days = 2        # Consecutive weak sessions required to trigger exit
+
+max_holding_days = 11               # Used only when time_stop_mode = "fixed"
+failure_stop_days = 6               # Used only when time_stop_mode = "fixed"
 max_extension_pct = 0.10            # Anti-Chase Filter: Maximum 10% extension above 50-EMA to prevent buying exhausted climaxes
 
 # --- 6.4 Stop-Loss, Exchange GTT & Profit Targets ---
