@@ -72,7 +72,7 @@
     <div class="container">
         <header>
             <h1>⚡ Zerodha Trading Agent Architecture</h1>
-            <p class="subtitle">Institutional Risk Standards, Order Execution Pipelines & Market Mechanics (Mermaid.js)</p>
+            <p class="subtitle">Institutional Risk Standards, Hybrid kite-cli Data + Kite Connect Execution, LIQUIDCASE Cash Sweep &amp; Market Mechanics (Mermaid.js)</p>
         </header>
 
         <!-- Diagram 1: End to End Flow -->
@@ -85,8 +85,8 @@
                         Nifty["NIFTY 50 (Zerodha Token 256265)"] --> RegimeCalc["EMA 9 & 21 Trend & Opening Gap Classifier"]
                         VIX["India VIX (Zerodha Token 264969)"] --> VIXCheck{"VIX Available & Quoted?"}
                         VIXCheck -->|No in LIVE: Unknown| VIXFailClosed["🚨 FAIL-CLOSED: Block Long Buys"]
-                        VIXCheck -->|Yes: VIX > 22.0| VIXCut["Cut Daily Budget by 50%"]
-                        VIXCheck -->|Yes: VIX <= 22.0| FullBudget["Deploy Full Budget (2X MIS)"]
+                        VIXCheck -->|"Yes: VIX > 22.0"| VIXCut["Cut Daily Budget by 50%"]
+                        VIXCheck -->|"Yes: VIX <= 22.0"| FullBudget["Deploy Full Budget (2X MIS)"]
                         RegimeCalc --> RegimeCheck{"NIFTY 50 Regime?"}
                         RegimeCheck -->|BEARISH or Severe Gap-Down| HaltLongs["🚨 HALT: Block Long Buys"]
                         RegimeCheck -->|BULLISH or NEUTRAL| AllowLongs["✅ Macro Clear: Trading Permitted"]
@@ -167,8 +167,8 @@
 
                     subgraph PostTrade ["8. Active Position Management"]
                         Sim & SL --> Monitor["Track Peak Price & Trailing SL"]
-                        Monitor -->|Profit >= 1.5%| Trail["Move SL Upward Behind Peak (+1.5%)"]
-                        Monitor -->|Score >= 80| Runner["Expand Target to 2.6x ATR (~4.0% - 4.5%)"]
+                        Monitor -->|"Profit >= 1.5%"| Trail["Move SL Upward Behind Peak (+1.5%)"]
+                        Monitor -->|"Score >= 80"| Runner["Expand Target to 2.6x ATR (~4.0% - 4.5%)"]
                         Monitor -->|Target or SL Hit| CancelSL["Cancel Open Exchange SL Order"]
                         CancelSL --> Exit["Execute Market Exit Order (SELL)"]
                         Exit --> DeductFriction["Deduct Zerodha Brokerage, STT, GST, Stamp Duty"]
@@ -348,18 +348,18 @@
 
                     subgraph ExecutionAndLifecycle ["CNC Execution & Dynamic Exits"]
                         RankSetup --> PreTradeSwing{"HYBRID_VOL_SMA200 & Risk Cap <= 8%?"}
-                        PreTradeSwing -->|Pass: Market Open & Valid| BuyCNC["Execute BUY (product='CNC', Record Real Fill Price/Qty & Paper Slippage)"]
-                        PreTradeSwing -->|Fail: Closed or Veto| BlockSwing["🚫 Gate Blocked"]
+                        PreTradeSwing -->|"Pass: Market Open and Valid"| BuyCNC["Execute BUY (product=CNC, Record Real Fill Price/Qty and Paper Slippage)"]
+                        PreTradeSwing -->|"Fail: Closed or Veto"| BlockSwing["🚫 Gate Blocked"]
                         BuyCNC --> PlaceGTT["Register Exchange GTT Stop-Loss (Durable Across Days, 4% Limit Buffer)"]
                         PlaceGTT --> ActivePos["Active Swing Holding (data/swing_portfolio_{mode}.json)"]
-                        ActivePos -.->|Reconciliation| ReconcileGTT["Per-Cycle GTT Reconciliation (Agent Registry Isolated, Verifies Broker Holdings, Protects Foreign GTTs; Init Side-Effect Free)"]
+                        ActivePos -.->|"Reconciliation"| ReconcileGTT["Per-Cycle GTT Reconciliation (Agent Registry Isolated, Verifies Broker Holdings, Protects Foreign GTTs; Init Side-Effect Free)"]
                         ActivePos --> DailyMonitor{"Daily Candle Close Evaluation"}
-                        DailyMonitor -->|Close < 50-day EMA (gated by trail_requires_profit_pct)| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
-                        DailyMonitor -->|Close <= Entry - 8%| ExitSL["Initial Stop-Loss (-8%) -> SELL CNC"]
-                        DailyMonitor -->|Close >= Entry + 15%| TrailBE["Target 1 Hit (+15%) -> Move SL to Breakeven & Modify GTT"]
-                        DailyMonitor -->|Close >= Entry + 25%| ExitTP["Target 2 Runner (+25%) -> SELL CNC"]
-                        DailyMonitor -->|Critical Filing (VALID Feed)| ExitReg["Emergency Regulatory Exit -> SELL CNC"]
-                        DailyMonitor -.->|Feed Failure (FAILED)| HoldFeed["Protect Holding (No Liquidation on Error)"]
+                        DailyMonitor -->|"Close < 50-day EMA (gated)"| ExitEMA["50-EMA Trailing Breakdown -> SELL CNC"]
+                        DailyMonitor -->|"Close <= Entry - 6%"| ExitSL["Initial Stop-Loss (-6%) -> SELL CNC"]
+                        DailyMonitor -->|"Close >= Entry + 9.4%"| TrailBE["Target 1 Hit (+9.4%) -> Move SL to Breakeven and Modify GTT"]
+                        DailyMonitor -->|"Close >= Entry + 16%"| ExitTP["Target 2 Runner (+16%) -> SELL CNC"]
+                        DailyMonitor -->|"Critical Filing (VALID Feed)"| ExitReg["Emergency Regulatory Exit -> SELL CNC"]
+                        DailyMonitor -.->|"Feed Failure (FAILED)"| HoldFeed["Protect Holding (No Liquidation on Error)"]
                         ExitEMA & ExitSL & ExitTP & ExitReg --> DeleteGTT["Cancel/Delete Exchange GTT Order"]
                         DeleteGTT --> Settle["Deduct Taxes + DP Charges (₹15.93) & Record to swing_trades_{mode}.json"]
                     end

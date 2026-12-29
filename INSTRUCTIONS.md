@@ -84,7 +84,12 @@ mode = "PAPER"
 
 # Market data source: "kite_cli" (free Zerodha CLI quotes & candles), "zerodha" (paid Kite API), or "yfinance"
 data_source = "kite_cli"
-# Optional for Telegram /login_cli: set ZERODHA_USER_ID & ZERODHA_PASSWORD in .env / OCI Vault so only /otp is needed.
+# Swing idle-cash & breakeven controls under [swing]:
+#   breakeven_trigger_pct = 0.04   (+4.0% peak locks breakeven stop)
+#   breakeven_buffer_pct = 0.0035  (+0.35% above entry covers ~0.25% round-trip CNC charges)
+#   enable_liquid_cash_sweep = true (PAPER-only LIQUIDCASE idle-cash sweep; 80% T+0 / 20% T+1)
+# Deploy to OCI VM over Tailscale SSH: python scripts/deploy_vm.py
+# Telegram login: /login (API OAuth) and /logincli (auto-fills Vault password; reply with bare OTP)
 
 # Strategy Engine: "ensemble" (SuperTrend + EMA + RSI consensus)
 strategy = "ensemble"
@@ -92,7 +97,7 @@ strategy = "ensemble"
 # Timeframe for intraday candles
 candle_interval = "15m"
 lookback_period = "1mo"
-poll_interval_sec = 60
+poll_interval_sec = 60   # fixed-rate cadence from cycle start (no drift); intraday also wakes ~5s after each bar close
 
 # Dual-Filter News Gate: blocks technical buys if news is bearish
 use_news_filter = true

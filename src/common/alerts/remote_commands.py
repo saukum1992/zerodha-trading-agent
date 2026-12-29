@@ -6,19 +6,15 @@ IntradayTradingAgent:
   - Persistent /kill & /resume halt lockfiles (`data/trading_halt_<mode>.json`)
   - Live Zerodha account /portfolio feed (holdings, margins, positions)
   - Running /log [n] reader (`logs/agent_YYYY-MM-DD.log`, default 10 lines)
-  - Live OCI Flex host /capacity [ocpus gb] query via OCI Compute Capacity Reports
 """
 
 from __future__ import annotations
 
 import html
-import importlib.util
 import json
 import os
-import sys
 from datetime import datetime
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytz
@@ -32,6 +28,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent.parent.parent / "data"
 _DEFAULT_LOG_LINES = 10
 _MAX_LOG_LINES = 50
 _MAX_TELEGRAM_CHARS = 3900
+HELP_FOOTER_HTML = "<i>Send /help for available commands.</i>"
 
 
 def get_halt_lock_path(mode: str, halt_dir: Path | None = None) -> Path:
@@ -146,7 +143,8 @@ def build_log_tail_message(
         return (
             f"📜 <b>[AGENT LOG]</b>\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n"
-            f"• <i>No running log entries found yet in <code>{html.escape(str(target_dir))}</code>.</i>"
+            f"• <i>No running log entries found yet in <code>{html.escape(str(target_dir))}</code>.</i>\n\n"
+            f"{HELP_FOOTER_HTML}"
         )
 
     raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -157,7 +155,8 @@ def build_log_tail_message(
         return (
             f"📜 <b>[AGENT LOG — {html.escape(log_file.name)}]</b>\n"
             f"• <b>Time</b>: <code>{now_str}</code>\n"
-            f"• <i>Log file is currently empty.</i>"
+            f"• <i>Log file is currently empty.</i>\n\n"
+            f"{HELP_FOOTER_HTML}"
         )
 
     header = (
@@ -179,7 +178,7 @@ def build_log_tail_message(
         kept.append(line)
         used += len(line) + 1
     kept.reverse()
-    return f"{header}<pre>{chr(10).join(kept)}</pre>"
+    return f"{header}<pre>{chr(10).join(kept)}</pre>\n{HELP_FOOTER_HTML}"
 
 
 def _format_live_holdings_rows(
@@ -288,6 +287,7 @@ def build_live_portfolio_message(
     else:
         lines.append("\n📊 <b>Net Positions Today:</b> <i>No intraday/F&amp;O positions.</i>")
 
+    lines.append(f"\n{HELP_FOOTER_HTML}")
     msg = "\n".join(lines)
     if len(msg) > _MAX_TELEGRAM_CHARS:
         return msg[: _MAX_TELEGRAM_CHARS - 20] + "\n<i>...(truncated)</i>"
@@ -389,7 +389,7 @@ def send_live_portfolio_reply(
         notifier.send_message(
             "🔐 <b>[LIVE ZERODHA PORTFOLIO UNAVAILABLE]</b>\n"
             "• No valid Zerodha Kite session is active for today.\n"
-            "• Send <code>/login</code> to authenticate."
+            f"• Send /login to authenticate.\n\n{HELP_FOOTER_HTML}"
         )
         return False
 
@@ -403,11 +403,13 @@ def send_live_portfolio_reply(
                 auth_controller.handle_token_exception(notifier, detail=str(err))
             else:
                 notifier.send_message(
-                    "🔐 <b>[ZERODHA SESSION EXPIRED]</b>\nSend <code>/login</code> to refresh."
+                    f"🔐 <b>[ZERODHA SESSION EXPIRED]</b>\nSend /login to refresh.\n\n{HELP_FOOTER_HTML}"
                 )
             return False
         safe_err = html.escape(agent_logger.redact_secrets(str(err)))
-        notifier.send_message(f"⚠️ <b>[LIVE PORTFOLIO FETCH FAILED]</b>\n<code>{safe_err}</code>")
+        notifier.send_message(
+            f"⚠️ <b>[LIVE PORTFOLIO FETCH FAILED]</b>\n<code>{safe_err}</code>\n\n{HELP_FOOTER_HTML}"
+        )
         return False
 
 
@@ -431,186 +433,4 @@ def handle_log_command(cmd: str, notifier: Any, log_dir: Path | None = None) -> 
     if not is_log:
         return False
     notifier.send_message(build_log_tail_message(count=count, log_dir=log_dir))
-    return True
-
-
-def parse_capacity_command(text: str) -> tuple[bool, str | None, float | None, float | None]:
-    """
-    Parses `/capacity`, `/flex`, `/capacity <ocpus> <memory_gb>`, or
-    `/capacity <shape> <ocpus> <memory_gb>` (with optional `@BotName` suffix).
-
-    Returns:
-        `(is_capacity_cmd, shape_override, ocpus_override, memory_gb_override)`
-    """
-    clean = (text or "").strip()
-    if not clean:
-        return False, None, None, None
-
-    parts = clean.split()
-    head = parts[0].lower()
-    if "@" in head and head.startswith("/"):
-        head = head.split("@", 1)[0]
-
-    if head not in ("/capacity", "capacity", "/flex", "flex"):
-        return False, None, None, None
-
-    if len(parts) == 1:
-        return True, None, None, None
-
-    if len(parts) == 3:
-        try:
-            ocpus = float(parts[1])
-            mem_gb = float(parts[2])
-        except ValueError:
-            return False, None, None, None
-        if ocpus <= 0 or mem_gb <= 0:
-            return False, None, None, None
-        return True, None, ocpus, mem_gb
-
-    if len(parts) == 4:
-        shape = parts[1].strip()
-        try:
-            ocpus = float(parts[2])
-            mem_gb = float(parts[3])
-        except ValueError:
-            return False, None, None, None
-        if not shape or ocpus <= 0 or mem_gb <= 0:
-            return False, None, None, None
-        return True, shape, ocpus, mem_gb
-
-    return False, None, None, None
-
-
-def _load_capacity_monitor_module() -> ModuleType:
-    """Load `scripts/monitor_oci_capacity.py` without requiring `scripts` on sys.path."""
-    mod_name = "monitor_oci_capacity"
-    existing = sys.modules.get(mod_name)
-    if existing is not None:
-        return existing
-    script_path = Path(__file__).resolve().parents[3] / "scripts" / "monitor_oci_capacity.py"
-    spec = importlib.util.spec_from_file_location(mod_name, script_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load OCI capacity monitor module at {script_path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def build_live_capacity_message(
-    *,
-    shape: str | None = None,
-    ocpus: float | None = None,
-    memory_gb: float | None = None,
-) -> str:
-    """Query live OCI Compute Capacity Reports and render an HTML Telegram reply."""
-    monitor_mod = _load_capacity_monitor_module()
-    resolved_shape = (
-        shape or os.environ.get("OCI_CAPACITY_SHAPE", "VM.Standard.A1.Flex")
-    ).strip() or "VM.Standard.A1.Flex"
-    env_ads = os.environ.get("OCI_CAPACITY_AD", "").strip()
-    ads = [env_ads] if env_ads else None
-
-    summary = monitor_mod.run_capacity_check(
-        auth_mode="auto",
-        availability_domains=ads,
-        shape=resolved_shape,
-        ocpus=ocpus,
-        memory_gb=memory_gb,
-        dry_run=True,
-    )
-
-    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
-    region = html.escape(summary.region or "OCI Home Region")
-    distinct_shapes = list(
-        dict.fromkeys(getattr(r, "shape", resolved_shape) for r in summary.results)
-    ) or [resolved_shape]
-    multi_shape = len(distinct_shapes) > 1
-    shape_title = "Shapes" if multi_shape else "Shape"
-    lines = [
-        "☁️ <b>[OCI LIVE CAPACITY CHECK]</b>",
-        f"• <b>Time</b>: <code>{now_str}</code>",
-        f"• <b>Region</b>: <code>{region}</code>",
-        f"• <b>{shape_title}</b>: <code>{html.escape(', '.join(distinct_shapes))}</code>",
-    ]
-    if ocpus is not None and memory_gb is not None and "flex" in resolved_shape.lower():
-        lines.append(f"• <b>Config</b>: <code>{ocpus:g} OCPUs / {memory_gb:g} GB RAM</code>")
-
-    results_by_ad: dict[str, list[Any]] = {}
-    for r in summary.results:
-        results_by_ad.setdefault(r.availability_domain, []).append(r)
-
-    any_available = False
-    for ad, ad_results in results_by_ad.items():
-        safe_ad = html.escape(ad)
-        if len(ad_results) == 1:
-            r = ad_results[0]
-            if r.error:
-                safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
-                lines.append(f"• ⚠️ <b>{safe_ad}</b>: <code>ERROR</code> ({safe_err})")
-            elif r.is_available:
-                any_available = True
-                count_note = (
-                    f" (count={r.available_count})" if r.available_count is not None else ""
-                )
-                lines.append(
-                    f"• 🟢 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>{count_note}"
-                )
-            else:
-                lines.append(
-                    f"• 🔴 <b>{safe_ad}</b>: <code>{html.escape(r.availability_status)}</code>"
-                )
-            continue
-
-        lines.append(f"• <b>AD</b>: <code>{safe_ad}</code>")
-        for r in ad_results:
-            r_shape = str(getattr(r, "shape", resolved_shape))
-            if multi_shape:
-                short_shape = (
-                    "A1.Flex"
-                    if r_shape == "VM.Standard.A1.Flex"
-                    else ("E2.1.Micro" if r_shape == "VM.Standard.E2.1.Micro" else r_shape)
-                )
-                size_label = f"{short_shape} {r.ocpus:g}c / {r.memory_gb:g} GB"
-            elif "flex" in r_shape.lower():
-                size_label = f"{r.ocpus:g}c / {r.memory_gb:g} GB"
-            else:
-                size_label = r_shape
-
-            if r.error:
-                safe_err = html.escape(agent_logger.redact_secrets(str(r.error)))
-                lines.append(
-                    f"  ⚠️ <code>{html.escape(size_label)}</code>: <code>ERROR</code> ({safe_err})"
-                )
-            elif r.is_available:
-                any_available = True
-                count_note = (
-                    f" (count={r.available_count})" if r.available_count is not None else ""
-                )
-                lines.append(
-                    f"  🟢 <code>{html.escape(size_label)}</code>: <code>{html.escape(r.availability_status)}</code>{count_note}"
-                )
-            else:
-                lines.append(
-                    f"  🔴 <code>{html.escape(size_label)}</code>: <code>{html.escape(r.availability_status)}</code>"
-                )
-
-    if any_available:
-        lines.append(
-            "\n🚀 Run <code>terraform apply</code> now before the Always Free pool fills up."
-        )
-    return "\n".join(lines)
-
-
-def handle_capacity_command(cmd: str, notifier: Any) -> bool:
-    """Handles `/capacity` and `/flex` commands; returns True if handled."""
-    is_cap, shape, ocpus, memory_gb = parse_capacity_command(cmd)
-    if not is_cap:
-        return False
-    try:
-        msg = build_live_capacity_message(shape=shape, ocpus=ocpus, memory_gb=memory_gb)
-    except Exception as err:
-        safe_err = html.escape(agent_logger.redact_secrets(str(err)))
-        msg = f"⚠️ <b>[OCI CAPACITY CHECK FAILED]</b>\n<code>{safe_err}</code>"
-    notifier.send_message(msg)
     return True
