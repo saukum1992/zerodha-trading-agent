@@ -6,6 +6,7 @@ from typing import Any
 import pandas as pd
 
 from src.common import config
+from src.common.atomic_io import atomic_write_json
 from src.common.auth import get_kite_client
 from src.common.data_loader import get_historical_candles
 from src.common.events import check_macro_event_regime
@@ -107,8 +108,7 @@ def get_fii_dii_flows(force_refresh: bool = False) -> dict[str, Any]:
                 }
 
                 try:
-                    with open(FII_DII_CACHE_FILE, "w", encoding="utf-8") as f:
-                        json.dump(flow_record, f, indent=2)
+                    atomic_write_json(FII_DII_CACHE_FILE, flow_record)
                 except Exception:
                     pass
 
