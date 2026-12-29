@@ -42,7 +42,6 @@ from src.common.news.news_fetcher import fetch_stock_news
 from src.common.order_manager import OrderManager
 from src.common.pre_trade import OrderIntent
 from src.common.scheduling import (
-    ALIGN_TO_BAR_CLOSE,
     bar_minutes_from_interval,
     seconds_until_next_cycle,
     wait_slices,
@@ -2118,7 +2117,7 @@ class TradingAgent:
                     datetime.now(IST),
                     poll_interval_seconds,
                     bar_minutes_from_interval(self.interval),
-                    align_to_bar_close=ALIGN_TO_BAR_CLOSE,
+                    align_to_bar_close=config.ALIGN_TO_BAR_CLOSE,
                 )
                 # Check for Telegram remote commands every 2 seconds during the interval
                 for _ in wait_slices(max(wait_sec, 1.0)):
