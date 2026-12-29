@@ -11,6 +11,7 @@ import pytz
 import yfinance as yf
 
 from src.common import config
+from src.common.atomic_io import atomic_write_json
 from src.common.auth import get_kite_client
 from src.common.events import MARKET_CLOSE, is_exchange_holiday
 from src.common.kite_cli_client import (
@@ -121,7 +122,7 @@ def _atomic_write_csv(df: pd.DataFrame, target_path: Path) -> None:
 # (with an overlap), verify the overlap agrees with the cache, and merge. Any doubt
 # (corporate-action adjustment, corrupt/short cache, empty response, fetch error) falls
 # back to the full fetch, so the result is always what a full fetch would have returned.
-INCREMENTAL_FETCH_ENABLED = True
+# Controlled via config.toml ([trading].incremental_fetch_enabled -> config.INCREMENTAL_FETCH_ENABLED).
 _INCREMENTAL_OVERLAP_DAYS_INTRADAY = 2
 _INCREMENTAL_OVERLAP_DAYS_DAILY = 10
 _OVERLAP_CLOSE_TOLERANCE = 1e-3  # 0.1% relative; splits/bonuses shift closes by far more
@@ -219,7 +220,7 @@ def _fetch_candles_incremental(
     The merged window must open at the same instant a full fetch would.
     """
     window_start = pd.Timestamp(from_dt.date()).to_pydatetime() if date_granularity else from_dt
-    if INCREMENTAL_FETCH_ENABLED and cache_file.exists():
+    if config.INCREMENTAL_FETCH_ENABLED and cache_file.exists():
         try:
             cached = _read_cached_candles(cache_file)
             start = _incremental_fetch_start(cached, window_start, interval)
@@ -313,8 +314,7 @@ def get_instrument_token_map() -> dict[str, int]:
                 token_map[alias] = token_map[target]
 
         INSTRUMENTS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(INSTRUMENTS_CACHE_FILE, "w") as f:
-            json.dump(token_map, f)
+        atomic_write_json(INSTRUMENTS_CACHE_FILE, token_map, indent=None)
 
         _token_map_memory = token_map
         return _token_map_memory

@@ -86,7 +86,7 @@ class _Base(IsolatedTestCase):
         super().setUp()
         for target, value in [
             (data_loader.config, ("DATA_SOURCE", "zerodha")),
-            (data_loader, ("INCREMENTAL_FETCH_ENABLED", True)),
+            (data_loader.config, ("INCREMENTAL_FETCH_ENABLED", True)),
         ]:
             p = patch.object(target, value[0], value[1])
             p.start()
@@ -242,7 +242,7 @@ class TestIncrementalFallbacks(_Base):
     def test_disabled_flag_always_does_full_fetch(self):
         rows = _build_series("2026-11-16", "2026-11-27")
         kite = self._prime(rows)
-        with patch.object(data_loader, "INCREMENTAL_FETCH_ENABLED", False):
+        with patch.object(data_loader.config, "INCREMENTAL_FETCH_ENABLED", False):
             self._load(kite, _now(2026, 11, 27))
         self.assertEqual(len(kite.calls), 1)
         self.assertEqual(kite.calls[0][0], "2026-11-20")
@@ -304,7 +304,7 @@ class TestKiteCliPath(IsolatedTestCase):
         super().setUp()
         for target, name, value in [
             (data_loader.config, "DATA_SOURCE", "kite_cli"),
-            (data_loader, "INCREMENTAL_FETCH_ENABLED", True),
+            (data_loader.config, "INCREMENTAL_FETCH_ENABLED", True),
         ]:
             p = patch.object(target, name, value)
             p.start()

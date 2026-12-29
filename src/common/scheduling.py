@@ -32,7 +32,7 @@ BAR_CLOSE_BUFFER_SEC = 5.0
 # instead of starting the next cycle back-to-back.
 OVERRUN_IDLE_SEC = 10.0
 
-ALIGN_TO_BAR_CLOSE = True
+# Controlled via config.toml ([trading].align_to_bar_close -> config.ALIGN_TO_BAR_CLOSE).
 
 _MINUTE_INTERVAL_RE = re.compile(r"^\s*(\d+)\s*(m|min|minute)\s*$", re.IGNORECASE)
 
