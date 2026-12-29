@@ -158,7 +158,9 @@ class TestSwingBacktest(unittest.TestCase):
             min_rvol=1.0,
             max_extension_pct=0.50,
         )
-        results = tester.run(watchlist_dfs)
+        # Flat benchmark so uptrending synthetic stocks have positive RS_Alpha (missing benchmark fails closed)
+        df_bench = create_synthetic_daily_candles(n_bars=260, base_price=20000.0, trend="sideways")
+        results = tester.run(watchlist_dfs, benchmark_df=df_bench)
 
         self.assertNotIn("error", results)
         self.assertIn("trades", results)
@@ -260,7 +262,8 @@ class TestSwingBacktest(unittest.TestCase):
         tester = SwingPortfolioBacktester(
             initial_capital=100_000.0, min_rvol=1.0, max_extension_pct=0.30
         )
-        res = tester.run({"AXISBANK": df})
+        df_bench = create_synthetic_daily_candles(n_bars=260, base_price=20000.0, trend="sideways")
+        res = tester.run({"AXISBANK": df}, benchmark_df=df_bench)
         rejections = res.get("rejections", [])
         circuit_rejections = [r for r in rejections if "CIRCUIT_LOCKED" in getattr(r, "reason", "")]
         self.assertGreaterEqual(len(circuit_rejections), 1)
