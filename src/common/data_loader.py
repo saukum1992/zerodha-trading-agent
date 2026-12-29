@@ -202,6 +202,54 @@ def _merge_incremental(
     return merged.astype(fresh[_OHLCV].dtypes.to_dict())[_OHLCV]
 
 
+def _load_fresh_daily_cache(
+    cache_file: Path,
+    from_dt: datetime,
+    interval: str,
+    *,
+    include_partial_today: bool,
+    now_ist: datetime,
+    date_granularity: bool,
+) -> pd.DataFrame | None:
+    """
+    Returns cached completed daily (``1d``) bars when the local CSV already covers the
+    requested window through the most recently completed NSE session.
+
+    Avoids re-fetching 99 unchanged daily histories on every swing poll cycle while still
+    falling through to incremental/full fetches whenever the session rolls over, the cache
+    is missing/short/corrupt, or ``config.REUSE_FRESH_DAILY_CACHE`` is disabled.
+    """
+    if not getattr(config, "REUSE_FRESH_DAILY_CACHE", True) or include_partial_today:
+        return None
+    iv = interval.lower()
+    if "d" not in iv or "w" in iv or not cache_file.exists():
+        return None
+    try:
+        cached = _read_cached_candles(cache_file)
+        if len(cached) < 5:
+            return None
+        window_start_naive = (
+            pd.Timestamp(from_dt.date()).to_pydatetime() if date_granularity else from_dt
+        )
+        window_start = pd.Timestamp(window_start_naive).tz_localize("Asia/Kolkata")
+        first = cached.index[0]
+        if first > window_start + pd.Timedelta(days=_CACHE_WINDOW_START_SLACK_DAYS):
+            return None
+        cutoff = _last_completed_session_date(now_ist)
+        last_bar_date = pd.Timestamp(cached.index[-1]).tz_convert("Asia/Kolkata").date()
+        if last_bar_date < cutoff:
+            return None
+        filtered = _filter_completed_sessions(
+            cached, interval, include_partial_today=False, now_ist=now_ist
+        )
+        filtered = filtered[filtered.index >= window_start]
+        if len(filtered) < 5 or filtered[["Open", "High", "Low", "Close"]].isna().any().any():
+            return None
+        return filtered
+    except Exception:
+        return None
+
+
 def _fetch_candles_incremental(
     fetch_fn,
     cache_file: Path,
@@ -375,6 +423,17 @@ def _get_zerodha_historical_candles(
 
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+    fresh_daily = _load_fresh_daily_cache(
+        cache_file,
+        from_dt,
+        interval,
+        include_partial_today=include_partial_today,
+        now_ist=refresh_now_ist,
+        date_granularity=True,
+    )
+    if fresh_daily is not None:
+        return fresh_daily
+
     kite = None
 
     try:
@@ -601,6 +660,16 @@ def _get_kite_cli_candles(
 
     safe_symbol = clean_sym.replace("&", "_AND_").replace("^", "").replace(" ", "_")
     cache_file = CACHE_DIR / f"{safe_symbol}_{period}_{interval}.csv"
+    fresh_daily = _load_fresh_daily_cache(
+        cache_file,
+        from_dt,
+        interval,
+        include_partial_today=include_partial_today,
+        now_ist=refresh_now_ist,
+        date_granularity=False,
+    )
+    if fresh_daily is not None:
+        return fresh_daily
 
     def _fetch_kite_cli(f_dt: datetime, t_dt: datetime) -> pd.DataFrame:
         raw_rows = fetch_kite_cli_candles(

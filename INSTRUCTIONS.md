@@ -100,6 +100,7 @@ lookback_period = "1mo"
 poll_interval_sec = 60   # fixed-rate cadence from cycle start (no drift); intraday also wakes ~5s after each bar close
 incremental_fetch_enabled = true  # tail-only candle fetch with overlap cross-check (falls back to full fetch)
 align_to_bar_close = true         # intraday wake-up ~5s after each bar close (anchored at 09:15 IST)
+reuse_fresh_daily_cache = true    # skip remote 1d fetches when cache covers latest completed NSE session
 
 # Dual-Filter News Gate: blocks technical buys if news is bearish
 use_news_filter = true
