@@ -300,12 +300,12 @@ review_atr_pace_mult = 0.5          # Expected gain pace per 5 bars in ATR multi
 review_exit_score_threshold = 60.0  # Daily health score (0-100) below which a bar counts as weak
 review_exit_confirm_days = 2        # Consecutive weak sessions required to trigger exit
 
-max_holding_days = 30               # Used only when time_stop_mode = "fixed"
-failure_stop_days = 10              # Used only when time_stop_mode = "fixed"
+max_holding_days = 11               # Used only when time_stop_mode = "fixed"
+failure_stop_days = 6               # Used only when time_stop_mode = "fixed"
 max_extension_pct = 0.10            # Anti-Chase Filter: Maximum 10% extension above 50-EMA to prevent buying exhausted climaxes
 
 # --- 6.4 Stop-Loss, Exchange GTT & Profit Targets ---
-stop_loss_pct = 0.08               # Initial hard stop-loss: 8.0% below buy price
+stop_loss_pct = 0.06               # Initial hard stop-loss: 6.0% below buy price
 gtt_limit_buffer_pct = 0.04        # Limit price buffer for exchange GTT stops (4% below trigger for overnight gap absorption)
 trail_ema_period = 50              # Dynamic trailing stop: close position when daily close falls below 50-day EMA
 trail_requires_profit_pct = 0.04   # Minimum profit hurdle (+4.0%) before 50-day EMA trailing exit activates

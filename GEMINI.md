@@ -27,7 +27,14 @@ Whenever code is added, modified, refactored, or committed in this repository, y
    - Run test suite: `python -m unittest tests/test_safety_guards.py` and `python src/execution/test_execution.py` (all tests must pass `OK`).
    - Verify master configuration in `config.toml`. Never hardcode API keys or secret credentials.
 
-5. **Secret Management Separation (`cloud-infra` vs. App Repo)**:
+5. **Mandatory Strategy Backtest Validation (`trade.py backtest` Parity)**:
+   - Whenever adding a new trading strategy or modifying any entry/exit/risk parameter in `config.toml`, **ALWAYS** run the full backtest using the **exact live parity path**:
+     - `python trade.py backtest` (which uses `_build_swing_portfolio_backtester()` in `src/swing/run_backtest.py` and `train_ratio=0.50`).
+     - `python trade.py backtest --wfo` (rolling walk-forward optimization across multiple folds to verify out-of-sample robustness and avoid overfitting to a single split).
+   - **Never** instantiate `SwingPortfolioBacktester()` directly with class defaults or run a simplified scratch simulator to make parameter decisions — always compare against `develop` through `_build_swing_portfolio_backtester()`.
+   - Record the before/after XIRR, ROI, Profit Factor, Win Rate, Max Drawdown, and Sharpe in the PR description.
+
+6. **Secret Management Separation (`cloud-infra` vs. App Repo)**:
    - **Never** define OCI Vault secrets, store plaintext secret values, or add OCI secret-push scripts inside `zerodha-trading-agent`.
    - Define all OCI Vault secret placeholders in **`cloud-infra/terraform/oci/main.tf`** (`module.security.vault_secrets`).
    - Create masked-prompt update scripts (`getpass`) in **`cloud-infra/scripts/update_<app>_<secret>.py`** using `scripts/_oci_vault.py`.
