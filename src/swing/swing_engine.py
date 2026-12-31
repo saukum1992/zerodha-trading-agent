@@ -595,7 +595,34 @@ class SwingTradingEngine:
                 elif metrics.get("rvol", 0.0) < self.min_rvol:
                     rej_r = "rvol_below_threshold"
                 elif metrics.get("rs_alpha", 0.0) <= 0.0:
-                    rej_r = "rs_below_threshold"
+                    rej_r = f"rs_below_threshold:{metrics.get('rs_alpha', 0.0):+.2f}%"
+                elif not metrics.get("extension_pass", True):
+                    cmp_p = float(metrics.get("current_price", 0.0) or 0.0)
+                    ema50_p = float(metrics.get("ema_50", 0.0) or 0.0)
+                    ext_pct = ((cmp_p / ema50_p) - 1.0) * 100.0 if ema50_p > 0 else 0.0
+                    rej_r = (
+                        f"extended_above_ema50:+{ext_pct:.1f}%>{self.max_extension_pct * 100:.1f}%"
+                    )
+                elif not metrics.get("sma_200_slope_pass", True):
+                    rej_r = "falling_sma200_slope"
+                elif not metrics.get("turnover_pass", True):
+                    rej_r = f"low_turnover_below_{self.min_daily_turnover_cr:.1f}cr"
+                elif (
+                    float(metrics.get("dist_to_52w_high", 100.0)) / 100.0
+                    < self.min_dist_to_52w_high_pct
+                ):
+                    rej_r = (
+                        f"below_52w_high_band:{float(metrics.get('dist_to_52w_high', 0.0)):.1f}%"
+                        f"<{self.min_dist_to_52w_high_pct * 100:.0f}%"
+                    )
+                elif (
+                    float(metrics.get("dist_from_52w_low", 100.0)) / 100.0
+                    < self.min_dist_from_52w_low_pct
+                ):
+                    rej_r = (
+                        f"too_close_to_52w_low:{float(metrics.get('dist_from_52w_low', 0.0)):.1f}%"
+                        f"<{self.min_dist_from_52w_low_pct * 100:.0f}%"
+                    )
                 else:
                     rej_r = "filter_not_met"
                 log_event(f"REJECTION | symbol={clean_sym} reason={rej_r}", mode=self.mode)
