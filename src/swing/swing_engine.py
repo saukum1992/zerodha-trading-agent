@@ -386,13 +386,20 @@ class SwingTradingEngine:
 
         # 12. Andreas Clenow 90-day Exponential Regression Slope * R^2
         clenow_window = int(getattr(config, "SWING_CLENOW_WINDOW", 90))
+        clenow_max_52w_dist = float(getattr(config, "SWING_CLENOW_MAX_52W_DIST_PCT", 0.10))
         clenow_series = calculate_clenow_momentum(close, window=clenow_window)
         raw_clenow = clenow_series.iloc[-1] if not clenow_series.empty else float("nan")
         curr_clenow = float(raw_clenow) if pd.notna(raw_clenow) else 0.0
+        clenow_near_52w = (
+            (high_52w > 0 and curr_close >= high_52w * (1.0 - clenow_max_52w_dist))
+            if clenow_max_52w_dist > 0.0
+            else True
+        )
         is_clenow_setup = (
             curr_close > curr_ema_50
             and curr_close > sma_200
             and turnover_pass
+            and clenow_near_52w
             and curr_clenow > 0.0
         )
 
