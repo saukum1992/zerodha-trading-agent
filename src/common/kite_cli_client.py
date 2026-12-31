@@ -811,3 +811,61 @@ class KiteCliPtyLogin:
                     self._enqueue(
                         f"❌ <b>[KITE CLI LOGIN EXITED]</b> (code {rc})\nSend <code>/login_cli</code> to retry."
                     )
+
+
+def fetch_options_chain_pcr(
+    underlying: str = "NIFTY",
+    strikes: int = 10,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+) -> dict[str, Any] | None:
+    """
+    Fetches live options chain Window PCR (Put/Call OI ratio) via
+    ``kite --json options chain <UNDERLYING> --strikes <N>``.
+
+    Returns:
+        Dict with ``underlying``, ``expiry``, ``spot``, ``window_pcr``,
+        ``put_oi``, ``call_oi``, or ``None`` if unavailable.
+    """
+    clean = underlying.strip().upper()
+    if not clean:
+        return None
+    n_strikes = max(1, min(25, int(strikes)))
+    try:
+        data = run_kite_cli_json(
+            ["options", "chain", clean, "--strikes", str(n_strikes)],
+            timeout=timeout,
+        )
+    except Exception:
+        return None
+
+    if not isinstance(data, dict):
+        return None
+
+    raw_pcr = data.get("window_pcr")
+    if raw_pcr is None:
+        return None
+    try:
+        pcr_val = float(raw_pcr)
+    except (TypeError, ValueError):
+        return None
+
+    put_oi = 0.0
+    call_oi = 0.0
+    for row in data.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        call_leg = row.get("call")
+        put_leg = row.get("put")
+        if isinstance(call_leg, dict) and isinstance(call_leg.get("oi"), (int, float)):
+            call_oi += float(call_leg["oi"])
+        if isinstance(put_leg, dict) and isinstance(put_leg.get("oi"), (int, float)):
+            put_oi += float(put_leg["oi"])
+
+    return {
+        "underlying": str(data.get("underlying") or clean),
+        "expiry": str(data.get("expiry") or ""),
+        "spot": float(data.get("spot") or 0.0),
+        "window_pcr": round(pcr_val, 3),
+        "put_oi": round(put_oi, 0),
+        "call_oi": round(call_oi, 0),
+    }

@@ -400,6 +400,46 @@ class MarketRegimeDetector:
                 if flows.get("bias") == "BEARISH":
                     reason += f" | ⚠️ Institutional Selling Headwind (Net FII/DII: INR {flows.get('net_institutional_cr', 0):+,.0f} Cr)"
 
+                # Soft NIFTY options-chain PCR overlay via kite-cli (cached 5 min, fails open)
+                nifty_pcr: float | None = None
+                pcr_bias = "UNKNOWN"
+                if (
+                    bool(getattr(config, "SWING_USE_OPTIONS_PCR", True))
+                    and str(getattr(config, "DATA_SOURCE", "zerodha")).lower() == "kite_cli"
+                ):
+                    import time as _time
+
+                    now_ts = _time.monotonic()
+                    cache_ts = float(getattr(self, "_pcr_cache_ts", 0.0))
+                    pcr_data = getattr(self, "_pcr_cache_data", None)
+                    if pcr_data is None or (now_ts - cache_ts) >= 300.0:
+                        from src.common.kite_cli_client import fetch_options_chain_pcr
+
+                        pcr_data = fetch_options_chain_pcr(
+                            "NIFTY",
+                            strikes=int(getattr(config, "SWING_OPTIONS_PCR_STRIKES", 10)),
+                        )
+                        self._pcr_cache_ts = now_ts
+                        self._pcr_cache_data = pcr_data
+                    if isinstance(pcr_data, dict) and pcr_data.get("window_pcr") is not None:
+                        nifty_pcr = float(pcr_data["window_pcr"])
+                        bear_th = float(
+                            getattr(config, "SWING_OPTIONS_PCR_BEARISH_THRESHOLD", 0.65)
+                        )
+                        if nifty_pcr < bear_th:
+                            pcr_bias = "BEARISH"
+                            regime_size_mult = round(regime_size_mult * 0.75, 2)
+                            reason += f" | 📊 NIFTY PCR={nifty_pcr:.2f} (BEARISH — sizing x0.75)"
+                        elif nifty_pcr > 1.40:
+                            pcr_bias = "EXTREME_GREED"
+                            reason += f" | 📊 NIFTY PCR={nifty_pcr:.2f} (EXTREME_GREED)"
+                        elif nifty_pcr >= 1.0:
+                            pcr_bias = "BULLISH"
+                            reason += f" | 📊 NIFTY PCR={nifty_pcr:.2f} (BULLISH)"
+                        else:
+                            pcr_bias = "NEUTRAL"
+                            reason += f" | 📊 NIFTY PCR={nifty_pcr:.2f} (NEUTRAL)"
+
                 return {
                     "regime": regime,
                     "price": round(latest_close, 2),
@@ -414,6 +454,8 @@ class MarketRegimeDetector:
                     "vix": vix_val,
                     "vix_high": vix_high,
                     "vix_unknown": vix_unknown,
+                    "nifty_pcr": nifty_pcr,
+                    "pcr_bias": pcr_bias,
                     "fii_dii_flows": flows,
                     "event_multiplier": event_info["event_multiplier"],
                     "reason": reason,

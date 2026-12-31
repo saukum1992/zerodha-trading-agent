@@ -345,6 +345,28 @@ class TestKiteCliClient(unittest.TestCase):
         self.assertAlmostEqual(charges["stamp_duty"], 7.48)
         self.assertAlmostEqual(charges["gst"], 0.28)
 
+    def test_fetch_options_chain_pcr_parses_live_schema(self) -> None:
+        sample = {
+            "underlying": "NIFTY",
+            "expiry": "2027-01-05",
+            "spot": 25256.35,
+            "window_pcr": 0.88985376,
+            "rows": [
+                {"call": {"oi": 2083835.0}, "put": {"oi": 8526570.0}},
+                {"call": {"oi": 675480.0}, "put": {"oi": 3998670.0}},
+            ],
+        }
+        with patch.object(kite_cli_client, "run_kite_cli_json", return_value=sample) as run_mock:
+            res = kite_cli_client.fetch_options_chain_pcr("NIFTY", strikes=10)
+        run_mock.assert_called_once_with(
+            ["options", "chain", "NIFTY", "--strikes", "10"], timeout=20.0
+        )
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertAlmostEqual(res["window_pcr"], 0.89, places=3)
+        self.assertEqual(res["expiry"], "2027-01-05")
+        self.assertAlmostEqual(res["put_oi"], 12525240.0)
+
 
 if __name__ == "__main__":
     unittest.main()
