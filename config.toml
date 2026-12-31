@@ -270,7 +270,11 @@ max_daily_loss = 3000.0            # Daily loss kill-switch threshold for swing 
 max_conglomerate_allocation = 1    # Maximum concurrent swing positions under the same parent conglomerate (e.g. Tata)
 
 # --- 6.2 Timeframe & Strategy Architecture ---
-strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "STAGE2_PULLBACK_VCP", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "STAGE2_PULLBACK_VCP", "CLENOW_MOMENTUM", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+clenow_window = 90                 # Lookback window (bars) for Clenow exponential regression slope * R^2
+clenow_top_k = 10                  # Target number of top-ranked Clenow momentum holdings
+clenow_hold_rank = 20              # Hysteresis hold cutoff (keep existing position while rank <= hold_rank)
+clenow_rebalance_days = 21         # Rebalance cadence in trading days (21 = monthly)
 use_options_pcr = true             # Soft macro positioning filter using kite-cli NIFTY options chain Window PCR
 options_pcr_strikes = 10           # Number of strikes on each side of ATM for NIFTY PCR calculation
 options_pcr_bearish_threshold = 0.65 # Below this PCR, scale sizing to 0.75x (cautious positioning)
