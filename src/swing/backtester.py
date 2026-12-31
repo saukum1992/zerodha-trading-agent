@@ -1491,9 +1491,11 @@ class SwingPortfolioBacktester:
                 for ts, val in lret.items():
                     liquid_ret_map[ts] = float(val)
 
-        top_k = max(1, int(getattr(config, "SWING_CLENOW_TOP_K", 10)))
-        hold_rank = max(top_k, int(getattr(config, "SWING_CLENOW_HOLD_RANK", 20)))
+        top_k = max(1, int(getattr(config, "SWING_CLENOW_TOP_K", 8)))
+        hold_rank = max(top_k, int(getattr(config, "SWING_CLENOW_HOLD_RANK", 16)))
         rebal_days = max(1, int(getattr(config, "SWING_CLENOW_REBALANCE_DAYS", 21)))
+        max_52w_dist = float(getattr(config, "SWING_CLENOW_MAX_52W_DIST_PCT", 0.10))
+        trail_stop_pct = float(getattr(config, "SWING_CLENOW_TRAIL_STOP_PCT", 0.12))
         turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
         dp_fee = 15.93
         slip = 0.0005
@@ -1593,7 +1595,14 @@ class SwingPortfolioBacktester:
                 cash -= dp_fee
                 total_charges += dp_fee
             cash -= cost
-            positions[sym] = {"qty": qty, "entry": ep, "dt": dt, "last": ep, "score": score}
+            positions[sym] = {
+                "qty": qty,
+                "entry": ep,
+                "dt": dt,
+                "last": ep,
+                "peak": ep,
+                "score": score,
+            }
 
         pending_scores: dict[str, float] = {}
         prev_eq = self.initial_capital
@@ -1633,7 +1642,12 @@ class SwingPortfolioBacktester:
 
             for sym, p in positions.items():
                 if dt in prepared_dfs[sym].index:
-                    p["last"] = float(prepared_dfs[sym].loc[dt, "Close"])
+                    row_p = prepared_dfs[sym].loc[dt]
+                    c_p = float(row_p["Close"])
+                    p["last"] = c_p
+                    p["peak"] = max(p["peak"], float(row_p["High"]))
+                    if trail_stop_pct > 0.0 and c_p <= p["peak"] * (1.0 - trail_stop_pct):
+                        pending_exits.add(sym)
 
             if i % rebal_days == 0:
                 if not bull:
@@ -1653,6 +1667,14 @@ class SwingPortfolioBacktester:
                             continue
                         if float(to20) < turnover_floor or c <= float(s200) or c <= float(e50):
                             continue
+                        if max_52w_dist > 0.0:
+                            h52 = row.get("High_52w")
+                            if (
+                                pd.notna(h52)
+                                and float(h52) > 0.0
+                                and c < float(h52) * (1.0 - max_52w_dist)
+                            ):
+                                continue
                         if float(sc) <= 0.0:
                             continue
                         ranked.append((float(sc), sym))
