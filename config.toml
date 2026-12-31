@@ -270,7 +270,10 @@ max_daily_loss = 3000.0            # Daily loss kill-switch threshold for swing 
 max_conglomerate_allocation = 1    # Maximum concurrent swing positions under the same parent conglomerate (e.g. Tata)
 
 # --- 6.2 Timeframe & Strategy Architecture ---
-strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "STAGE2_PULLBACK_VCP", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+use_options_pcr = true             # Soft macro positioning filter using kite-cli NIFTY options chain Window PCR
+options_pcr_strikes = 10           # Number of strikes on each side of ATM for NIFTY PCR calculation
+options_pcr_bearish_threshold = 0.65 # Below this PCR, scale sizing to 0.75x (cautious positioning)
 regime_mode = "HYBRID_VOL_SMA200"  # Macro Gate: "HYBRID_VOL_SMA200", "NIFTY_SMA200", "REALIZED_VOL", "HALF_SIZE_WEAK", "BREADTH_50DMA"
 regime_vol_threshold_pct = 18.0    # Max 20d realized NIFTY volatility (%) for calm sub-200SMA recovery entries
 regime_high_vol_cap_pct = 22.0     # Above 200-SMA, scales sizing to weak_size_mult if 20d realized volatility exceeds this %

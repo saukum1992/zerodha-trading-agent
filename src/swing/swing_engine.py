@@ -345,6 +345,30 @@ class SwingTradingEngine:
         # 10. Overextension / Chase Filter (Close <= EMA_50 * (1 + max_extension_pct))
         extension_pass = curr_close <= (curr_ema_50 * (1.0 + self.max_extension_pct))
 
+        # 11. Stage-2 Pullback / VCP Setup (tight consolidation touching rising 20-EMA)
+        ema_20_series = close.ewm(span=20, adjust=False).mean()
+        curr_ema_20 = float(ema_20_series.iloc[-1])
+        ema_20_5d_ago = float(ema_20_series.iloc[-6]) if len(ema_20_series) >= 6 else curr_ema_20
+        ema_20_rising = curr_ema_20 >= ema_20_5d_ago * 0.998
+        ema_20_dist_pct = ((curr_close / curr_ema_20) - 1.0) if curr_ema_20 > 0 else 1.0
+        pullback_to_ema20_pass = -0.015 <= ema_20_dist_pct <= 0.03
+        ranges = (df["High"] - df["Low"]).replace(0.0, float("nan"))
+        curr_range = float(ranges.iloc[-1]) if pd.notna(ranges.iloc[-1]) else 0.0
+        avg_range_10d = float(ranges.iloc[-11:-1].mean()) if len(ranges) >= 11 else curr_range
+        is_vcp_tight = avg_range_10d > 0 and curr_range <= avg_range_10d * 0.90
+        prev_close_val = float(close.iloc[-2]) if len(close) >= 2 else curr_close
+        is_pullback_vcp_setup = (
+            is_stage_2
+            and sma_200_slope_pass
+            and turnover_pass
+            and rs_pass
+            and adx_pass
+            and ema_20_rising
+            and pullback_to_ema20_pass
+            and is_vcp_tight
+            and (curr_close > prev_close_val)
+        )
+
         # Composite Conviction Scoring (0 to 100)
         score = 0.0
         if is_stage_2:
@@ -361,6 +385,7 @@ class SwingTradingEngine:
 
         return {
             "current_price": round(curr_close, 2),
+            "ema_20": round(curr_ema_20, 2),
             "ema_50": round(curr_ema_50, 2),
             "sma_200": round(sma_200, 2),
             "sma_5": round(curr_sma_5, 2),
@@ -376,6 +401,9 @@ class SwingTradingEngine:
             "rs_alpha": round(rs_alpha, 2),
             "is_stage_2": is_stage_2,
             "is_breakout": is_breakout,
+            "is_pullback_vcp_setup": is_pullback_vcp_setup,
+            "is_vcp_tight": is_vcp_tight,
+            "pullback_to_ema20_pass": pullback_to_ema20_pass,
             "is_rsi2_setup": is_rsi2_setup,
             "adx_pass": adx_pass,
             "rvol_pass": rvol_pass,
@@ -535,6 +563,13 @@ class SwingTradingEngine:
             if self.strategy_type == "STAGE2_BREAKOUT":
                 is_qualified = bool(metrics["qualifies"]) and sector_rs_pass
                 strat_label = "STAGE2_BREAKOUT"
+            elif self.strategy_type == "STAGE2_PULLBACK_VCP":
+                is_qualified = bool(metrics.get("is_pullback_vcp_setup")) and sector_rs_pass
+                strat_label = "STAGE2_PULLBACK_VCP"
+                if is_qualified:
+                    metrics["conviction_score"] = round(
+                        min(100.0, metrics["conviction_score"] + 15.0), 1
+                    )
             elif self.strategy_type == "RSI2_MEAN_REVERSION":
                 is_qualified = bool(metrics["is_rsi2_setup"])
                 strat_label = "RSI2_MEAN_REVERSION"
@@ -579,6 +614,8 @@ class SwingTradingEngine:
                 candidates.append(metrics)
                 if strat_label == "RSI2_MEAN_REVERSION":
                     status_icon = "🌊 [RSI(2) OVERSOLD BOUNCE]"
+                elif strat_label == "STAGE2_PULLBACK_VCP":
+                    status_icon = "🎯 [STAGE2 PULLBACK VCP]"
                 elif strat_label == "SECTOR_ROTATION":
                     status_icon = "👑 [SECTOR LEADER BUY]"
                 else:
