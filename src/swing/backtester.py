@@ -32,7 +32,7 @@ import pytz
 
 from src.common import config
 from src.common.events import get_conglomerate_group
-from src.common.indicators import calculate_adx, calculate_rsi
+from src.common.indicators import calculate_adx, calculate_clenow_momentum, calculate_rsi
 from src.common.order_manager import snap_to_tick
 from src.swing.portfolio_manager import calculate_indian_delivery_charges
 from src.swing.position_review import evaluate_daily_position_health
@@ -410,6 +410,10 @@ class SwingBacktester:
         data["EMA_50"] = close.ewm(span=self.trail_ema_period, adjust=False).mean()
         data["EMA_REVIEW"] = close.ewm(span=self.review_structure_ema, adjust=False).mean()
         data["SMA_200"] = close.rolling(200).mean()
+
+        # Andreas Clenow Momentum Score (annualized exp. regression slope * R^2)
+        clenow_win = int(getattr(config, "SWING_CLENOW_WINDOW", 90))
+        data["Clenow_Score"] = calculate_clenow_momentum(close, window=clenow_win)
 
         # Bar range & 10-day average range for VCP tightness detection
         bar_range = (high - low).replace(0.0, np.nan)
@@ -1407,6 +1411,435 @@ class SwingPortfolioBacktester:
                 prepared[sym] = single_tester.prepare_indicators(work_df, benchmark_df)
         return prepared
 
+    def _run_clenow_rotation(
+        self,
+        prepared_dfs: dict[str, pd.DataFrame],
+        benchmark_df: pd.DataFrame | None = None,
+        test_start_date: Any | None = None,
+        test_end_date: Any | None = None,
+    ) -> dict[str, Any]:
+        """Runs monthly Andreas Clenow momentum rotation with hysteresis & LIQUIDCASE sweep."""
+        all_timestamps: set[Any] = set()
+        for df in prepared_dfs.values():
+            all_timestamps.update(df.index)
+        timeline = sorted(all_timestamps)
+        if len(timeline) < self.min_required_bars:
+            raise ValueError(
+                f"Insufficient historical timeline: {len(timeline)} unique daily bars provided. "
+                f"Requires at least {self.min_required_bars} bars. Refusing to run."
+            )
+
+        start_idx = self.min_warmup_bars
+        if test_start_date is not None:
+            t_start = pd.Timestamp(test_start_date)
+            if timeline[0].tzinfo is not None and t_start.tzinfo is None:
+                t_start = t_start.tz_localize(timeline[0].tzinfo)
+            for idx, ts in enumerate(timeline):
+                if ts >= t_start:
+                    start_idx = max(start_idx, idx)
+                    break
+
+        end_idx = len(timeline) - 1
+        if test_end_date is not None:
+            t_end = pd.Timestamp(test_end_date)
+            if timeline[0].tzinfo is not None and t_end.tzinfo is None:
+                t_end = t_end.tz_localize(timeline[0].tzinfo)
+            for idx in range(len(timeline) - 1, -1, -1):
+                if timeline[idx] <= t_end:
+                    end_idx = idx
+                    break
+        test_timeline = timeline[start_idx : end_idx + 1]
+        if not test_timeline:
+            return {"error": "Empty out-of-sample test window for CLENOW_MOMENTUM backtest."}
+
+        # Benchmark 200-SMA for macro gate
+        bench_close_map: dict[Any, float] = {}
+        bench_sma200_map: dict[Any, float] = {}
+        if benchmark_df is not None and not benchmark_df.empty:
+            b_close = benchmark_df["Close"]
+            b_sma200 = b_close.rolling(200).mean()
+            for ts in timeline:
+                if ts in b_close.index:
+                    c_v = float(b_close.loc[ts])
+                    s_v = (
+                        float(b_sma200.loc[ts])
+                        if (ts in b_sma200.index and pd.notna(b_sma200.loc[ts]))
+                        else c_v
+                    )
+                    bench_close_map[ts] = c_v
+                    bench_sma200_map[ts] = s_v
+
+        # Optional LIQUIDCASE idle-cash sweep returns
+        liquid_ret_map: dict[Any, float] = {}
+        enable_liq = bool(getattr(config, "SWING_ENABLE_LIQUID_CASH_SWEEP", True))
+        min_park = float(getattr(config, "SWING_LIQUID_CASH_MIN_PARK", 15000.0))
+        cash_buf = float(getattr(config, "SWING_LIQUID_CASH_BUFFER", 2000.0))
+        if enable_liq:
+            liq_sym = str(getattr(config, "SWING_LIQUID_CASH_SYMBOL", "LIQUIDCASE"))
+            liq_path = (
+                Path(__file__).resolve().parent.parent.parent
+                / "data"
+                / "historical"
+                / f"{liq_sym}_3y_1d.csv"
+            )
+            if liq_path.exists():
+                ldf = pd.read_csv(liq_path)
+                dt_col = "Datetime" if "Datetime" in ldf.columns else ldf.columns[0]
+                ldf[dt_col] = pd.to_datetime(ldf[dt_col])
+                ldf = ldf.set_index(dt_col).sort_index()
+                lret = pd.to_numeric(ldf["Close"], errors="coerce").pct_change().fillna(0.0)
+                for ts, val in lret.items():
+                    liquid_ret_map[ts] = float(val)
+
+        top_k = max(1, int(getattr(config, "SWING_CLENOW_TOP_K", 10)))
+        hold_rank = max(top_k, int(getattr(config, "SWING_CLENOW_HOLD_RANK", 20)))
+        rebal_days = max(1, int(getattr(config, "SWING_CLENOW_REBALANCE_DAYS", 21)))
+        turnover_floor = self.min_daily_turnover_cr * 10_000_000.0
+        dp_fee = 15.93
+        slip = 0.0005
+
+        cash = self.initial_capital
+        parked = 0.0
+        peak_eq = self.initial_capital
+        max_drawdown = 0.0
+        total_charges = 0.0
+        gross_pnl = 0.0
+        liquid_cash_yield_earned = 0.0
+        positions: dict[str, dict[str, Any]] = {}
+        pending_exits: set[str] = set()
+        pending_entries: list[str] = []
+        completed_trades: list[SwingTradeRecord] = []
+        completed_positions: list[SwingPositionRecord] = []
+        equity_curve: list[dict[str, Any]] = []
+        daily_records: list[dict[str, Any]] = []
+        pos_counter = 0
+
+        def _sell(sym: str, raw_p: float, dt: Any, reason: str, regime_lbl: str) -> None:
+            nonlocal cash, total_charges, gross_pnl, pos_counter
+            p = positions.pop(sym)
+            ep = snap_to_tick(raw_p * (1.0 - slip))
+            chg = calculate_indian_delivery_charges(p["entry"], ep, p["qty"])
+            fee = float(chg["total_charges"])
+            g_pnl = (ep - p["entry"]) * p["qty"]
+            n_pnl = g_pnl - fee
+            pt_pnl = n_pnl * (1.0 - 0.20) if n_pnl > 0 else n_pnl
+            roi = (n_pnl / (p["entry"] * p["qty"])) * 100.0 if p["entry"] * p["qty"] > 0 else 0.0
+            h_days = max(1, (dt - p["dt"]).days)
+            cash += ep * p["qty"] - fee
+            total_charges += fee
+            gross_pnl += g_pnl
+            pos_counter += 1
+            pid = f"CLENOW_{pos_counter}"
+            leg = SwingTradeRecord(
+                symbol=sym,
+                entry_date=p["dt"],
+                exit_date=dt,
+                entry_price=p["entry"],
+                exit_price=ep,
+                quantity=p["qty"],
+                gross_pnl=round(g_pnl, 2),
+                charges=round(fee, 2),
+                net_pnl=round(n_pnl, 2),
+                post_tax_pnl=round(pt_pnl, 2),
+                roi_pct=round(roi, 2),
+                holding_days=h_days,
+                reason=reason,
+                conviction_score=p["score"],
+                sector=get_stock_sector(sym),
+                regime=regime_lbl,
+                strategy="CLENOW_MOMENTUM",
+                position_id=pid,
+            )
+            completed_trades.append(leg)
+            completed_positions.append(
+                SwingPositionRecord(
+                    position_id=pid,
+                    symbol=sym,
+                    entry_date=p["dt"],
+                    exit_date=dt,
+                    entry_price=p["entry"],
+                    avg_exit_price=ep,
+                    entry_quantity=p["qty"],
+                    leg_count=1,
+                    gross_pnl=round(g_pnl, 2),
+                    charges=round(fee, 2),
+                    net_pnl=round(n_pnl, 2),
+                    post_tax_pnl=round(pt_pnl, 2),
+                    roi_pct=round(roi, 2),
+                    holding_days=h_days,
+                    reason=reason,
+                    conviction_score=p["score"],
+                    sector=get_stock_sector(sym),
+                    regime=regime_lbl,
+                    strategy="CLENOW_MOMENTUM",
+                    legs=[leg],
+                )
+            )
+
+        def _buy(sym: str, raw_p: float, dt: Any, score: float) -> None:
+            nonlocal cash, parked, total_charges
+            if sym in positions or len(positions) >= top_k:
+                return
+            eq_est = cash + sum(x["last"] * x["qty"] for x in positions.values())
+            budget = min(cash, eq_est / top_k)
+            ep = snap_to_tick(raw_p * (1.0 + slip))
+            qty = int(budget // ep) if ep > 0 else 0
+            if qty <= 0:
+                return
+            cost = qty * ep
+            if parked > 0 and cost > (cash - parked):
+                redeem = min(parked, cost - (cash - parked) + 500.0)
+                parked -= redeem
+                cash -= dp_fee
+                total_charges += dp_fee
+            cash -= cost
+            positions[sym] = {"qty": qty, "entry": ep, "dt": dt, "last": ep, "score": score}
+
+        pending_scores: dict[str, float] = {}
+        prev_eq = self.initial_capital
+        for i, dt in enumerate(test_timeline):
+            if parked > 0 and dt in liquid_ret_map:
+                gain = parked * liquid_ret_map[dt]
+                parked += gain
+                cash += gain
+                liquid_cash_yield_earned += gain
+
+            bc = bench_close_map.get(dt, 0.0)
+            bs = bench_sma200_map.get(dt, bc)
+            bull = (bc >= bs) if (self.use_macro_filter and bs > 0) else True
+            regime_lbl = "BULL" if bull else "BEAR"
+
+            for sym in list(pending_exits):
+                if sym in positions and dt in prepared_dfs[sym].index:
+                    _sell(
+                        sym,
+                        float(prepared_dfs[sym].loc[dt, "Open"]),
+                        dt,
+                        "Clenow Monthly Rebalance / Regime Exit",
+                        regime_lbl,
+                    )
+            pending_exits.clear()
+
+            for sym in pending_entries:
+                if dt in prepared_dfs[sym].index:
+                    _buy(
+                        sym,
+                        float(prepared_dfs[sym].loc[dt, "Open"]),
+                        dt,
+                        pending_scores.get(sym, 0.0),
+                    )
+            pending_entries.clear()
+            pending_scores.clear()
+
+            for sym, p in positions.items():
+                if dt in prepared_dfs[sym].index:
+                    p["last"] = float(prepared_dfs[sym].loc[dt, "Close"])
+
+            if i % rebal_days == 0:
+                if not bull:
+                    pending_exits.update(positions.keys())
+                else:
+                    ranked: list[tuple[float, str]] = []
+                    for sym, df in prepared_dfs.items():
+                        if dt not in df.index:
+                            continue
+                        row = df.loc[dt]
+                        sc = row.get("Clenow_Score")
+                        c = float(row["Close"])
+                        s200 = row.get("SMA_200")
+                        e50 = row.get("EMA_50")
+                        to20 = row.get("Turnover_20d")
+                        if pd.isna(sc) or pd.isna(s200) or pd.isna(e50) or pd.isna(to20):
+                            continue
+                        if float(to20) < turnover_floor or c <= float(s200) or c <= float(e50):
+                            continue
+                        if float(sc) <= 0.0:
+                            continue
+                        ranked.append((float(sc), sym))
+                    ranked.sort(reverse=True)
+                    keep = {s for _, s in ranked[:hold_rank]}
+                    for sym in positions:
+                        if sym not in keep:
+                            pending_exits.add(sym)
+                    slots = top_k - (len(positions) - len(pending_exits & set(positions.keys())))
+                    for sc_val, sym in ranked:
+                        if slots <= 0:
+                            break
+                        if sym not in positions:
+                            pending_entries.append(sym)
+                            pending_scores[sym] = round(sc_val, 2)
+                            slots -= 1
+
+            idle = max(0.0, cash - cash_buf)
+            parked = idle if idle >= min_park else (0.0 if cash < cash_buf else parked)
+            deployed = sum(p["last"] * p["qty"] for p in positions.values())
+            eq = cash + deployed
+            peak_eq = max(peak_eq, eq)
+            dd = ((peak_eq - eq) / peak_eq * 100.0) if peak_eq > 0 else 0.0
+            max_drawdown = max(max_drawdown, dd)
+            equity_curve.append(
+                {
+                    "timestamp": dt,
+                    "equity": round(eq, 2),
+                    "cash": round(cash, 2),
+                    "deployed_capital": round(deployed, 2),
+                    "drawdown_pct": round(dd, 2),
+                }
+            )
+            daily_records.append(
+                {
+                    "timestamp": dt,
+                    "equity": round(eq, 2),
+                    "daily_pnl": round(eq - prev_eq, 2),
+                    "open_positions": len(positions),
+                }
+            )
+            prev_eq = eq
+
+        last_dt = test_timeline[-1]
+        for sym in list(positions.keys()):
+            if last_dt in prepared_dfs[sym].index:
+                _sell(
+                    sym,
+                    float(prepared_dfs[sym].loc[last_dt, "Close"]),
+                    last_dt,
+                    "End of Backtest Period Final Square-Off",
+                    "END",
+                )
+        if equity_curve:
+            equity_curve[-1]["equity"] = round(cash, 2)
+
+        net_pnl = cash - self.initial_capital
+        post_tax_pnl = net_pnl * (1.0 - 0.20) if net_pnl > 0 else net_pnl
+        roi_pct = (net_pnl / self.initial_capital) * 100.0
+        total_trades = len(completed_positions)
+        wins = [p for p in completed_positions if p.net_pnl > 0]
+        losses = [p for p in completed_positions if p.net_pnl <= 0]
+        gw = sum(p.net_pnl for p in wins)
+        gl = abs(sum(p.net_pnl for p in losses))
+        profit_factor = (gw / gl) if gl > 0 else (99.0 if gw > 0 else 0.0)
+        win_rate = (len(wins) / total_trades * 100.0) if total_trades > 0 else 0.0
+        expectancy = (net_pnl / total_trades) if total_trades > 0 else 0.0
+        avg_holding_days = (
+            sum(p.holding_days for p in completed_positions) / total_trades
+            if total_trades > 0
+            else 0.0
+        )
+
+        inst_metrics = compute_advanced_institutional_metrics(
+            completed_trades=completed_positions,  # type: ignore[arg-type]
+            daily_records=daily_records,
+            initial_capital=self.initial_capital,
+            cash=cash,
+            max_drawdown=max_drawdown,
+            timeline=test_timeline,
+            post_tax_pnl=post_tax_pnl,
+        )
+
+        bench_start = bench_close_map.get(test_timeline[0], 0.0)
+        bench_end = bench_close_map.get(test_timeline[-1], 0.0)
+        bench_ret_pct = (
+            round(((bench_end - bench_start) / bench_start) * 100.0, 2) if bench_start > 0 else 0.0
+        )
+        sample_ok = total_trades >= 30
+        sector_pnl: dict[str, float] = {}
+        for p in completed_positions:
+            sector_pnl[p.sector or "General"] = (
+                sector_pnl.get(p.sector or "General", 0.0) + p.net_pnl
+            )
+        regime_breakdown: dict[str, dict[str, Any]] = {}
+        for reg in ("BULL", "BEAR", "END"):
+            rp = [p for p in completed_positions if p.regime == reg]
+            if rp:
+                rw = [p for p in rp if p.net_pnl > 0]
+                regime_breakdown[reg] = {
+                    "trades": len(rp),
+                    "win_rate": round(len(rw) / len(rp) * 100.0, 2),
+                    "net_pnl": round(sum(p.net_pnl for p in rp), 2),
+                }
+
+        return {
+            "strategy": "CLENOW_MOMENTUM",
+            "strategy_type": "CLENOW_MOMENTUM",
+            "strategy_breakdown": {
+                "CLENOW_MOMENTUM": {
+                    "trades": total_trades,
+                    "winning_trades": len(wins),
+                    "win_rate": round(win_rate, 2),
+                    "net_pnl": round(sum(p.net_pnl for p in completed_positions), 2),
+                    "gross_pnl": round(gross_pnl, 2),
+                    "charges": round(total_charges, 2),
+                }
+            },
+            "initial_capital": self.initial_capital,
+            "ending_equity": round(cash, 2),
+            "total_trades": total_trades,
+            "total_legs": len(completed_trades),
+            "positions": completed_positions,
+            "legs": completed_trades,
+            "winning_trades": len(wins),
+            "losing_trades": len(losses),
+            "win_rate": round(win_rate, 2),
+            "profit_factor": round(profit_factor, 2),
+            "gross_pnl": round(gross_pnl, 2),
+            "total_charges": round(total_charges, 2),
+            "equity_net_pnl": round(sum(t.net_pnl for t in completed_trades), 2),
+            "liquid_cash_yield_earned": round(liquid_cash_yield_earned, 2),
+            "net_pnl": round(net_pnl, 2),
+            "post_tax_pnl": round(post_tax_pnl, 2),
+            "regime_mode": "NIFTY_SMA200",
+            "compound_sizing": self.compound_sizing,
+            "roi_pct": round(roi_pct, 2),
+            "expectancy_per_trade": round(expectancy, 2),
+            "max_drawdown_pct": round(max_drawdown, 2),
+            "annualized_sharpe": inst_metrics["annualized_sharpe"],
+            "annualized_sortino": inst_metrics["annualized_sortino"],
+            "cagr_pct": inst_metrics["cagr_pct"],
+            "post_tax_xirr_pct": inst_metrics["post_tax_xirr_pct"],
+            "calmar_ratio": inst_metrics["calmar_ratio"],
+            "max_underwater_days": inst_metrics["max_underwater_days"],
+            "max_consecutive_losses": inst_metrics["max_consecutive_losses"],
+            "max_consecutive_wins": inst_metrics["max_consecutive_wins"],
+            "payoff_ratio": inst_metrics["payoff_ratio"],
+            "recovery_factor": inst_metrics["recovery_factor"],
+            "avg_holding_days": round(avg_holding_days, 1),
+            "exposure_pct": round(
+                sum(1 for d in daily_records if d["open_positions"] > 0)
+                / max(1, len(daily_records))
+                * 100.0,
+                2,
+            ),
+            "avg_capital_deployed_pct": round(
+                sum(
+                    e["deployed_capital"] / e["equity"] * 100.0
+                    for e in equity_curve
+                    if e["equity"] > 0
+                )
+                / max(1, len(equity_curve)),
+                2,
+            ),
+            "total_rejections": 0,
+            "sector_pnl": {k: round(v, 2) for k, v in sector_pnl.items()},
+            "sample_size_sufficient": sample_ok,
+            "sample_verdict": "SUFFICIENT SAMPLE" if sample_ok else "INSUFFICIENT SAMPLE",
+            "verdict": (
+                "INSUFFICIENT SAMPLE (< 30 closed positions: statistical edge cannot be confirmed)"
+                if not sample_ok
+                else ("PROFITABLE" if net_pnl > 0 else "UNPROFITABLE")
+            ),
+            "benchmark_buy_and_hold_pct": bench_ret_pct,
+            "alpha_pct": round(roi_pct - bench_ret_pct, 2),
+            "regime_breakdown": regime_breakdown,
+            "limitation_notice": (
+                "Survivorship and selection bias present — backtest evaluated on current fixed watchlist "
+                "without point-in-time constituent reconstitution."
+            ),
+            "trades": completed_trades,
+            "rejections": [],
+            "equity_curve": equity_curve,
+            "daily_records": daily_records,
+        }
+
     def run(
         self,
         watchlist_dfs: dict[str, pd.DataFrame],
@@ -1418,6 +1851,14 @@ class SwingPortfolioBacktester:
         prepared_dfs = self.prepare_data(watchlist_dfs, benchmark_df)
         if not prepared_dfs:
             return {"error": "No valid candle data available for backtest."}
+
+        if self.strategy_type == "CLENOW_MOMENTUM":
+            return self._run_clenow_rotation(
+                prepared_dfs=prepared_dfs,
+                benchmark_df=benchmark_df,
+                test_start_date=test_start_date,
+                test_end_date=test_end_date,
+            )
 
         # Build unified chronological timeline of unique daily timestamps
         all_timestamps = set()

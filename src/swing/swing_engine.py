@@ -36,6 +36,7 @@ from src.common.data_loader import get_historical_candles
 from src.common.events import is_exchange_holiday, is_market_open
 from src.common.indicators import (
     calculate_adx,
+    calculate_clenow_momentum,
     calculate_relative_strength,
     calculate_rsi,
 )
@@ -383,6 +384,18 @@ class SwingTradingEngine:
         if sma_200_slope_pass:
             score += 5.0
 
+        # 12. Andreas Clenow 90-day Exponential Regression Slope * R^2
+        clenow_window = int(getattr(config, "SWING_CLENOW_WINDOW", 90))
+        clenow_series = calculate_clenow_momentum(close, window=clenow_window)
+        raw_clenow = clenow_series.iloc[-1] if not clenow_series.empty else float("nan")
+        curr_clenow = float(raw_clenow) if pd.notna(raw_clenow) else 0.0
+        is_clenow_setup = (
+            curr_close > curr_ema_50
+            and curr_close > sma_200
+            and turnover_pass
+            and curr_clenow > 0.0
+        )
+
         return {
             "current_price": round(curr_close, 2),
             "ema_20": round(curr_ema_20, 2),
@@ -399,6 +412,8 @@ class SwingTradingEngine:
             "adx": round(curr_adx, 1),
             "rsi2": round(curr_rsi2, 1),
             "rs_alpha": round(rs_alpha, 2),
+            "clenow_score": round(curr_clenow, 2),
+            "is_clenow_setup": is_clenow_setup,
             "is_stage_2": is_stage_2,
             "is_breakout": is_breakout,
             "is_pullback_vcp_setup": is_pullback_vcp_setup,
@@ -570,6 +585,13 @@ class SwingTradingEngine:
                     metrics["conviction_score"] = round(
                         min(100.0, metrics["conviction_score"] + 15.0), 1
                     )
+            elif self.strategy_type == "CLENOW_MOMENTUM":
+                is_qualified = bool(metrics.get("is_clenow_setup"))
+                strat_label = "CLENOW_MOMENTUM"
+                if is_qualified:
+                    metrics["conviction_score"] = round(
+                        min(100.0, max(50.0, float(metrics.get("clenow_score", 0.0)))), 1
+                    )
             elif self.strategy_type == "RSI2_MEAN_REVERSION":
                 is_qualified = bool(metrics["is_rsi2_setup"])
                 strat_label = "RSI2_MEAN_REVERSION"
@@ -616,6 +638,8 @@ class SwingTradingEngine:
                     status_icon = "🌊 [RSI(2) OVERSOLD BOUNCE]"
                 elif strat_label == "STAGE2_PULLBACK_VCP":
                     status_icon = "🎯 [STAGE2 PULLBACK VCP]"
+                elif strat_label == "CLENOW_MOMENTUM":
+                    status_icon = "🚀 [CLENOW MOMENTUM LEADER]"
                 elif strat_label == "SECTOR_ROTATION":
                     status_icon = "👑 [SECTOR LEADER BUY]"
                 else:
