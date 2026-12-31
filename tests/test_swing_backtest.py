@@ -151,6 +151,7 @@ class TestSwingBacktest(unittest.TestCase):
         # Sector cap is max 2 for Banking & Financial Services
         tester = SwingPortfolioBacktester(
             initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
             max_open_positions=3,
             max_sector_allocation=2,
             max_allocation_per_stock=0.20,
@@ -260,7 +261,10 @@ class TestSwingBacktest(unittest.TestCase):
             df.iloc[b, df.columns.get_loc("Close")] = cp
 
         tester = SwingPortfolioBacktester(
-            initial_capital=100_000.0, min_rvol=1.0, max_extension_pct=0.30
+            initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
+            min_rvol=1.0,
+            max_extension_pct=0.30,
         )
         df_bench = create_synthetic_daily_candles(n_bars=260, base_price=20000.0, trend="sideways")
         res = tester.run({"AXISBANK": df}, benchmark_df=df_bench)
@@ -296,7 +300,10 @@ class TestSwingBacktest(unittest.TestCase):
         t_end = df1.index[250]
 
         tester = SwingPortfolioBacktester(
-            initial_capital=100_000.0, min_rvol=1.0, max_extension_pct=0.30
+            initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
+            min_rvol=1.0,
+            max_extension_pct=0.30,
         )
         res = tester.run(
             {"ICICIBANK": df1, "INFY": df2},
@@ -403,6 +410,7 @@ class TestSwingBacktest(unittest.TestCase):
 
         tester = SwingPortfolioBacktester(
             initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
             max_open_positions=2,
             max_allocation_per_stock=0.50,
             min_rvol=1.0,
@@ -466,6 +474,7 @@ class TestSwingBacktest(unittest.TestCase):
         slot_cap = 100_000.0 * 0.50
         tester = SwingPortfolioBacktester(
             initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
             max_open_positions=2,
             max_allocation_per_stock=0.50,
             min_rvol=1.0,
@@ -613,6 +622,7 @@ class TestSwingBacktest(unittest.TestCase):
 
         common_kw = dict(
             initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
             max_open_positions=2,
             max_allocation_per_stock=0.50,
             max_portfolio_risk_pct=0.10,
@@ -675,6 +685,7 @@ class TestSwingBacktest(unittest.TestCase):
 
         common_kw = dict(
             initial_capital=100_000.0,
+            strategy_type="STAGE2_BREAKOUT",
             max_open_positions=2,
             max_allocation_per_stock=0.50,
             min_rvol=1.0,
