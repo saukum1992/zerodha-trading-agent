@@ -405,9 +405,17 @@ class SwingBacktester:
         volume = data["Volume"]
 
         # 50 EMA & 200 SMA (Strict 200-day rolling mean without silent truncation)
+        data["EMA_20"] = close.ewm(span=20, adjust=False).mean()
+        data["EMA_20_5d_ago"] = data["EMA_20"].shift(5)
         data["EMA_50"] = close.ewm(span=self.trail_ema_period, adjust=False).mean()
         data["EMA_REVIEW"] = close.ewm(span=self.review_structure_ema, adjust=False).mean()
         data["SMA_200"] = close.rolling(200).mean()
+
+        # Bar range & 10-day average range for VCP tightness detection
+        bar_range = (high - low).replace(0.0, np.nan)
+        data["Range"] = bar_range
+        data["Avg_Range_10d"] = bar_range.rolling(10, min_periods=5).mean().shift(1)
+        data["Prev_Close"] = close.shift(1)
 
         # 5-day SMA & RSI(2) for Connors Mean-Reversion
         data["SMA_5"] = close.rolling(self.rsi2_sma_exit_period).mean()
@@ -898,6 +906,45 @@ class SwingBacktester:
                     and turnover_pass
                 )
 
+                ema_20 = float(data["EMA_20"].iloc[i]) if "EMA_20" in data.columns else close_p
+                ema_20_5d_ago = (
+                    float(data["EMA_20_5d_ago"].iloc[i])
+                    if "EMA_20_5d_ago" in data.columns
+                    and not np.isnan(data["EMA_20_5d_ago"].iloc[i])
+                    else ema_20
+                )
+                bar_range = (
+                    float(data["Range"].iloc[i])
+                    if "Range" in data.columns and not np.isnan(data["Range"].iloc[i])
+                    else 0.0
+                )
+                avg_range_10d = (
+                    float(data["Avg_Range_10d"].iloc[i])
+                    if "Avg_Range_10d" in data.columns
+                    and not np.isnan(data["Avg_Range_10d"].iloc[i])
+                    else bar_range
+                )
+                prev_close = (
+                    float(data["Prev_Close"].iloc[i])
+                    if "Prev_Close" in data.columns and not np.isnan(data["Prev_Close"].iloc[i])
+                    else close_p
+                )
+                ema_20_rising = ema_20 >= ema_20_5d_ago * 0.998
+                ema_20_dist_pct = ((close_p / ema_20) - 1.0) if ema_20 > 0 else 1.0
+                pullback_to_ema20_pass = -0.015 <= ema_20_dist_pct <= 0.03
+                is_vcp_tight = avg_range_10d > 0 and bar_range <= avg_range_10d * 0.90
+                is_pullback_vcp = (
+                    is_stage_2
+                    and sma_200_slope_pass
+                    and turnover_pass
+                    and rs_pass
+                    and adx_pass
+                    and ema_20_rising
+                    and pullback_to_ema20_pass
+                    and is_vcp_tight
+                    and (close_p > prev_close)
+                )
+
                 if self.strategy_type == "STAGE2_BREAKOUT" and qualifies_breakout:
                     score = 0.0
                     score += 30.0 if is_stage_2 else 0.0
@@ -911,6 +958,21 @@ class SwingBacktester:
                         score += 5.0
                     signal_score = round(min(100.0, score), 1)
                     signal_strat = "STAGE2_BREAKOUT"
+                    pending_signal = True
+
+                elif self.strategy_type == "STAGE2_PULLBACK_VCP" and is_pullback_vcp:
+                    score = 0.0
+                    score += 30.0 if is_stage_2 else 0.0
+                    score += 15.0
+                    score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                    score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                    score += min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                    if within_52w_high and above_52w_low:
+                        score += 5.0
+                    if sma_200_slope_pass:
+                        score += 5.0
+                    signal_score = round(min(100.0, score), 1)
+                    signal_strat = "STAGE2_PULLBACK_VCP"
                     pending_signal = True
 
                 elif self.strategy_type == "RSI2_MEAN_REVERSION" and is_rsi2:
@@ -2193,6 +2255,44 @@ class SwingPortfolioBacktester:
                         and turnover_pass
                     )
 
+                    ema_20 = (
+                        float(df.loc[curr_date, "EMA_20"]) if "EMA_20" in df.columns else close_p
+                    )
+                    raw_ema_20_5d = (
+                        df.loc[curr_date, "EMA_20_5d_ago"]
+                        if "EMA_20_5d_ago" in df.columns
+                        else ema_20
+                    )
+                    ema_20_5d_ago = float(raw_ema_20_5d) if pd.notna(raw_ema_20_5d) else ema_20
+                    raw_range = df.loc[curr_date, "Range"] if "Range" in df.columns else 0.0
+                    bar_range = float(raw_range) if pd.notna(raw_range) else 0.0
+                    raw_avg_r = (
+                        df.loc[curr_date, "Avg_Range_10d"]
+                        if "Avg_Range_10d" in df.columns
+                        else bar_range
+                    )
+                    avg_range_10d = float(raw_avg_r) if pd.notna(raw_avg_r) else bar_range
+                    raw_prev_c = (
+                        df.loc[curr_date, "Prev_Close"] if "Prev_Close" in df.columns else close_p
+                    )
+                    prev_close = float(raw_prev_c) if pd.notna(raw_prev_c) else close_p
+                    ema_20_rising = ema_20 >= ema_20_5d_ago * 0.998
+                    ema_20_dist_pct = ((close_p / ema_20) - 1.0) if ema_20 > 0 else 1.0
+                    pullback_to_ema20_pass = -0.015 <= ema_20_dist_pct <= 0.03
+                    is_vcp_tight = avg_range_10d > 0 and bar_range <= avg_range_10d * 0.90
+                    is_pullback_vcp = (
+                        is_stage_2
+                        and sma_200_slope_pass
+                        and turnover_pass
+                        and rs_pass
+                        and adx_pass
+                        and sector_rs_pass
+                        and ema_20_rising
+                        and pullback_to_ema20_pass
+                        and is_vcp_tight
+                        and (close_p > prev_close)
+                    )
+
                     stock_sec = get_stock_sector(sym)
                     is_qualified = False
                     cand_score = 0.0
@@ -2205,6 +2305,24 @@ class SwingPortfolioBacktester:
                             score = 0.0
                             score += 30.0 if is_stage_2 else 0.0
                             score += 20.0 if is_breakout else 0.0
+                            score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
+                            score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
+                            score += (
+                                min(10.0, max(0.0, (rs_alpha / 10.0) * 10.0)) if rs_pass else 0.0
+                            )
+                            if within_52w_high and above_52w_low:
+                                score += 5.0
+                            if sma_200_slope_pass:
+                                score += 5.0
+                            cand_score = round(min(100.0, score), 1)
+
+                    elif self.strategy_type == "STAGE2_PULLBACK_VCP":
+                        if is_pullback_vcp:
+                            is_qualified = True
+                            cand_strat = "STAGE2_PULLBACK_VCP"
+                            score = 0.0
+                            score += 30.0 if is_stage_2 else 0.0
+                            score += 15.0
                             score += min(15.0, (adx / 25.0) * 15.0) if adx_pass else 5.0
                             score += min(15.0, (rvol / 2.0) * 15.0) if rvol_pass else 5.0
                             score += (
