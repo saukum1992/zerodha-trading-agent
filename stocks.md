@@ -31,6 +31,11 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - INFY                # Infosys - IT & Digital Consulting
 - TCS                 # Tata Consultancy Services - IT Market Leader
 - TECHM               # Tech Mahindra - Telecom & Enterprise IT
+- HCLTECH             # HCL Technologies - Global IT Services & Software
+- LTTS                # L&T Technology Services - Engineering R&D IT Leader
+- PERSISTENT          # Persistent Systems - Digital Engineering Leader
+- COFORGE             # Coforge - BFSI & Travel IT Solutions
+- MPHASIS             # Mphasis - Cloud & Cognitive IT Services
 
 ---
 
@@ -53,6 +58,15 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - MUTHOOTFIN          # Muthoot Finance - Largest Gold Loan NBFC
 - PFC                 # Power Finance Corporation - Maharatna Energy & Infra Financier
 - RECLTD              # REC Limited - Maharatna Power Infrastructure Financing
+- INDUSINDBK          # IndusInd Bank - Private Sector Bank
+- FEDERALBNK          # Federal Bank - Mid-Tier Private Bank
+- IDFCFIRSTB          # IDFC First Bank - Retail & Consumer Banking
+- JIOFIN              # Jio Financial Services - Digital Lending & Asset Management
+- HDFCAMC             # HDFC Asset Management - Largest Listed Mutual Fund AMC
+- ICICIGI             # ICICI Lombard - General Insurance Market Leader
+- SBICARD             # SBI Cards & Payment Services - Pure-Play Credit Cards Leader
+- BSE                 # BSE Ltd - Stock Exchange & Derivatives Operator
+- CDSL                # Central Depository Services - Securities Depository Leader
 
 ---
 
@@ -70,6 +84,10 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - NHPC                # NHPC Ltd - Hydroelectric Power Generation Leader
 - SJVN                # SJVN Ltd - Hydro & Renewable Energy Utility
 - ADANIGREEN          # Adani Green Energy - Solar & Wind Utility Capacity
+- ADANIPOWER          # Adani Power - Private Thermal Power Producer
+- JSWENERGY           # JSW Energy - Thermal & Renewable Power Utility
+- TORNTPOWER          # Torrent Power - Integrated Power Generation & Distribution
+- HINDPETRO           # Hindustan Petroleum - Refining & Fuel Marketing
 
 ---
 
@@ -82,6 +100,9 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - VBL                 # Varun Beverages - PepsiCo Bottler & Distribution Growth Leader
 - GODREJCP            # Godrej Consumer Products - Home & Personal Care
 - MARICO              # Marico - Hair Oils & Packaged Edible Oils
+- DABUR               # Dabur India - Ayurvedic & Consumer Care Products
+- COLPAL              # Colgate-Palmolive India - Oral Care Market Leader
+- UNITDSPR            # United Spirits - Diageo India Spirits Leader
 
 ---
 
@@ -93,6 +114,7 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - NMDC                # NMDC Ltd - Largest Domestic Iron Ore Miner
 - NATIONALUM          # National Aluminium Co (NALCO) - Low-Cost Bauxite & Alumina
 - HINDZINC            # Hindustan Zinc - World's Second Largest Zinc Producer
+- VEDL                # Vedanta Ltd - Diversified Metals, Mining & Oil/Gas
 
 ---
 
@@ -117,6 +139,11 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - BHEL                # Bharat Heavy Electricals - Heavy Engineering & Power Equipment
 - POLYCAB             # Polycab India - Cables, Wires & FMEG Market Leader
 - HAVELLS             # Havells India - Fast-Moving Electrical Goods & Appliances
+- CGPOWER             # CG Power & Industrial Solutions - Transformers & Motors
+- CUMMINSIND          # Cummins India - Industrial Engines & Power Generation
+- THERMAX             # Thermax - Energy & Environment Engineering
+- KEI                 # KEI Industries - Cables & Wires Growth Leader
+- SOLARINDS           # Solar Industries - Industrial Explosives & Defense Ammunition
 
 ---
 
@@ -131,12 +158,22 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - MANKIND             # Mankind Pharma - Consumer Healthcare & Formulations
 - MAXHEALTH           # Max Healthcare Institute - Tertiary & Quaternary Hospitals
 - FORTIS              # Fortis Healthcare - Hospital Network & Diagnostics
+- AUROPHARMA          # Aurobindo Pharma - Global Generics & Injectables
+- ZYDUSLIFE           # Zydus Lifesciences - Pharma Formulations & Wellness
+- ALKEM               # Alkem Laboratories - Acute & Chronic Domestic Pharma
 
 ---
 
 ### 🛍️ Retail & Consumer Discretionary
 - TRENT               # Trent Ltd - High-Growth Tata Retail Chain (Zudio, Westside)
 - TITAN               # Titan Company - Jewelry, Watches & Eyewear Market Leader
+- DMART               # Avenue Supermarts (DMart) - Value Retail Market Leader
+- ETERNAL             # Eternal (formerly Zomato) - Food Delivery & Quick Commerce
+- INDIGO              # InterGlobe Aviation - India's Largest Airline
+- INDHOTEL            # Indian Hotels (Taj) - Hospitality Market Leader
+- NAUKRI              # Info Edge - Naukri, 99acres & Consumer Internet
+- DIXON               # Dixon Technologies - Electronics Manufacturing (EMS) Leader
+- VOLTAS              # Voltas - Air Conditioning & Cooling Products Leader
 
 ---
 
@@ -144,14 +181,33 @@ Includes existing Zerodha portfolio holdings plus liquid market leaders across a
 - ULTRACEMCO          # UltraTech Cement - India's Largest Cement Producer
 - GRASIM              # Grasim Industries - Viscose & Building Materials
 - SHREECEM            # Shree Cement - Northern & Eastern Cement Leader
+- AMBUJACEM           # Ambuja Cements - Adani Group Cement Major
+- DALBHARAT           # Dalmia Bharat - Pan-India Cement Producer
 
 ---
 
 ### 🚢 Infrastructure & Logistics
 - ADANIPORTS          # Adani Ports & SEZ - Port Operations & Logistics
 - ADANIENT            # Adani Enterprises - Incubator & Infrastructure
+- IRCTC               # IRCTC - Rail Ticketing, Catering & Tourism Monopoly
+- CONCOR              # Container Corporation of India - Rail Freight Logistics
+- GMRAIRPORT          # GMR Airports - Airport Infrastructure Operator
+- RVNL                # Rail Vikas Nigam - Railway Infrastructure EPC
 
 ---
 
 ### 🎨 Paints & Chemicals
 - ASIANPAINT          # Asian Paints - Decorative & Industrial Coatings Leader
+- PIDILITIND          # Pidilite Industries - Adhesives & Construction Chemicals
+- SRF                 # SRF Ltd - Specialty Chemicals & Fluorochemicals
+- PIIND               # PI Industries - Agri-Science & CSM Exports Leader
+- DEEPAKNTR           # Deepak Nitrite - Basic & Fine Specialty Chemicals
+
+---
+
+### 🏢 Real Estate
+- DLF                 # DLF Ltd - India's Largest Listed Real Estate Developer
+- GODREJPROP          # Godrej Properties - Residential Real Estate Developer
+- OBEROIRLTY          # Oberoi Realty - Mumbai Premium Real Estate
+- PRESTIGE            # Prestige Estates - South & West India Real Estate
+- LODHA               # Macrotech Developers (Lodha) - MMR & Pune Developer

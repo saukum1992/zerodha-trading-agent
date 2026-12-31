@@ -258,3 +258,45 @@ def calculate_rsi(data: pd.Series | pd.DataFrame, period: int = 14) -> pd.Series
     rsi = rsi.where(~((avg_gain == 0) & (avg_loss > 0)), 0.0)
     rsi = rsi.where(~both_zero, 50.0)
     return rsi.fillna(50.0)
+
+
+def calculate_clenow_momentum(close: pd.Series, window: int = 90) -> pd.Series:
+    """
+    Computes the Andreas Clenow momentum score: annualized exponential
+    regression slope multiplied by goodness-of-fit (R^2) over ``window`` bars.
+
+    Higher scores identify smooth, persistent uptrends while penalizing noisy
+    spikes and sideways chop. Returns ``NaN`` until ``window`` valid closes
+    are available.
+    """
+    n_win = max(10, int(window))
+    vals = pd.to_numeric(close, errors="coerce").to_numpy(dtype=float)
+    out = np.full(len(vals), np.nan, dtype=float)
+    if len(vals) < n_win:
+        return pd.Series(out, index=close.index)
+
+    log_vals = np.where(vals > 0.0, np.log(np.where(vals > 0.0, vals, 1.0)), np.nan)
+    x = np.arange(n_win, dtype=float)
+    x_mean = float(x.mean())
+    x_centered = x - x_mean
+    x_var = float(np.sum(x_centered * x_centered))
+    if x_var <= 0.0:
+        return pd.Series(out, index=close.index)
+
+    for i in range(n_win - 1, len(log_vals)):
+        y = log_vals[i - n_win + 1 : i + 1]
+        if np.any(np.isnan(y)):
+            continue
+        y_mean = float(y.mean())
+        y_centered = y - y_mean
+        cov = float(np.sum(x_centered * y_centered))
+        y_var = float(np.sum(y_centered * y_centered))
+        if y_var <= 0.0:
+            out[i] = 0.0
+            continue
+        slope = cov / x_var
+        r2 = (cov * cov) / (x_var * y_var)
+        ann_slope = (float(np.exp(slope)) ** 252 - 1.0) * 100.0
+        out[i] = ann_slope * r2
+
+    return pd.Series(out, index=close.index)

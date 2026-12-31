@@ -542,6 +542,7 @@ class TestSwingGuardrails(unittest.TestCase):
 
         engine_full = SwingTradingEngine(mode="PAPER", capital_budget=100000.0)
         engine_full.portfolio_mgr.max_positions = 2
+        engine_full.portfolio_mgr.max_allocation_per_stock = 0.50
         engine_full.max_allocation_per_stock = 0.50
         engine_full.stop_loss_pct = 0.06
         entries_full = engine_full.execute_new_entries([cand])

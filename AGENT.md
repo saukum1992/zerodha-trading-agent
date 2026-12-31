@@ -181,6 +181,11 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
    - All in-code header docstrings and CLI help menus (e.g., `trade.py`, `main.py`, `report.py`) to accurately reflect all available commands, options, and behaviors.
 2. **No Stale Documentation**: All new CLI commands, architectural components, risk gates, and configuration options must be thoroughly reflected across both documentation files and script docstrings so they are 100% synchronized with the live codebase.
 3. **Verify Standards Before Commit**: Code must satisfy `python -m pyright .` (`0 errors, 0 warnings`), `python -m ruff check .` (PEP 8 clean), and unit tests (`python -m unittest discover tests`).
+4. **Mandatory Strategy Backtest Validation (`trade.py backtest` Parity)**: Whenever adding a new trading strategy or modifying any entry/exit/risk parameter in `config.toml`, **ALWAYS** run:
+   - `python trade.py backtest` (exact live parity via `_build_swing_portfolio_backtester()` in `src/swing/run_backtest.py` and `train_ratio=0.50`).
+   - `python trade.py backtest --wfo` (rolling walk-forward optimization across multiple folds to verify out-of-sample robustness and avoid overfitting to a single split).
+   - **Never** instantiate `SwingPortfolioBacktester()` directly with class defaults or rely on a simplified scratch simulator for parameter decisions — always compare against `develop` through `_build_swing_portfolio_backtester()`.
+   - Record before/after XIRR, ROI, Profit Factor, Win Rate, Max Drawdown, and Sharpe in the PR description.
 
 ---
 
@@ -222,8 +227,8 @@ Whenever any code change, feature enhancement, bugfix, or refactor is made in th
   * **Gap-Down Software Stop-Loss**: At the start of cycle evaluation, if CMP is at or below stop price, verifies broker holdings: if 0 shares remain (GTT executed), position is closed in portfolio without placing duplicate orders; if shares remain, MARKET SELL is placed and the GTT is deleted.
   * **Initial Stop-Loss**: Hard $-6.0\%$ below entry (`swing.stop_loss_pct = 0.06`).
   * **Dynamic Trailing Stop**: Daily Close breakdown below 50-day EMA (governed by configurable profit hurdle `trail_requires_profit_pct`, default `0.04` / +4.0%).
-  * **Target 1 Scale-out (`+9.4%`)**: Scales out 50%, locks stop-loss to breakeven minimum, and updates exchange GTT trigger.
-  * **Target 2 Runner Profit (`+16.0%`)**: Realizes full trend target.
+  * **Target 1 Scale-out (`+15.0%`)**: Scales out 50%, locks stop-loss to breakeven minimum, and updates exchange GTT trigger (`swing.take_profit_target_1 = 0.15`).
+  * **Target 2 Runner Profit (`+25.0%`)**: Realizes full trend target (`swing.take_profit_target_2 = 0.25`).
   * **GTT Lifecycle & Registry Isolation**: GTTs are registered in `data/gtt_registry_{mode}.json` (atomic writes) and deleted on position exit. Per-cycle reconciliation in `run_cycle` only manages agent-registered GTTs (re-arming missing stops, cancelling orphan agent GTTs, and verifying broker holdings if a GTT becomes inactive). Foreign manual GTTs are strictly preserved and never modified or deleted. The `SwingTradingEngine` constructor has zero broker side effects.
 
 ---

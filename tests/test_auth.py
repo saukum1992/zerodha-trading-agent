@@ -493,7 +493,11 @@ class TestAuthTokenHandling(IsolatedTestCase):
                 patch("src.common.auth._cached_kite_client", None),
             ):
                 self.assertEqual(auth._resolve_callback_bind_target(), ("127.0.0.1", free_port))
-                ctrl.handle_token_exception(mock_notifier, detail="Expired")
+                ctrl.handle_token_exception(
+                    mock_notifier,
+                    detail="Expired",
+                    now_ist=datetime(2026, 12, 30, 10, 0, tzinfo=auth.IST),
+                )
                 self.assertTrue(ctrl.awaiting_auth)
                 self.assertIsNotNone(ctrl._cb_pair)
                 srv = ctrl._cb_pair[0]  # type: ignore[index]

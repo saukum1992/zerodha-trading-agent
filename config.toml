@@ -262,15 +262,19 @@ enabled = true
 
 # --- 6.1 Capital Allocation, Slots & Risk Governance ---
 capital_budget = 100000.0          # Dedicated swing capital in INR (systematic allocation)
-max_positions = 2                  # Maximum 2 concurrent swing positions (₹50,000 base per slot)
-max_allocation_per_stock = 0.50    # Maximum 50% capital allocated to any single stock
+max_positions = 10                 # Maximum 10 concurrent swing positions (matches clenow_top_k = 10, ₹10,000 base per slot)
+max_allocation_per_stock = 0.10    # Maximum 10% capital allocated to any single stock (equal-weight Clenow basket)
 compound_sizing = true             # Compound slot_cap and risk budget with realized portfolio equity (instead of static initial capital)
 max_portfolio_risk_pct = 0.08      # Aggregate portfolio open risk cap (8% of portfolio equity = ₹8,000 base max risk)
 max_daily_loss = 3000.0            # Daily loss kill-switch threshold for swing trading in INR (3% of budget)
 max_conglomerate_allocation = 1    # Maximum concurrent swing positions under the same parent conglomerate (e.g. Tata)
 
 # --- 6.2 Timeframe & Strategy Architecture ---
-strategy_type = "STAGE2_BREAKOUT"  # Strategies: "STAGE2_BREAKOUT", "STAGE2_PULLBACK_VCP", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+strategy_type = "CLENOW_MOMENTUM"  # Strategies: "STAGE2_BREAKOUT", "STAGE2_PULLBACK_VCP", "CLENOW_MOMENTUM", "RSI2_MEAN_REVERSION", "SECTOR_ROTATION", "MULTI_STRATEGY"
+clenow_window = 90                 # Lookback window (bars) for Clenow exponential regression slope * R^2
+clenow_top_k = 10                  # Target number of top-ranked Clenow momentum holdings
+clenow_hold_rank = 20              # Hysteresis hold cutoff (keep existing position while rank <= hold_rank)
+clenow_rebalance_days = 21         # Rebalance cadence in trading days (21 = monthly)
 use_options_pcr = true             # Soft macro positioning filter using kite-cli NIFTY options chain Window PCR
 options_pcr_strikes = 10           # Number of strikes on each side of ATM for NIFTY PCR calculation
 options_pcr_bearish_threshold = 0.65 # Below this PCR, scale sizing to 0.75x (cautious positioning)
@@ -311,8 +315,8 @@ trail_ema_period = 50              # Dynamic trailing stop: close position when 
 trail_requires_profit_pct = 0.04   # Minimum profit hurdle (+4.0%) before 50-day EMA trailing exit activates
 breakeven_trigger_pct = 0.05       # Lock breakeven SL once peak gain reaches +5.0% (gives breakout pivot room to retest)
 breakeven_buffer_pct = 0.0          # 0.0% buffer (proven +₹15,546 / PF 1.76 vs +4.0%/+0.35% shaking out winners)
-take_profit_target_1 = 0.094       # +9.4% First profit target (scale-out 50% & lock breakeven stop)
-take_profit_target_2 = 0.16        # +16.0% Second profit target (runner target)
+take_profit_target_1 = 0.15        # +15.0% First profit target (scale-out 50% & lock breakeven stop)
+take_profit_target_2 = 0.25        # +25.0% Second profit target (runner target)
 
 # --- 6.5 Strategy 2: Larry Connors RSI(2) Mean-Reversion Parameters ---
 rsi2_entry_threshold = 10.0         # Daily RSI(2) <= 10 for extreme oversold dip entry in bull trend
