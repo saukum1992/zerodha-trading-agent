@@ -12,7 +12,7 @@ import yfinance as yf
 
 from src.common import config
 from src.common.atomic_io import atomic_write_json
-from src.common.auth import get_kite_client
+from src.common.auth import get_active_kite_client, get_kite_client
 from src.common.events import MARKET_CLOSE, is_exchange_holiday
 from src.common.kite_cli_client import (
     fetch_historical_candles as fetch_kite_cli_candles,
@@ -337,9 +337,12 @@ def get_instrument_token_map() -> dict[str, int]:
         except Exception:
             pass
 
-    # Download from Zerodha Kite
+    # Download from Zerodha Kite using non-interactive session only so early
+    # restarts (e.g. 06:54 IST before 08:00 reminder) never send unscheduled login prompts.
     try:
-        kite = _get_kite()
+        kite = get_active_kite_client()
+        if kite is None:
+            raise RuntimeError("No active Kite session yet; reusing cached instruments_cache.json")
         instruments = kite.instruments("NSE")
         token_map = {item["tradingsymbol"]: item["instrument_token"] for item in instruments}
         # Also map base symbols for surveillance/trade-for-trade series (e.g., -BE, -BZ, -SM)
