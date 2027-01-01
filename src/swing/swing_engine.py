@@ -1527,7 +1527,7 @@ class SwingTradingEngine:
             2,
         )
 
-        for cand in candidates:
+        for cand_idx, cand in enumerate(candidates):
             if available_slots <= 0 or available_budget < 2000.0 or available_cash < 2000.0:
                 break
 
@@ -1680,11 +1680,18 @@ class SwingTradingEngine:
                 f"   Target 1: ₹{target_1:,.2f} (+{self.target_1_pct * 100:.1f}%) | Target 2: ₹{target_2:,.2f} (+{self.target_2_pct * 100:.1f}%)"
             )
 
-            # Redeem LIQUIDCASE if free unparked cash is insufficient for this entry (PAPER & LIVE parity)
+            # Redeem LIQUIDCASE in a single batch if free unparked cash is insufficient (PAPER & LIVE parity).
+            # Batching avoids N separate DP charges (₹15.93 each) and prevents same-day LIVE idempotency collisions.
             if self.liquid_cash.enabled and self.liquid_cash.current_value > 0:
                 unparked_cash = max(0.0, available_budget - self.liquid_cash.current_value)
                 if trade_cost > unparked_cash:
-                    shortfall = trade_cost - unparked_cash
+                    remaining_slots = max(1, min(available_slots, len(candidates) - cand_idx))
+                    batch_est_cost = min(
+                        available_budget,
+                        available_cash,
+                        max(trade_cost, slot_budget * remaining_slots),
+                    )
+                    shortfall = batch_est_cost - unparked_cash
                     t0_cash, _, _ = self.liquid_cash.redeem_for_buy(shortfall)
                     if t0_cash <= 0:
                         print(
